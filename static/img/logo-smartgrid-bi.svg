@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="48 48 304 304">
+  <defs>
+    <linearGradient id="gBlue4A" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2260D6"/>
+      <stop offset="100%" stop-color="#164397"/>
+    </linearGradient>
+  </defs>
+  <!-- Outer EVN Blue Ring + Red Accent Arc -->
+  <path d="M 317.27 233.63 A 122 122 0 1 1 281.63 109.34" fill="none" stroke="url(#gBlue4A)" stroke-width="24" stroke-linecap="round"/>
+  <path d="M 307.72 142.72 A 122 122 0 0 1 321.70 191.49" fill="none" stroke="#ED1C24" stroke-width="24" stroke-linecap="round"/>
+  <!-- Grounded Horizontal Busbar Pedestal + 3 Ascending Bars -->
+  <rect x="132" y="266" width="136" height="10" rx="5" fill="#164397" opacity="0.22"/>
+  <rect x="142" y="218" width="26" height="40" rx="7" fill="#164397" opacity="0.45"/>
+  <rect x="187" y="184" width="26" height="74" rx="7" fill="#164397" opacity="0.75"/>
+  <rect x="232" y="148" width="26" height="110" rx="7" fill="#164397"/>
+  <!-- Crisp Smooth Rising Telemetry Curve sweeping above the bars -->
+  <path d="M 128 206 C 158 206, 174 166, 202 152 C 224 140, 246 124, 272 110"
+        fill="none" stroke="#FFFFFF" stroke-width="20" stroke-linecap="round"/>
+  <path d="M 128 206 C 158 206, 174 166, 202 152 C 224 140, 246 124, 272 110"
+        fill="none" stroke="#ED1C24" stroke-width="11" stroke-linecap="round"/>
+  <circle cx="274" cy="109" r="10" fill="#ED1C24" stroke="#FFFFFF" stroke-width="4"/>
+</svg>

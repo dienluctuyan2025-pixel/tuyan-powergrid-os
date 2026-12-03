@@ -1,0 +1,6 @@
+fastapi
+uvicorn[standard]
+openpyxl
+python-dotenv
+python-docx
+pydantic

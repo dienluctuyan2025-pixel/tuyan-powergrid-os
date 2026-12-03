@@ -1,0 +1,2144 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PowerGrid Operating System — PC Đắk Lắk • ĐL Tuy An</title>
+  <link rel="icon" type="image/svg+xml" href="/static/img/favicon.svg?v=2" />
+  <script src="/static/vendor/tailwindcss.js"></script>
+  <script src="/static/vendor/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    }
+
+    .num {
+      font-variant-numeric: tabular-nums;
+    }
+
+    th.sortable {
+      cursor: pointer;
+      user-select: none;
+    }
+
+    th[data-tip] {
+      cursor: help;
+      text-decoration: underline dotted #94a3b8;
+      text-underline-offset: 4px;
+    }
+
+    th.sortable[data-tip] {
+      cursor: pointer;
+    }
+
+    th[data-tip]:hover,
+    th.sortable:hover {
+      background-color: #e0ecff;
+      color: #164397;
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    #tbaTableWrap {
+      max-height: 70vh;
+      overflow: auto;
+    }
+
+    #tbaTableWrap thead th {
+      position: sticky;
+      top: 0;
+      z-index: 15;
+      background-color: #f8fafc;
+      box-shadow: inset 0 -1px 0 #e2e8f0;
+    }
+
+    #tbaTableWrap thead th:nth-child(6) {
+      position: sticky;
+      left: 0;
+      z-index: 25;
+      background-color: #f8fafc;
+      box-shadow: inset 0 -1px 0 #e2e8f0, 3px 0 6px -2px rgba(15, 23, 42, 0.08);
+    }
+
+    #tbaTableWrap tbody td:nth-child(6) {
+      position: sticky;
+      left: 0;
+      z-index: 10;
+      background-color: #ffffff;
+      box-shadow: 3px 0 6px -2px rgba(15, 23, 42, 0.08);
+    }
+
+    #tbaTableWrap tbody tr:hover td:nth-child(6) {
+      background-color: #f0f9ff;
+    }
+  </style>
+</head>
+
+<body class="bg-[#F4F7FB] text-slate-900 h-screen overflow-hidden flex antialiased">
+
+  <!-- LEFT COMMAND SIDEBAR (CHUẨN NHẬN DIỆN THƯƠNG HIỆU EVN: #164397 • #ED1C24 • #F58220) -->
+  <aside class="w-[264px] bg-white text-slate-800 flex flex-col shrink-0 z-20 border-r border-slate-200 shadow-sm">
+    <!-- Brand Header EVN Official -->
+    <div class="relative overflow-hidden px-5 pt-5 pb-4 bg-[#164397] text-white">
+      <div class="flex items-center gap-3">
+        <div
+          class="w-10 h-10 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 shadow-sm ring-1 ring-white/25">
+          <img src="/static/img/logo-smartgrid-bi.svg?v=2" alt="PC Đắk Lắk • ĐL Tuy An"
+            class="w-full h-full object-contain" />
+        </div>
+        <div class="min-w-0">
+          <div class="text-[10px] uppercase tracking-[0.12em] text-sky-200 font-bold">PC Đắk Lắk • ĐL Tuy An</div>
+          <div class="text-[12.5px] font-extrabold tracking-tight text-white leading-snug">PowerGrid Operating System</div>
+        </div>
+      </div>
+      <div
+        class="mt-3 flex items-center gap-2 text-[10.5px] leading-snug bg-white/15 border border-white/20 rounded-lg px-2.5 py-1.5 text-white">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+        <span id="healthBadge" class="font-semibold">Đang kết nối...</span>
+      </div>
+      <!-- Official EVN Red + Orange Brand Bar -->
+      <div class="absolute bottom-0 left-0 right-0 h-1 flex">
+        <div class="flex-1 bg-[#ED1C24]"></div>
+        <div class="w-1/3 bg-[#F58220]"></div>
+      </div>
+    </div>
+
+    <!-- Navigation -->
+    <nav class="px-3 py-3 space-y-0.5 flex-1 overflow-y-auto text-[13px]">
+      <div class="px-3 pt-1 pb-1 text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Trung tâm Điều hành
+      </div>
+      <button onclick="switchTab('exec')"
+        class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg transition" data-tab="exec">
+        <span class="flex items-center gap-2.5 truncate">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+          </svg>
+          <span class="truncate">Tổng quan & Sức khỏe</span>
+        </span>
+        <span id="navAlertsBadge"
+          class="hidden text-[10px] font-bold bg-[#ED1C24] text-white px-1.5 py-0.5 rounded-full num">0</span>
+      </button>
+      <button onclick="switchTab('ops-ledger')"
+        class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg transition" data-tab="ops-ledger">
+        <span class="flex items-center gap-2.5 min-w-0">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+          </svg>
+          <span class="truncate">Sổ Biến động &amp; Điều độ</span>
+        </span>
+        <span id="navOpsLedgerBadge" class="hidden px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold num">0</span>
+      </button>
+
+      <div class="px-3 pt-3.5 pb-1 text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Giám sát Vận hành TBA</div>
+      <button onclick="switchTab('overview')"
+        class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="overview">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+        </svg>
+        <span class="truncate">Mang tải & Tần suất</span>
+      </button>
+      <button onclick="switchTab('overload')"
+        class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg transition" data-tab="overload">
+        <span class="flex items-center gap-2.5 truncate">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.777 17.656 7.343A7.975 7.975 0 0120 13a7.975 7.975 0 01-2.343 5.657z" />
+          </svg>
+          <span class="truncate">Quá tải Cuộn dây</span>
+        </span>
+        <span id="navOverloadBadge"
+          class="hidden text-[10px] font-bold bg-[#F58220] text-white px-1.5 py-0.5 rounded-full num">0</span>
+      </button>
+      <button onclick="switchTab('voltage')"
+        class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="voltage">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M2 12h3.5l2.5-6.5 4 13 3-9.5 2 3H22" />
+        </svg>
+        <span class="truncate">Chất lượng Điện áp</span>
+      </button>
+      <button onclick="switchTab('unbalance')"
+        class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="unbalance">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M3 6l3 1m0 0l-3 9a5.002 5.002 0 006.001 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5.002 5.002 0 006.001 0M18 7l3 9m-3-9l-6-2m0-2v2m0 16V5m0 16H9m3 0h3" />
+        </svg>
+        <span class="truncate">Cân bằng Pha (Io%)</span>
+      </button>
+
+      <div class="px-3 pt-3.5 pb-1 text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Quy hoạch &amp; Xử lý Lưới</div>
+      <button onclick="switchTab('capacity')"
+        class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="capacity">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+        </svg>
+        <span class="truncate">Tối ưu Công suất &amp; Hoán đổi</span>
+      </button>
+      <button onclick="switchTab('lv-transfer')"
+        class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="lv-transfer">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+        </svg>
+        <span class="truncate">Chuyển tải Hạ thế 0.4kV</span>
+      </button>
+      <button onclick="switchTab('lifecycle')"
+        class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="lifecycle">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+        <span class="truncate">Hồ sơ &amp; Lịch sử MBA</span>
+      </button>
+
+      <div class="px-3 pt-3.5 pb-1 text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Công suất Phản kháng
+      </div>
+      <button onclick="switchTab('cspk-xt')"
+        class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg transition" data-tab="cspk-xt">
+        <span class="flex items-center gap-2.5 truncate">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
+          </svg>
+          <span class="truncate">Điều độ CSPK &amp; Tụ bù</span>
+        </span>
+        <span id="navXtBadge"
+          class="hidden text-[10px] font-bold bg-sky-100 text-[#164397] px-1.5 py-0.5 rounded-full num"></span>
+      </button>
+      <button onclick="switchTab('cspk-tba')"
+        class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="cspk-tba">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+        </svg>
+        <span class="truncate">Chi tiết Bù CSPK TBA</span>
+      </button>
+
+      <div class="px-3 pt-3.5 pb-1 text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Quản trị & Đồng bộ
+      </div>
+      <button onclick="switchTab('master')"
+        class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg transition" data-tab="master">
+        <span class="flex items-center gap-2.5 truncate">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
+          </svg>
+          <span class="truncate">Master DU LIEU TBA</span>
+        </span>
+        <span id="navMasterNewBadge"
+          class="hidden text-[10px] font-bold bg-[#F58220] text-white px-1.5 py-0.5 rounded-full num">0</span>
+      </button>
+      <button onclick="switchTab('sync')"
+        class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="sync">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+        <span class="truncate">Đồng bộ &amp; Kho dữ liệu</span>
+        <span id="syncNavAlertBadge"
+          class="ml-auto hidden px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold num">0</span>
+      </button>
+    </nav>
+
+    <!-- Bottom Docked Warehouse Card & Export -->
+    <div class="p-3.5 border-t border-slate-200 bg-slate-50/80 space-y-2.5">
+      <div class="rounded-xl bg-[#EFF5FF] border border-blue-200 p-3 text-[11px]">
+        <div class="flex items-center justify-between">
+          <span class="uppercase tracking-wider text-[#164397] font-bold text-[9px]">Kho Chuỗi Thời Gian</span>
+          <button onclick="switchTab('sync')" class="text-[10px] text-[#F58220] hover:underline font-bold" data-tip="Trung tâm điều hành kéo dữ liệu Doxa2, tải bù lịch sử 30–365 ngày, kho Bronze Parquet và lập lịch 06:00.">+
+            Backfill</button>
+        </div>
+        <div id="whCoverageBadge" class="font-bold text-slate-900 mt-1 truncate">Đang kiểm tra kho...</div>
+        <div class="w-full h-2 bg-blue-100 rounded-full overflow-hidden mt-2">
+          <div id="whCoverageBar"
+            class="h-full bg-gradient-to-r from-[#164397] to-[#F58220] rounded-full transition-all duration-500"
+            style="width:0%"></div>
+        </div>
+        <div id="whRowCountSub" class="text-[10px] text-slate-500 mt-1.5 flex justify-between"><span>Mục tiêu 365
+            ngày</span><span id="whRowsMini" class="num font-bold text-[#164397]"></span></div>
+      </div>
+
+      <a id="exportLink" href="/api/export/excel"
+        class="flex items-center justify-center gap-2 w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+        </svg>
+        <span>Xuất Báo cáo Excel</span>
+      </a>
+    </div>
+  </aside>
+
+  <!-- MAIN CONTENT -->
+  <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
+    <!-- TOP HEADER WITH MULTI-PERIOD SWITCHER -->
+    <header
+      class="bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 z-10 shadow-sm">
+      <div>
+        <h1 id="pageTitle" class="text-base font-extrabold text-[#164397]">Tổng quan & Sức khỏe Lưới điện</h1>
+        <p id="pageSub" class="text-[11px] text-slate-500">Phân tích đa chiều từ Kho dữ liệu Chuỗi thời gian EVN</p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button onclick="openOmniSearch()" title="Tìm kiếm toàn hệ thống, cú pháp thông minh hoặc dán mã Excel (Ctrl+K)"
+          class="px-3 py-1.5 rounded-lg bg-[#EFF5FF] hover:bg-blue-100 border border-blue-200 text-[#164397] text-xs font-bold flex items-center gap-2 transition">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 1010.5 18a7.5 7.5 0 006.15-3.35z" />
+          </svg>
+          <span>Tìm nhanh</span>
+          <kbd
+            class="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-mono text-slate-500">Ctrl+K</kbd>
+        </button>
+
+        <!-- Global Timeframe Preset Buttons -->
+        <div class="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-semibold">
+          <button onclick="setPeriod('1d')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1d" data-tip="Xem dữ liệu của 1 ngày gần nhất có số liệu trong kho.">1
+            Ngày</button>
+          <button onclick="setPeriod('1w')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1w" data-tip="Xem dữ liệu tổng hợp 7 ngày gần nhất (rolling 7 ngày).">1
+            Tuần</button>
+          <button onclick="setPeriod('1m')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1m" data-tip="Xem dữ liệu tổng hợp 30 ngày gần nhất (rolling 30 ngày — chuẩn đánh giá mang tải &amp; san tải).">1
+            Tháng</button>
+          <button onclick="setPeriod('1q')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1q" data-tip="Xem dữ liệu tổng hợp 90 ngày gần nhất (1 Quý).">1
+            Quý</button>
+          <button onclick="setPeriod('1y')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1y" data-tip="Xem dữ liệu tổng hợp 365 ngày gần nhất (1 Năm).">1
+            Năm</button>
+        </div>
+
+        <div class="flex items-center bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 gap-1.5 text-xs">
+          <input id="startDate" type="date" onchange="onCustomDateChange()"
+            class="bg-transparent font-semibold text-slate-700 focus:outline-none" />
+          <span class="text-slate-400">→</span>
+          <input id="endDate" type="date" onchange="onCustomDateChange()"
+            class="bg-transparent font-semibold text-slate-700 focus:outline-none" />
+        </div>
+
+        <button id="tthtExpiryAlertBtn" type="button" onclick="if (typeof openTthtSyncModal === 'function') openTthtSyncModal()"
+          title="Phiên Cookie TTHT đã hết hạn 24h — Bấm để Quản trị viên gia hạn lại (dữ liệu cũ trong kho vẫn hoạt động bình thường)"
+          class="hidden px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 text-xs font-bold shadow-sm transition flex items-center gap-1 cursor-pointer">
+          <span>⚠️ TTHT hết hạn</span>
+        </button>
+
+        <button onclick="startQuickSync()"
+          title="Tự động kiểm tra ngày cuối đang có trong kho và kéo bù đủ toàn bộ các ngày còn thiếu cho tới hôm nay (kể cả nghỉ 1 tuần hoặc 1 tháng chưa bấm!)"
+          class="px-3.5 py-1.5 rounded-lg bg-[#F58220] hover:bg-[#E07112] text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 5l7 7-7 7M5 5l7 7-7 7" />
+          </svg>
+          <span>Đồng bộ đến hôm nay</span>
+        </button>
+
+        <button id="syncBtn" onclick="startSync()" title="Kéo lại toàn bộ khung ngày đang chọn"
+          class="px-3.5 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103478] text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          <span>Đồng bộ Kỳ này</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- PROGRESS STRIP -->
+    <div id="progressBarWrap" class="hidden bg-sky-50 border-b border-sky-200 px-6 py-2 shrink-0">
+      <div class="flex justify-between text-xs mb-1">
+        <span id="syncMsg" class="text-sky-900 font-semibold">Đang chạy...</span>
+        <span id="syncPct" class="font-bold num text-sky-900">0%</span>
+      </div>
+      <div class="w-full bg-sky-200 h-1.5 rounded-full overflow-hidden">
+        <div id="syncBar" class="bg-[#0f2f52] h-1.5 transition-all duration-300" style="width:0%"></div>
+      </div>
+    </div>
+
+    <!-- SCROLLABLE VIEWPORT -->
+    <main class="flex-1 overflow-y-auto p-6 space-y-6">
+      <div id="whBanner"
+        class="hidden bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+        <div id="whBannerText"></div>
+        <button onclick="switchTab('sync')"
+          class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0" data-tip="Trung tâm điều hành kéo dữ liệu Doxa2, tải bù lịch sử 30–365 ngày, kho Bronze Parquet và lập lịch 06:00.">Mở Backfill
+          Lịch sử →</button>
+      </div>
+
+      <!-- THANH ĐIỀU HÀNH BÁO TỔ & HẬU KIỂM -->
+      <div id="remControlBar"
+        class="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 font-semibold text-[11px]">
+            <button type="button" onclick="setViewMode('active')" id="vmActiveBtn"
+              class="px-2.5 py-1 rounded-md bg-[#164397] text-white cursor-pointer" data-tip="Thực hiện thao tác: 🎯 Điều hành (Sau xử lý).">🎯 Điều hành (Sau xử lý)</button>
+            <button type="button" onclick="setViewMode('history')" id="vmHistoryBtn"
+              class="px-2.5 py-1 rounded-md text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 📚 Toàn kỳ lịch sử.">📚 Toàn kỳ lịch sử</button>
+          </div>
+          <div id="remSummaryBadges" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
+        </div>
+      </div>
+
+      <!-- 0. EXECUTIVE HOME (HEALTH SCORE + MULTI-PERIOD INSIGHTS) -->
+      <section id="view-exec" class="view-panel space-y-5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <button onclick="onTopKpiClick('all')"
+            class="text-left bg-white rounded-xl border border-slate-200 border-t-4 border-t-[#164397] p-4 shadow-sm hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: TBA Phân tích trong Kỳ — DSPM: — • RF SPIDER: — Xem →.">
+            <div class="flex justify-between items-start gap-2">
+              <div>
+                <div class="text-xs font-semibold text-slate-500">TBA Phân tích trong Kỳ</div>
+                <div id="ex-total" class="text-2xl font-extrabold text-slate-900 mt-1 num">—</div>
+              </div>
+              <div
+                class="w-9 h-9 rounded-lg bg-[#164397] text-white flex items-center justify-center shrink-0 shadow-sm">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+                </svg>
+              </div>
+            </div>
+            <div class="flex justify-between items-center mt-2">
+              <span id="ex-total-sub" class="text-[11px] text-slate-500">DSPM: — • RF SPIDER: —</span>
+              <span class="text-[10px] font-bold text-[#164397]">Xem →</span>
+            </div>
+          </button>
+
+          <button id="topKpiAlerts" onclick="onTopKpiClick('alerts')"
+            class="text-left bg-white rounded-xl border border-slate-200 border-t-4 border-t-[#ED1C24] p-4 shadow-sm hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Trạm Nguy cấp / Cảnh báo — Điểm Sức khỏe &amp;lt; 65 / 100 Lọc ↓.">
+            <div class="flex justify-between items-start gap-2">
+              <div>
+                <div class="text-xs font-semibold text-slate-500">Trạm Nguy cấp / Cảnh báo</div>
+                <div id="ex-alerts" class="text-2xl font-extrabold text-[#ED1C24] mt-1 num">—</div>
+              </div>
+              <div
+                class="w-9 h-9 rounded-lg bg-[#ED1C24] text-white flex items-center justify-center shrink-0 shadow-sm">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+              </div>
+            </div>
+            <div class="flex justify-between items-center mt-2">
+              <span id="ex-alerts-sub" class="text-[11px] text-slate-500">Điểm Sức khỏe &lt; 65 / 100</span>
+              <span class="text-[10px] font-bold text-[#ED1C24]">Lọc ↓</span>
+            </div>
+          </button>
+
+          <button onclick="onTopKpiClick('health')"
+            class="text-left bg-white rounded-xl border border-slate-200 border-t-4 border-t-emerald-600 p-4 shadow-sm hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Điểm Sức khỏe TB Toàn lưới — Thang 100 điểm (TBA Ngành điện) Bảng ↓.">
+            <div class="flex justify-between items-start gap-2">
+              <div>
+                <div class="text-xs font-semibold text-slate-500">Điểm Sức khỏe TB Toàn lưới</div>
+                <div id="ex-avg-health" class="text-2xl font-extrabold text-emerald-600 mt-1 num">—</div>
+              </div>
+              <div
+                class="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round"
+                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+              </div>
+            </div>
+            <div class="flex justify-between items-center mt-2">
+              <span class="text-[11px] text-slate-500">Thang 100 điểm (TBA Ngành điện)</span>
+              <span class="text-[10px] font-bold text-emerald-700">Bảng ↓</span>
+            </div>
+          </button>
+
+          <button onclick="onTopKpiClick('cspk')"
+            class="text-left bg-white rounded-xl border border-slate-200 border-t-4 border-t-[#F58220] p-4 shadow-sm hover:shadow-md transition cursor-pointer">
+            <div class="flex justify-between items-start gap-2">
+              <div>
+                <div class="text-xs font-semibold text-slate-500">Điều độ CSPK Xuất tuyến</div>
+                <div id="ex-kpi" class="text-2xl font-extrabold text-[#F58220] mt-1 num">—</div>
+              </div>
+              <div
+                class="w-9 h-9 rounded-lg bg-[#F58220] text-white flex items-center justify-center shrink-0 shadow-sm">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
+                </svg>
+              </div>
+            </div>
+            <div class="flex justify-between items-center mt-2 gap-2">
+              <span id="ex-kpi-sub" class="text-[11px] text-slate-500 leading-snug">Đang tải dữ liệu Q...</span>
+              <span class="text-[10px] font-bold text-[#F58220] shrink-0">Điều độ →</span>
+            </div>
+          </button>
+        </div>
+
+        <!-- OPERATIONAL PULSE STRIP (SYNCED WITH OPS LEDGER / TAB 7-8-9-10 / MASTER) -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          <button onclick="switchTab('ops-ledger')"
+            class="text-left bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm hover:border-amber-400 hover:shadow transition cursor-pointer flex items-center justify-between gap-2">
+            <div>
+              <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">MBA Mượn tạm</div>
+              <div id="ex-ops-loaned" class="text-lg font-extrabold text-amber-600 num mt-0.5">—</div>
+            </div>
+            <span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">Sổ ĐĐ →</span>
+          </button>
+          <button onclick="switchTab('lv-transfer')"
+            class="text-left bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm hover:border-sky-400 hover:shadow transition cursor-pointer flex items-center justify-between gap-2">
+            <div>
+              <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">San tải 0.4kV đã lưu</div>
+              <div id="ex-ops-lv" class="text-lg font-extrabold text-sky-700 num mt-0.5">—</div>
+            </div>
+            <span class="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">0.4kV →</span>
+          </button>
+          <button onclick="switchTab('capacity')"
+            class="text-left bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm hover:border-indigo-400 hover:shadow transition cursor-pointer flex items-center justify-between gap-2">
+            <div>
+              <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Biến động Hoán đổi MBA</div>
+              <div id="ex-ops-changes" class="text-lg font-extrabold text-indigo-700 num mt-0.5">—</div>
+            </div>
+            <span class="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">Tab 7 →</span>
+          </button>
+          <button onclick="switchTab('lifecycle')"
+            class="text-left bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm hover:border-emerald-400 hover:shadow transition cursor-pointer flex items-center justify-between gap-2">
+            <div>
+              <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">MBA Dự phòng trong kho</div>
+              <div id="ex-ops-spare" class="text-lg font-extrabold text-emerald-700 num mt-0.5">—</div>
+            </div>
+            <span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">Hồ sơ →</span>
+          </button>
+          <button onclick="switchTab('master')"
+            class="text-left bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm hover:border-rose-400 hover:shadow transition cursor-pointer flex items-center justify-between gap-2">
+            <div>
+              <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Cảnh báo Master TBA</div>
+              <div id="ex-ops-master" class="text-lg font-extrabold text-rose-600 num mt-0.5">—</div>
+            </div>
+            <span class="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md">Master →</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div class="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex justify-between items-center mb-3">
+              <h3 class="text-sm font-bold text-[#164397]">Phân bố Sức khỏe TBA Ngành điện (Health Score)</h3>
+              <button onclick="switchTab('overview')" class="text-xs font-bold text-[#164397] hover:underline">Chi tiết Mang tải →</button>
+            </div>
+            <canvas id="execHealthChart" height="145"></canvas>
+          </div>
+          <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex justify-between items-center mb-3">
+              <h3 class="text-sm font-bold text-[#164397]">Tỷ lệ % Thiếu / % Dư Q Xuất tuyến trong Kỳ</h3>
+              <button onclick="switchTab('cspk-xt')" class="text-xs font-bold text-[#164397] hover:underline">Soi XT &amp; Trạm con →</button>
+            </div>
+            <canvas id="execCspkChart" height="105"></canvas>
+          </div>
+        </div>
+
+        <!-- FEEDER HEALTH MATRIX -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+            <div>
+              <h3 class="text-sm font-bold text-[#164397]">Ma trận Sức khỏe &amp; Phụ tải theo Xuất tuyến Trung thế</h3>
+              <p class="text-[11px] text-slate-500">Nhấp vào thẻ Xuất tuyến để lọc nhanh bảng ưu tiên bên dưới • Bấm <b>360°</b> để mở hồ sơ Xuất tuyến</p>
+            </div>
+            <span id="execFeederMatrixMeta" class="text-[11px] font-semibold text-slate-500"></span>
+          </div>
+          <div id="execFeederMatrix" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"></div>
+        </div>
+
+        <!-- 4 ACTION QUEUE CARDS DIRECTLY ABOVE PRIORITY TABLE -->
+        <div class="space-y-3" id="execTableSection">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <button onclick="setExecActionFilter('overload')"
+              class="act-card text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-[#ED1C24] p-3.5 shadow-sm hover:border-[#ED1C24] hover:shadow transition cursor-pointer"
+              data-act="overload" data-tip="Thực hiện thao tác: 1. San tải / Nâng MBA 0 MBA Đầy/Quá tải (Smax ≥80%).">
+              <div class="flex justify-between items-center">
+                <span class="text-[11px] font-bold uppercase tracking-wide text-[#ED1C24]">1. San tải / Nâng MBA</span>
+                <span id="aq-overload" class="text-lg font-extrabold text-[#ED1C24] num">0</span>
+              </div>
+              <div class="text-[11px] text-slate-500 mt-1">MBA Đầy/Quá tải (Smax ≥80%)</div>
+            </button>
+            <button onclick="setExecActionFilter('unbalance')"
+              class="act-card text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-[#F58220] p-3.5 shadow-sm hover:border-[#F58220] hover:shadow transition cursor-pointer"
+              data-act="unbalance" data-tip="Thực hiện thao tác: 2. Đảo pha San tải 0 Quá tải 1 pha dù Smax &amp;lt;80% / Io% &amp;gt;30%.">
+              <div class="flex justify-between items-center">
+                <span class="text-[11px] font-bold uppercase tracking-wide text-[#F58220]">2. Đảo pha San tải</span>
+                <span id="aq-unbalance" class="text-lg font-extrabold text-[#F58220] num">0</span>
+              </div>
+              <div class="text-[11px] text-slate-500 mt-1">Quá tải 1 pha dù Smax &lt;80% / Io% &gt;30%</div>
+            </button>
+            <button onclick="setExecActionFilter('meter')"
+              class="act-card text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-[#164397] p-3.5 shadow-sm hover:border-[#164397] hover:shadow transition cursor-pointer"
+              data-act="meter" data-tip="Thực hiện thao tác: 3. Đo đếm / Mất pha TI 0 Pha dòng ≈ 0A khi mang tải hoặc Spike/Lỗi P.">
+              <div class="flex justify-between items-center">
+                <span class="text-[11px] font-bold uppercase tracking-wide text-[#164397]">3. Đo đếm / Mất pha TI</span>
+                <span id="aq-meter" class="text-lg font-extrabold text-[#164397] num">0</span>
+              </div>
+              <div class="text-[11px] text-slate-500 mt-1">Pha dòng ≈ 0A khi mang tải hoặc Spike/Lỗi P</div>
+            </button>
+            <button onclick="setExecActionFilter('voltage_cspk')"
+              class="act-card text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-sky-500 p-3.5 shadow-sm hover:border-sky-500 hover:shadow transition cursor-pointer"
+              data-act="voltage_cspk" data-tip="Thực hiện thao tác: 4. Điện áp &amp; Tụ bù 0 Quá áp &amp;gt;15%, Thấp áp, Dư/Thiếu Q.">
+              <div class="flex justify-between items-center">
+                <span class="text-[11px] font-bold uppercase tracking-wide text-sky-600">4. Điện áp & Tụ bù</span>
+                <span id="aq-vc" class="text-lg font-extrabold text-sky-600 num">0</span>
+              </div>
+              <div class="text-[11px] text-slate-500 mt-1">Quá áp &gt;15%, Thấp áp, Dư/Thiếu Q</div>
+            </button>
+          </div>
+
+          <div id="execTableCard" class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div
+              class="px-5 py-3 border-b border-slate-200 flex flex-wrap justify-between items-center gap-3 bg-slate-50/70">
+              <div>
+                <h3 id="execTableTitle" class="text-sm font-bold text-slate-800">Bảng Xếp Hạng Ưu Tiên Đầu Tư & Xử Lý
+                  (Theo Điểm Sức Khỏe)</h3>
+                <p class="text-[11px] text-slate-500">Nhấp vào một trạm để mở Hồ sơ TBA 360° • Chọn lại thẻ Tổ đội để bỏ
+                  lọc</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <select id="execSysFilter" onchange="renderExecTableOnly()"
+                  class="bg-white border border-slate-300 rounded-lg px-2 py-1 font-medium">
+                  <option value="">DSPM + RF</option>
+                  <option value="DSPM">DSPM</option>
+                  <option value="RF">RF SPIDER</option>
+                </select>
+                <select id="execXtFilter" onchange="renderExecTableOnly()"
+                  class="bg-white border border-slate-300 rounded-lg px-2.5 py-1 font-medium">
+                  <option value="">Tất cả Xuất tuyến</option>
+                </select>
+                <select id="execRiskFilter" onchange="renderExecTableOnly()"
+                  class="bg-white border border-slate-300 rounded-lg px-2 py-1 font-medium">
+                  <option value="">Mọi mức SK</option>
+                  <option value="Nguy cấp">Nguy cấp (&lt;48)</option>
+                  <option value="Cảnh báo">Cảnh báo (48–64)</option>
+                  <option value="Theo dõi">Theo dõi (65–81)</option>
+                  <option value="Tốt">Tốt (≥82)</option>
+                </select>
+                <select id="execLoaiFilter" onchange="renderExecTableOnly()"
+                  class="bg-white border border-slate-300 rounded-lg px-2 py-1 font-medium">
+                  <option value="">1P + 3P</option>
+                  <option value="3 pha">3 pha</option>
+                  <option value="1 pha">1 pha</option>
+                </select>
+                <input id="execSearchFilter" oninput="renderExecTableOnly()" type="text"
+                  placeholder="Tìm mã / tên trạm..."
+                  class="bg-white border border-slate-300 rounded-lg px-2.5 py-1 w-40" />
+                <button id="execClearFilterBtn" onclick="clearAllExecFilters()"
+                  class="hidden px-2.5 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 font-semibold text-slate-700">Bỏ
+                  lọc</button>
+                <button id="execShowAllBtn" onclick="toggleExecShowAll()"
+                  class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 font-semibold text-slate-700">Hiện tất cả</button>
+                <span id="execPriorityCnt" class="font-bold bg-rose-100 text-rose-700 px-2.5 py-1 rounded-full num">0
+                  trạm</span>
+              </div>
+            </div>
+            <div class="overflow-x-auto max-h-[34rem]">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0 z-10">
+                  <tr>
+                    <th class="px-3 py-2.5 whitespace-nowrap"
+                      data-tip="Điểm Sức khỏe tổng hợp (0–100): Tốt ≥82, Theo dõi 65–81, Cảnh báo 48–64, Nguy cấp <48">
+                      Điểm SK</th>
+                    <th class="px-3 py-2.5 whitespace-nowrap"
+                      data-tip="Mã phụ (T.xxx), Tên TBA, Hệ thống đo xa (DSPM/RF), Xuất tuyến, Mã ĐĐ và cảnh báo Master/Doxa2 (nếu có)">
+                      Trạm Biến Áp &amp; Xuất tuyến</th>
+                    <th class="px-2 py-2.5 whitespace-nowrap"
+                      data-tip="Nhóm vấn đề ưu tiên cao nhất mà trạm đang gặp để phân tổ đội xử lý">Vấn đề chính</th>
+                    <th class="px-2 py-2.5 whitespace-nowrap"
+                      data-tip="Dòng trên: % Mang tải Smax/Sđm kèm (kVA). Dòng dưới: % dòng pha lớn nhất so với Iđm và Io% lệch pha (nếu >30%)">
+                      Phụ tải / Dòng pha</th>
+                    <th class="px-2 py-2.5 text-right whitespace-nowrap"
+                      data-tip="So sánh Smax trung bình nửa cuối kỳ với nửa đầu kỳ (> +5%: đang tăng tải, < -5%: đang giảm tải)">
+                      Xu hướng</th>
+                    <th class="px-3 py-2.5 whitespace-nowrap"
+                      data-tip="Tối đa 3 khuyến nghị trọng tâm cần xử lý ngay (bấm vào trạm để xem chi tiết đầy đủ 5 mảng)">
+                      Khuyến nghị Trọng tâm</th>
+                    <th class="px-3 py-2.5 text-right whitespace-nowrap"
+                      data-tip="Mở nhanh Hồ sơ 360°, Quy hoạch Chuyển tải 0.4kV hoặc Tối ưu Công suất MBA">
+                      Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody id="execPriorityBody" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 1..4 & 6: UNIFIED TBA WORKSPACE + SIÊU BỘ LỌC -->
+      <section id="view-tba" class="view-panel hidden space-y-5">
+        <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2.5">
+            <div class="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-semibold gap-0.5">
+              <button onclick="setSysSeg('')" class="seg-btn px-3 py-1 rounded-md transition" data-seg="" data-tip="Thực hiện thao tác: Tất cả.">Tất
+                cả</button>
+              <button onclick="setSysSeg('DSPM')" class="seg-btn px-3 py-1 rounded-md transition" data-seg="DSPM" data-tip="Thực hiện thao tác: MBA DSPM.">MBA
+                DSPM</button>
+              <button onclick="setSysSeg('RF')" class="seg-btn px-3 py-1 rounded-md transition" data-seg="RF" data-tip="Thực hiện thao tác: MBA RF SPIDER.">MBA RF
+                SPIDER</button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <select id="fStatus" onchange="resetPageAndRender()"
+                class="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium"></select>
+              <select id="fXt" onchange="resetPageAndRender()"
+                class="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium">
+                <option value="">Tất cả Xuất tuyến</option>
+              </select>
+              <select id="fTaiSan" onchange="resetPageAndRender()"
+                class="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium">
+                <option value="Ngành điện" selected>Tài sản: Ngành điện</option>
+                <option value="">Tài sản: Tất cả</option>
+                <option value="Khách hàng">Khách hàng</option>
+                <option value="Đầu nguồn">Đầu nguồn</option>
+                <option value="Đo ghi ranh giới">Đo ghi ranh giới</option>
+                <option value="C.tơ KH DSPM">C.tơ KH DSPM</option>
+              </select>
+              <label id="fBadXtWrap"
+                class="hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-rose-50 border border-rose-200 rounded-lg cursor-pointer font-medium text-rose-800">
+                <input id="fBadXtOnly" type="checkbox" onchange="resetPageAndRender()" /><span>Chỉ TBA thuộc XT
+                  Xấu</span>
+              </label>
+              <input id="fSearch" oninput="resetPageAndRender()" type="text" placeholder="Tìm mã / tên / T.xxx..."
+                class="bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 w-44" />
+              <button onclick="toggleSuperFilter()" id="superFilterToggleBtn"
+                class="px-3 py-1.5 rounded-lg bg-[#EFF5FF] hover:bg-blue-100 text-[#164397] border border-blue-300 font-bold flex items-center gap-1.5" data-tip="Thực hiện thao tác: Siêu bộ lọc 0.">
+                <span>Siêu bộ lọc</span>
+                <span id="sfActiveBadge"
+                  class="hidden px-1.5 py-0.2 rounded-full bg-[#F58220] text-white text-[10px] num">0</span>
+              </button>
+              <button id="resetFiltersBtn" onclick="resetSuperFilters()"
+                title="Khôi phục toàn bộ bộ lọc & tìm kiếm về mặc định"
+                class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 border border-slate-200 font-medium transition cursor-pointer">↺
+                Đặt lại</button>
+              <span class="hidden sm:inline-block h-5 w-px bg-slate-200 mx-0.5"></span>
+              <button onclick="exportFilteredExcel()" title="Xuất Excel đúng theo các trạm đang hiển thị sau khi lọc"
+                class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm cursor-pointer">Xuất
+                Excel lọc</button>
+              <button onclick="copyFilteredZalo(this)" title="Chép danh sách trạm đang lọc dán vào Zalo"
+                class="px-2.5 py-1.5 rounded-lg bg-[#0068FF] hover:bg-blue-700 text-white font-semibold shadow-sm cursor-pointer">💬
+                Chép Zalo lọc</button>
+            </div>
+          </div>
+
+          <!-- SUPER FILTER COLLAPSIBLE PANEL -->
+          <div id="superFilterPanel"
+            class="hidden pt-3 border-t border-slate-200 space-y-3 text-xs bg-[#F8FAFC] -mx-3.5 px-3.5 pb-2">
+            <!-- Saved Views Bar -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+              <div id="sfSavedViewsBar" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
+              <button type="button" onclick="saveCurrentSuperFilter()"
+                class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-semibold text-[11px] cursor-pointer shrink-0" data-tip="Thực hiện thao tác: ⭐ Lưu bộ lọc hiện tại.">⭐
+                Lưu bộ lọc hiện tại</button>
+            </div>
+
+            <!-- Context-Aware 1-Click Presets with Live Counts -->
+            <div id="sfContextPresets" class="flex flex-wrap items-center gap-1.5"></div>
+
+            <!-- Tier 1: 6 Core Filters -->
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+              <div>
+                <label class="block text-[10px] font-bold text-emerald-700 mb-0.5">Báo Tổ &amp; Hậu kiểm</label>
+                <select id="sfRemStatus" onchange="resetPageAndRender()"
+                  class="w-full bg-white border border-emerald-300 rounded-lg px-2 py-1.5">
+                  <option value="">Tất cả trạng thái</option>
+                  <option value="__UNHANDLED__">Chưa báo Tổ / Chưa xử lý</option>
+                  <option value="planned">📋 Đã báo Tổ (chờ làm)</option>
+                  <option value="planned_overdue">⏰ Quá hạn sau khi báo Tổ</option>
+                  <option value="waiting_data">⏳ Chờ dữ liệu sau R</option>
+                  <option value="passed">✅ Đạt hậu kiểm</option>
+                  <option value="partial">🟡 Giảm 1 phần</option>
+                  <option value="failed">⚠️ Chưa đạt / Tái phát</option>
+                  <option value="signal_lost">🔇 Mất tín hiệu sau R</option>
+                  <option value="__AUTO_HINT__">💡 Tự ổn (chưa báo R)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Tính chất lặp tải</label>
+                <select id="sfRecurrence" onchange="resetPageAndRender()"
+                  class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5">
+                  <option value="">Tất cả tần suất</option>
+                  <option value="Lặp lại thường xuyên">Lặp lại thường xuyên</option>
+                  <option value="Lặp lại định kỳ">Lặp lại định kỳ</option>
+                  <option value="Đột biến đơn lẻ">Đột biến đơn lẻ</option>
+                  <option value="Non tải dài hạn">Non tải dài hạn (&lt;20%)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Loại pha MBA</label>
+                <select id="sfLoai" onchange="resetPageAndRender()"
+                  class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5">
+                  <option value="">Tất cả (1P + 3P)</option>
+                  <option value="3 pha">MBA 3 pha</option>
+                  <option value="1 pha">MBA 1 pha</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Mức Sức khỏe</label>
+                <select id="sfRisk" onchange="resetPageAndRender()"
+                  class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5">
+                  <option value="">Mọi mức SK</option>
+                  <option value="Nguy cấp">Nguy cấp (&lt;48)</option>
+                  <option value="Cảnh báo">Cảnh báo (48–64)</option>
+                  <option value="Theo dõi">Theo dõi (65–81)</option>
+                  <option value="Tốt">Tốt (≥82)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Nhóm Tổ đội</label>
+                <select id="sfAction" onchange="resetPageAndRender()"
+                  class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5">
+                  <option value="">Tất cả Tổ đội</option>
+                  <option value="overload">Tổ 1: San tải / Nâng MBA</option>
+                  <option value="unbalance">Tổ 2: Đảo pha San tải</option>
+                  <option value="meter">Tổ 3: Đo đếm / Mất pha TI</option>
+                  <option value="voltage_cspk">Tổ 4: Điện áp &amp; Tụ bù</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Số dòng / trang</label>
+                <select id="sfPageSize" onchange="pageSize=parseInt(this.value,10); resetPageAndRender()"
+                  class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-semibold">
+                  <option value="25">25 trạm / trang</option>
+                  <option value="50">50 trạm / trang</option>
+                  <option value="100">100 trạm / trang</option>
+                  <option value="9999">Hiển thị Tất cả</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Tab-Specific Thresholds (visibility controlled by JS per tab) -->
+            <div
+              class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 bg-white p-2.5 rounded-lg border border-slate-200">
+              <div class="sf-tab-grp" data-tabs="overview,overload,unbalance">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">% Mang tải Smax ≥</label>
+                <input id="sfLoadMin" type="number" oninput="resetPageAndRender()" placeholder="VD: 80"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 num" />
+              </div>
+              <div class="sf-tab-grp" data-tabs="overview,overload,unbalance">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">% Mang tải Smax ≤</label>
+                <input id="sfLoadMax" type="number" oninput="resetPageAndRender()" placeholder="VD: 80"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 num" />
+              </div>
+              <div class="sf-tab-grp" data-tabs="overview">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Khung giờ đỉnh tải</label>
+                <select id="sfPeakBand" onchange="resetPageAndRender()"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
+                  <option value="">Mọi khung giờ</option>
+                  <option value="Cao điểm tối">Cao điểm tối (17–21h)</option>
+                  <option value="Giờ nắng">Giờ nắng (09–15h)</option>
+                  <option value="Thấp điểm đêm">Thấp điểm đêm (22–05h)</option>
+                </select>
+              </div>
+              <div class="sf-tab-grp" data-tabs="overload,unbalance">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">% Imax / Iđm ≥</label>
+                <input id="sfIMin" type="number" oninput="resetPageAndRender()" placeholder="VD: 100"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 num" />
+              </div>
+              <div class="sf-tab-grp" data-tabs="overload">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Pha nặng nhất</label>
+                <select id="sfMaxPhase" onchange="resetPageAndRender()"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
+                  <option value="">Cả 3 pha</option>
+                  <option value="Pha A">Pha A</option>
+                  <option value="Pha B">Pha B</option>
+                  <option value="Pha C">Pha C</option>
+                </select>
+              </div>
+              <div class="sf-tab-grp" data-tabs="unbalance,overload">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Io% đỉnh ≥</label>
+                <input id="sfIoMin" type="number" oninput="resetPageAndRender()" placeholder="VD: 30"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 num" />
+              </div>
+              <div class="sf-tab-grp" data-tabs="unbalance">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">% Giảm tải đảo pha ≥</label>
+                <input id="sfRedMin" type="number" oninput="resetPageAndRender()" placeholder="VD: 20"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 num" />
+              </div>
+              <div class="sf-tab-grp" data-tabs="voltage,cspk-tba">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Chất lượng Điện áp</label>
+                <select id="sfVolt" onchange="resetPageAndRender()"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
+                  <option value="">Mọi điện áp</option>
+                  <option value="cực đoan">Quá áp cực đoan (&gt;+15%)</option>
+                  <option value="Thấp áp">Thấp áp giờ tải (&lt;-10%)</option>
+                  <option value="Cao áp">Cao áp (+10–15%)</option>
+                </select>
+              </div>
+              <div class="sf-tab-grp" data-tabs="voltage">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Chênh áp ΔU (V) ≥</label>
+                <input id="sfDeltaUMin" type="number" oninput="resetPageAndRender()" placeholder="VD: 25"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 num" />
+              </div>
+              <div class="sf-tab-grp" data-tabs="cspk-tba">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Sự cố Tủ tụ &amp; Đo đếm</label>
+                <select id="sfCspkHw" onchange="resetPageAndRender()"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
+                  <option value="">Tất cả</option>
+                  <option value="cap_phase_fault">Đứt chì tụ 1 pha</option>
+                  <option value="stuck_contactor">Nghi dính khởi động từ</option>
+                  <option value="cap_hunting">Đóng cắt liên tục (Săn tụ)</option>
+                  <option value="cap_overvolt">Tụ chịu quá áp &gt;418V</option>
+                  <option value="meter_q_dead">Mất kênh đo Q</option>
+                </select>
+              </div>
+              <div class="sf-tab-grp" data-tabs="cspk-tba">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Điểm ưu tiên CSPK ≥</label>
+                <input id="sfCspkPriMin" type="number" oninput="resetPageAndRender()" placeholder="VD: 60"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 num" />
+              </div>
+              <div class="sf-tab-grp" data-tabs="cspk-tba">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Chuỗi vi phạm (ngày) ≥</label>
+                <input id="sfCspkStreakMin" type="number" oninput="resetPageAndRender()" placeholder="VD: 5"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 num" />
+              </div>
+              <div class="sf-tab-grp" data-tabs="cspk-tba,overview">
+                <label class="block text-[10px] font-bold text-slate-500 mb-0.5">cosφ đỉnh ≤</label>
+                <input id="sfCosMax" type="number" step="0.01" oninput="resetPageAndRender()" placeholder="VD: 0.85"
+                  class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 num" />
+              </div>
+            </div>
+
+            <!-- Tier 2: Collapsible Cross-Tab, Multi-XT, Master Hygiene & Excel Paste -->
+            <div>
+              <button type="button" onclick="document.getElementById('sfAdvancedCrossWrap').classList.toggle('hidden')"
+                class="text-[11px] font-bold text-[#164397] hover:underline cursor-pointer" data-tip="Thực hiện thao tác: ▸ Mở rộng: Lọc chéo, Nhiều Xuất tuyến, Dải Sđm, Hồ sơ Master &amp;amp; Dán mã Excel.">▸ Mở rộng: Lọc chéo, Nhiều
+                Xuất tuyến, Dải Sđm, Hồ sơ Master &amp; Dán mã Excel</button>
+              <div id="sfAdvancedCrossWrap"
+                class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 mt-2 pt-2 border-t border-slate-200/70">
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Nhiều Xuất tuyến (phẩy)</label>
+                  <input id="sfMultiXt" type="text" oninput="resetPageAndRender()" placeholder="VD: 476, 478"
+                    class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Dán danh sách Mã từ Excel</label>
+                  <input id="sfPasteCodes" type="text" oninput="resetPageAndRender()"
+                    placeholder="Dán cột mã: PC08EE01, PC08EE02..."
+                    class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-mono" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Hồ sơ Master &amp; Đủ mẫu</label>
+                  <select id="sfMasterWarn" onchange="resetPageAndRender()"
+                    class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5">
+                    <option value="">Tất cả hồ sơ</option>
+                    <option value="Mới Doxa2">Mới Doxa2 (chưa vào Master)</option>
+                    <option value="Thiếu">Thiếu Sđm / Xuất tuyến</option>
+                    <option value="Ngừng Doxa2">Ngừng Doxa2</option>
+                    <option value="Khác tên Doxa2">Khác tên Doxa2</option>
+                    <option value="__LOW_COMP__">Độ đủ mẫu &lt; 85%</option>
+                    <option value="__HAS_SPIKE__">Có lọc xung nhiễu</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Tình trạng Bù / Tụ</label>
+                  <select id="sfBu" onchange="resetPageAndRender()"
+                    class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5">
+                    <option value="">Mọi trạng thái bù</option>
+                    <option value="Có dàn bù">Đã có dàn bù</option>
+                    <option value="Cần kiểm tra lại">Cần kiểm tra lại / Chưa bù</option>
+                    <option value="CSPK_Dư bù">Đang Dư bù Q</option>
+                    <option value="CSPK_Thiếu bù">Đang Thiếu bù Q</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Công suất Sđm (kVA)</label>
+                  <div class="flex items-center gap-1">
+                    <input id="sfSdmMin" type="number" oninput="resetPageAndRender()" placeholder="Từ"
+                      class="w-1/2 bg-white border border-slate-300 rounded-lg px-2 py-1.5 num" />
+                    <input id="sfSdmMax" type="number" oninput="resetPageAndRender()" placeholder="Đến"
+                      class="w-1/2 bg-white border border-slate-300 rounded-lg px-2 py-1.5 num" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ACTIVE FILTER CHIPS -->
+          <div id="sfChipsBar"
+            class="hidden flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 text-[11px]"></div>
+        </div>
+
+        <div id="tbaKpis" class="grid grid-cols-2 md:grid-cols-5 gap-3"></div>
+        <div id="tbaRecurrenceStrip"
+          class="hidden flex flex-wrap items-center gap-2 bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm text-xs">
+        </div>
+
+        <div id="tbaOverviewCharts" class="grid grid-cols-1 lg:grid-cols-3 gap-4 hidden">
+          <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="flex flex-wrap justify-between items-center gap-2 mb-2">
+              <div id="tbaBarTitle" class="text-xs font-bold text-slate-600">Top 15 TBA Mang tải cao nhất (% Smax/Sđm •
+                Ngưỡng 80% &amp; 100%)</div>
+              <div class="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px] font-semibold">
+                <button onclick="setTbaBarMode('pct')" id="barModePct"
+                  class="px-2 py-0.5 rounded bg-[#164397] text-white" data-tip="Thực hiện thao tác: % Mang tải.">% Mang tải</button>
+                <button onclick="setTbaBarMode('kva')" id="barModeKva" class="px-2 py-0.5 rounded text-slate-600" data-tip="Thực hiện thao tác: Sđm vs Smax (kVA).">Sđm vs
+                  Smax (kVA)</button>
+              </div>
+            </div>
+            <canvas id="tbaBarChart" height="105"></canvas>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-bold text-slate-600 mb-2">Tỷ trọng Tình trạng Mang tải</div>
+            <canvas id="tbaDonutChart" height="105"></canvas>
+          </div>
+        </div>
+
+        <div id="tbaOverloadCharts" class="grid grid-cols-1 lg:grid-cols-3 gap-4 hidden">
+          <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-bold text-slate-600 mb-2">Top 15 TBA Dòng pha cao nhất (% Imax/Iđm vs % Itb sau cân
+              pha • Ngưỡng 100% &amp; 120%)</div>
+            <canvas id="tbaOverloadBarChart" height="105"></canvas>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-bold text-slate-600 mb-2">Phân bố Tình trạng Cuộn dây</div>
+            <canvas id="tbaOverloadDonutChart" height="105"></canvas>
+          </div>
+        </div>
+
+        <div id="tbaVoltageCharts" class="grid grid-cols-1 lg:grid-cols-3 gap-4 hidden">
+          <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-bold text-slate-600 mb-2">Top 15 TBA % Lệch áp cao nhất (so với chuẩn 380V/220V •
+              TT 05/2025/TT-BCT)</div>
+            <canvas id="tbaVoltageBarChart" height="105"></canvas>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-bold text-slate-600 mb-2">Phân bố Chất lượng Điện áp</div>
+            <canvas id="tbaVoltageDonutChart" height="105"></canvas>
+          </div>
+        </div>
+
+        <div id="tbaUnbalanceCharts" class="grid grid-cols-1 lg:grid-cols-3 gap-4 hidden">
+          <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-bold text-slate-600 mb-2">Top 15 TBA Ưu tiên Đảo pha (Dòng trung tính Io (A) &amp;
+              % Imax/Iđm • Đã lọc trạm có tải)</div>
+            <canvas id="tbaUnbalanceBarChart" height="105"></canvas>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-bold text-slate-600 mb-2">Phân bố Cân bằng Pha (378 TBA)</div>
+            <canvas id="tbaUnbalanceDonutChart" height="105"></canvas>
+          </div>
+        </div>
+
+        <div id="tbaCspkCharts" class="grid grid-cols-1 lg:grid-cols-3 gap-4 hidden">
+          <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-bold text-slate-600 mb-2">Top 12 TBA Lệch CSPK lớn nhất (Phát ngược -kVar vs Cần bù
+              +kVar)</div>
+            <canvas id="tbaCspkBarChart" height="105"></canvas>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-bold text-slate-600 mb-2">Phân bố Chẩn đoán Tụ bù &amp; CSPK TBA</div>
+            <canvas id="tbaCspkDonutChart" height="105"></canvas>
+          </div>
+        </div>
+
+        <div id="tbaTableCard" class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div
+            class="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap justify-between items-center gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-2">
+              <span id="tbaTableSummary" class="font-semibold text-slate-700">0 trạm biến áp</span>
+              <button id="tableResetBtn" onclick="resetSuperFilters()"
+                class="hidden px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-bold transition cursor-pointer"
+                title="Xóa toàn bộ bộ lọc đang bật mà không cần cuộn lên đầu trang">↺ Đặt lại (0)</button>
+              <button id="toggleChartsBtn" onclick="toggleTbaCharts()"
+                class="px-2 py-0.5 rounded-md bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 font-semibold transition cursor-pointer"
+                title="Thu gọn hoặc mở rộng 2 biểu đồ phía trên">📊 Ẩn biểu đồ</button>
+              <button onclick="scrollToTbaTop()"
+                class="px-2 py-0.5 rounded-md bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 font-medium transition cursor-pointer"
+                title="Cuộn nhanh lên cụm bộ lọc đầu trang">↑ Đầu trang</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2.5">
+              <label
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-[#164397] font-semibold cursor-pointer hover:bg-blue-100 transition">
+                <input id="tbaFullRecToggle" type="checkbox" onchange="renderTbaView()" class="accent-[#164397]" />
+                <span>Hiện Khuyến nghị đầy đủ (5 mảng)</span>
+              </label>
+              <select id="topPageSize" onchange="setTablePageSize(this.value)"
+                class="bg-white border border-slate-300 rounded-md px-2 py-1 font-semibold text-slate-700 cursor-pointer"
+                title="Số dòng hiển thị mỗi trang">
+                <option value="25">25 dòng</option>
+                <option value="50">50 dòng</option>
+                <option value="100">100 dòng</option>
+                <option value="9999">Tất cả</option>
+              </select>
+              <div class="inline-flex items-center gap-1">
+                <button onclick="changePage(-1)"
+                  class="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 font-semibold cursor-pointer"
+                  title="Trang trước">‹</button>
+                <span id="topPageInfo" class="px-1.5 text-slate-600 font-medium num">1 / 1</span>
+                <button onclick="changePage(1)"
+                  class="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 font-semibold cursor-pointer"
+                  title="Trang sau">›</button>
+              </div>
+            </div>
+          </div>
+          <div id="tbaTableWrap">
+            <table class="w-full text-left text-xs">
+              <thead id="tbaHead" class="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200"></thead>
+              <tbody id="tbaBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+          <div class="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex justify-between items-center text-xs">
+            <span id="pageInfo" class="text-slate-500">Trang 1 / 1</span>
+            <div class="flex gap-1.5">
+              <button onclick="changePage(-1)"
+                class="px-3 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 font-medium" data-tip="Thực hiện thao tác: ← Trước.">←
+                Trước</button>
+              <button onclick="changePage(1)"
+                class="px-3 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 font-medium" data-tip="Thực hiện thao tác: Sau →.">Sau →</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. DIEU DO CSPK & TU BU LUOI -->
+      <section id="view-cspk-xt" class="view-panel hidden space-y-5">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <button onclick="setXtFilter('')"
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-purple-600 hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Phát ngược Q lên lưới Hiện tất cả —.">
+            <div class="flex justify-between"><span class="text-xs text-slate-500 font-medium">Phát ngược Q lên
+                lưới</span><span class="text-[10px] text-purple-700 font-semibold">Hiện tất cả</span></div>
+            <div id="kpi-qn-cut" class="text-xl font-extrabold text-purple-700 mt-1 num">—</div>
+          </button>
+          <button onclick="setXtFilter('Dư bù phát ngược 24/24')"
+            class="xt-kpi-card text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-rose-500 hover:shadow-md transition cursor-pointer"
+            data-xtf="Dư bù phát ngược 24/24" data-tip="Thực hiện thao tác: XT Dư bù 24/24 (Cần cắt) Lọc ▾ —.">
+            <div class="flex justify-between"><span class="text-xs text-slate-500 font-medium">XT Dư bù 24/24 (Cần
+                cắt)</span><span class="text-[10px] text-rose-600 font-semibold">Lọc ▾</span></div>
+            <div id="kpi-du-xt" class="text-xl font-extrabold text-rose-600 mt-1 num">—</div>
+          </button>
+          <button onclick="setXtFilter('Thiếu bù (cosφ thấp)')"
+            class="xt-kpi-card text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-amber-500 hover:shadow-md transition cursor-pointer"
+            data-xtf="Thiếu bù (cosφ thấp)" data-tip="Thực hiện thao tác: XT Thiếu bù (cosφ thấp) Lọc ▾ —.">
+            <div class="flex justify-between"><span class="text-xs text-slate-500 font-medium">XT Thiếu bù (cosφ
+                thấp)</span><span class="text-[10px] text-amber-700 font-semibold">Lọc ▾</span></div>
+            <div id="kpi-thieu-xt" class="text-xl font-extrabold text-amber-600 mt-1 num">—</div>
+          </button>
+          <button onclick="switchCspkQueue('dead')"
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-[#164397] hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Tụ sự cố / TBA thiếu+tải cao Xem DS ▾ —.">
+            <div class="flex justify-between"><span class="text-xs text-slate-500 font-medium">Tụ sự cố / TBA thiếu+tải
+                cao</span><span class="text-[10px] text-[#164397] font-semibold">Xem DS ▾</span></div>
+            <div id="kpi-add-dead" class="text-xl font-extrabold text-[#164397] mt-1 num">—</div>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-bold text-slate-700 mb-2">Hệ số phản kháng % Thiếu Q &amp; % Dư Q phát ngược theo
+              Xuất tuyến</div>
+            <div class="h-52"><canvas id="xtRatioChart"></canvas></div>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-xs font-bold text-slate-700 mb-2">Sản lượng Q Giao vs Q Nhận phát ngược (kVarh) theo Xuất
+              tuyến</div>
+            <div class="h-52"><canvas id="xtQVolChart"></canvas></div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div
+            class="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap justify-between items-center gap-2 text-xs">
+            <span class="font-bold text-slate-700">Phân tích Chế độ Vận hành CSPK Xuất tuyến theo 3 Khung giờ &amp; Lệnh
+              điều chỉnh ΔQ (Nhấp vào tuyến để xem đồ thị 24h &amp; TBA con)</span>
+            <div class="flex items-center gap-2">
+              <span id="xtPeriodLabel" class="text-slate-500 font-medium"></span>
+              <button onclick="exportCspkDispatchExcel()"
+                class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm cursor-pointer" data-tip="Thực hiện thao tác: Xuất Phiếu Điều độ CSPK (.xlsx).">Xuất
+                Phiếu Điều độ CSPK (.xlsx)</button>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                <tr>
+                  <th class="p-3" data-tip="Số thứ tự xuất tuyến">STT</th>
+                  <th
+                    data-tip="Xuất tuyến trung áp 22kV (nhấp vào dòng để xem biểu đồ phụ tải P/Q 24h và danh sách TBA con)">
+                    Xuất tuyến</th>
+                  <th class="text-right"
+                    data-tip="Tổng sản lượng P Giao (kWh) và hệ số công suất cosφ trung bình toàn kỳ">P Giao / cosφ</th>
+                  <th class="text-right" data-tip="Tổng sản lượng Q Giao (kVarh) và tỷ lệ Q Giao / P Giao (%)">Q Giao
+                    (%Thiếu)</th>
+                  <th class="text-right"
+                    data-tip="Tổng sản lượng Q Nhận phát ngược (kVarh) và tỷ lệ Q Nhận / P Giao (%)">Q Nhận (%Dư)</th>
+                  <th class="text-right"
+                    data-tip="Công suất trung bình khung giờ Thấp điểm đêm (22h–05h): P (kW) | Q giao / Q nhận (kVar)">
+                    Thấp điểm đêm (22–5h)</th>
+                  <th class="text-right"
+                    data-tip="Công suất trung bình khung giờ Nắng ĐMT (09h–14h): P (kW) | Q giao / Q nhận (kVar)">Giờ
+                    nắng ĐMT (9–14h)</th>
+                  <th class="text-right"
+                    data-tip="Công suất trung bình khung giờ Cao điểm tối (17h–21h): P (kW) | Q giao / Q nhận (kVar)">
+                    Cao điểm tối (17–21h)</th>
+                  <th
+                    data-tip="Chẩn đoán chế độ vận hành phản kháng & khuyến nghị dung lượng tụ cần đóng/cắt (kVar) để giữ cosφ ≥ 0,92 và chống quá áp">
+                    Chế độ &amp; Điều chỉnh ΔQ</th>
+                </tr>
+              </thead>
+              <tbody id="xtBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- HANG DOI DIEU DO CSPK CHUYEN SAU -->
+        <div id="cspkQueueCard" class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div
+            class="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button onclick="switchCspkQueue('overcomp')" data-cq="overcomp"
+                class="cq-tab px-3 py-1 rounded-lg font-bold bg-[#164397] text-white cursor-pointer" data-tip="Thực hiện thao tác: 1. Nguồn phát ngược Q gây Quá áp ( 0 ).">1. Nguồn phát ngược
+                Q gây Quá áp (<span id="cqCntOver">0</span>)</button>
+              <button onclick="switchCspkQueue('dead')" data-cq="dead"
+                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 2. Tụ bù nghi sự cố / Mất tác dụng ( 0 ).">2.
+                Tụ bù nghi sự cố / Mất tác dụng (<span id="cqCntDead">0</span>)</button>
+              <button onclick="switchCspkQueue('under')" data-cq="under"
+                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 3. TBA Thiếu bù + Tải cao / Sụt áp ( 0 ).">3.
+                TBA Thiếu bù + Tải cao / Sụt áp (<span id="cqCntUnder">0</span>)</button>
+              <button onclick="switchCspkQueue('unrep')" data-cq="unrep"
+                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 4. Tụ đóng ngầm / Chưa khai báo Master ( 0 ).">4.
+                Tụ đóng ngầm / Chưa khai báo Master (<span id="cqCntUnrep">0</span>)</button>
+              <button onclick="switchCspkQueue('anom')" data-cq="anom"
+                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 5. Biến động nóng 3 ngày ( 0 ).">5.
+                Biến động nóng 3 ngày (<span id="cqCntAnom">0</span>)</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="cqXtFilter" onchange="renderCspkDispatchQueue()"
+                class="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs">
+                <option value="">Tất cả Xuất tuyến</option>
+              </select>
+              <select id="cqTsFilter" onchange="renderCspkDispatchQueue()"
+                class="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs">
+                <option value="">Tất cả Tài sản</option>
+                <option value="Khách hàng">Chỉ Khách hàng</option>
+                <option value="Ngành điện">Chỉ Ngành điện</option>
+              </select>
+              <input id="cqSearch" oninput="renderCspkDispatchQueue()" type="text"
+                placeholder="Tìm mã / tên trạm / KH..."
+                class="bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs w-40" />
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead id="cspkQueueHead" class="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+              </thead>
+              <tbody id="cspkQueueBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. MASTER TBA MANAGER -->
+      <section id="view-master" class="view-panel hidden space-y-5">
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <button onclick="filterMasterQuick('all')"
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Tổng dòng DU LIEU TBA Hiện tất cả —.">
+            <div class="flex justify-between"><span class="text-xs text-slate-500">Tổng dòng DU LIEU TBA</span><span
+                class="text-[10px] text-blue-600 font-semibold">Hiện tất cả</span></div>
+            <div id="m-total" class="text-2xl font-extrabold mt-1 num">—</div>
+          </button>
+          <button onclick="filterMasterQuick('auto_new')"
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-blue-500 hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Mới tự phát hiện Lọc ▾ —.">
+            <div class="flex justify-between"><span class="text-xs text-slate-500">Mới tự phát hiện</span><span
+                class="text-[10px] text-blue-600 font-semibold">Lọc ▾</span></div>
+            <div id="m-new" class="text-2xl font-extrabold text-blue-700 mt-1 num">—</div>
+          </button>
+          <button onclick="filterMasterQuick('missing')"
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-amber-500 hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Thiếu XT hoặc Sđm Lọc ▾ —.">
+            <div class="flex justify-between"><span class="text-xs text-slate-500">Thiếu XT hoặc Sđm</span><span
+                class="text-[10px] text-amber-700 font-semibold">Lọc ▾</span></div>
+            <div id="m-miss" class="text-2xl font-extrabold text-amber-600 mt-1 num">—</div>
+          </button>
+          <button onclick="filterMasterQuick('empty_code')"
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-orange-500 hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Trống Mã điểm đo Điền mã ▾ —.">
+            <div class="flex justify-between"><span class="text-xs text-slate-500">Trống Mã điểm đo</span><span
+                class="text-[10px] text-orange-700 font-semibold">Điền mã ▾</span></div>
+            <div id="m-empty" class="text-2xl font-extrabold text-orange-600 mt-1 num">—</div>
+          </button>
+          <button onclick="filterMasterQuick('inactive')"
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-rose-500 hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Ngừng trên Doxa2 Lọc ▾ —.">
+            <div class="flex justify-between"><span class="text-xs text-slate-500">Ngừng trên Doxa2</span><span
+                class="text-[10px] text-rose-600 font-semibold">Lọc ▾</span></div>
+            <div id="m-inact" class="text-2xl font-extrabold text-rose-600 mt-1 num">—</div>
+          </button>
+        </div>
+
+        <div
+          class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <select id="mFilterStatus" onchange="mPage=1; renderMasterTable()"
+              class="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium">
+              <option value="">Tất cả trạng thái</option>
+              <option value="auto_new">Mới tự thêm</option>
+              <option value="inactive_on_evn">Không còn trên Doxa2</option>
+              <option value="active">Đã chuẩn hóa</option>
+            </select>
+            <select id="mFilterTs" onchange="mPage=1; renderMasterTable()"
+              class="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium">
+              <option value="">Tất cả Tài sản</option>
+              <option value="Ngành điện">Ngành điện</option>
+              <option value="Khách hàng">Khách hàng</option>
+              <option value="Đầu nguồn">Đầu nguồn</option>
+              <option value="Đo ghi ranh giới">Đo ghi ranh giới</option>
+              <option value="C.tơ KH DSPM">C.tơ KH DSPM</option>
+              <option value="Khác">Khác</option>
+            </select>
+            <select id="mFilterXt" onchange="mPage=1; renderMasterTable()"
+              class="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium">
+              <option value="">Tất cả Xuất tuyến</option>
+            </select>
+            <select id="mAuditFilter" onchange="mPage=1; renderMasterTable()"
+              class="bg-[#EFF5FF] border border-blue-300 text-[#164397] rounded-lg px-2.5 py-1.5 font-bold cursor-pointer">
+              <option value="">Kiểm toán: Tất cả (587)</option>
+              <option value="missing">1. Thiếu Mã / XT / Sđm (0)</option>
+              <option value="name_diff">2. Sai khác Tên TBA (0)</option>
+              <option value="sdm_xt_diff">3. Sai khác Sđm / XT (0)</option>
+              <option value="not_in_evn">4. Không còn trên Doxa2 (0)</option>
+            </select>
+            <input id="mSearch" oninput="mPage=1; renderMasterTable()" type="text" placeholder="Tìm mã / tên / T.xxx..."
+              class="bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 w-44" />
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <button onclick="openMasterModal(null)"
+              class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#0F2F52] text-white font-bold shadow-sm" data-tip="Mở hộp thoại chỉnh sửa thông số kỹ thuật (Tên, XT, Sđm, HSN, Tài sản) cho TBA này.">+ Thêm TBA
+              thủ công</button>
+            <button onclick="syncMasterFromEvn(this)"
+              class="px-3 py-1.5 rounded-lg bg-[#0f2f52] hover:bg-[#003E78] text-white font-semibold shadow-sm" data-tip="Thực hiện thao tác: Quét Doxa2 &amp;amp; Tự cập nhật.">Quét
+              Doxa2 &amp; Tự cập nhật</button>
+            <a href="/api/master/export-tba"
+              class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm">Xuất
+              DU LIEU TBA (.xlsx)</a>
+          </div>
+        </div>
+
+        <!-- BULK EDIT BAR (APPEARS WHEN >=1 ROW CHECKED) -->
+        <div id="masterBulkBar"
+          class="hidden bg-[#EFF5FF] border border-blue-300 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-sm">
+          <div class="font-bold text-[#164397]">Đang chọn <span id="mSelCount" class="num">0</span> trạm:</div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="bulkXt" list="xtDatalist" placeholder="Đổi XT hàng loạt..."
+              class="bg-white border border-slate-300 rounded-lg px-2.5 py-1 w-28" />
+            <select id="bulkTs" class="bg-white border border-slate-300 rounded-lg px-2 py-1">
+              <option value="">(Giữ Tài sản)</option>
+              <option value="Ngành điện">Ngành điện</option>
+              <option value="Khách hàng">Khách hàng</option>
+              <option value="Đầu nguồn">Đầu nguồn</option>
+              <option value="Đo ghi ranh giới">Đo ghi ranh giới</option>
+              <option value="C.tơ KH DSPM">C.tơ KH DSPM</option>
+            </select>
+            <input id="bulkSdm" list="sdmDatalist" type="number" placeholder="Đổi Sđm..."
+              class="bg-white border border-slate-300 rounded-lg px-2 py-1 w-24 num" />
+            <select id="bulkBuHa" class="bg-white border border-slate-300 rounded-lg px-2 py-1">
+              <option value="">(Giữ Dàn bù)</option>
+              <option value="true">Có dàn bù HT</option>
+              <option value="false">Không có dàn bù</option>
+            </select>
+            <input id="bulkEffDate" type="date" title="Ngày hiệu lực áp dụng (SCD Type 2)"
+              class="bg-white border border-slate-300 rounded-lg px-2 py-1" />
+            <button onclick="applyBulkMasterUpdate()"
+              class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold" data-tip="Thực hiện thao tác: Áp dụng hàng loạt.">Áp dụng hàng
+              loạt</button>
+            <button onclick="applyBulkEvnNames()"
+              class="px-3 py-1 rounded-lg bg-[#164397] hover:bg-blue-800 text-white font-bold"
+              title="Cập nhật Tên TBA & Mã phụ theo danh mục Doxa2 cho các dòng đã chọn">Lấy tên Doxa2 hàng
+              loạt</button>
+            <button onclick="clearMasterSelection()"
+              class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-600 font-semibold" data-tip="Thực hiện thao tác: Bỏ chọn.">Bỏ
+              chọn</button>
+          </div>
+        </div>
+
+        <datalist id="xtDatalist"></datalist><datalist id="sdmDatalist"></datalist>
+        <div
+          class="bg-[#EFF5FF]/80 border border-blue-200 rounded-xl px-4 py-2.5 text-[11px] text-slate-700 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span class="font-bold text-[#164397] uppercase">💡 Hướng dẫn nhanh:</span>
+          <span><b>1.</b> Chọn nhóm lỗi ở ô <b>Kiểm toán</b> (hoặc bấm 5 thẻ KPI trên)</span>
+          <span>→ <b>2.</b> Bấm <b>Xử lý</b> ở cuối dòng</span>
+          <span>→ <b>3.</b> Chọn <b>Chép từ Doxa2/SĐNL ↓</b> rồi <b>Lưu</b>, hoặc bấm <b>Giữ hiện tại</b> nếu số cũ
+            đúng, hoặc <b>Xóa trạm</b> nếu trùng/rác.</span>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                <tr>
+                  <th class="p-2.5 text-center"
+                    data-tip="Tích chọn nhiều trạm để cập nhật hàng loạt Xuất tuyến / Tài sản / Sđm / Dàn bù"><input
+                      id="mSelectAll" type="checkbox" onclick="toggleSelectAllMaster(this)" /></th>
+                  <th class="p-2.5"
+                    data-tip="Trạng thái chuẩn hóa: Chuẩn (đầy đủ thông tin), Mới (Doxa2 mới phát sinh cần duyệt), Ngừng Doxa2 (không còn trong danh mục đo xa)">
+                    Trạng thái</th>
+                  <th
+                    data-tip="Mã điểm đo duy nhất dùng để đồng bộ dữ liệu từ Doxa2 (có thể gõ bổ sung trực tiếp với trạm đang trống mã)">
+                    Mã ĐĐ</th>
+                  <th data-tip="Tên Trạm Biến Áp / điểm đo (cho phép sửa trực tiếp rồi bấm ✓ để lưu)">Tên TBA (Master)
+                  </th>
+                  <th
+                    data-tip="Cảnh báo sai khác từ Doxa2 & SĐNL PDF (10/2026) — bấm Xử lý ở cuối dòng để đối soát & cập nhật">
+                    Trạng thái Đối soát</th>
+                  <th data-tip="Mã trạm phụ nội bộ (T.xxx) dùng nhóm theo xuất tuyến và báo cáo">Mã phụ</th>
+                  <th data-tip="Xuất tuyến trung áp cấp điện cho TBA (gợi ý tự động từ danh sách 13 XT)">XT</th>
+                  <th
+                    data-tip="Phân loại tài sản: Ngành điện (đưa vào KPI sức khỏe), Khách hàng, Đầu nguồn, Đo ghi ranh giới, C.tơ KH DSPM">
+                    Tài sản</th>
+                  <th data-tip="Công suất định mức MBA (kVA) dùng làm mẫu số tính % Mang tải và tra dòng định mức Iđm">
+                    Sđm (kVA)</th>
+                  <th class="text-right"
+                    data-tip="Hệ số nhân công tơ (HSN mặc định = 1). Sửa ngay tại đây hoặc trong Form Chi tiết">HSN</th>
+                  <th class="text-center"
+                    data-tip="Đánh dấu nếu trạm đã lắp đặt tủ tụ bù hạ thế (lưu trực tiếp vào bảng master_bu_ha)">Dàn bù
+                  </th>
+                  <th data-tip="Thông tin phát hiện tự động hoặc ghi chú cập nhật thủ công">
+                    Ghi chú</th>
+                  <th class="text-center p-2.5"
+                    data-tip="Mở giao diện hợp nhất để Đối soát 3 nguồn, Hiệu chỉnh thông tin, Xác nhận giữ nguyên, Xem lịch sử SCD2 hoặc Xóa trạm">
+                    Thao tác
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="masterBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+          <div class="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex justify-between items-center text-xs"><span
+              id="mPageInfo" class="text-slate-500">Trang 1/1</span>
+            <div class="flex gap-1.5"><button onclick="mPage--; renderMasterTable()"
+                class="px-3 py-1 rounded border border-slate-300 bg-white" data-tip="Thực hiện thao tác: ← Trước.">← Trước</button><button
+                onclick="mPage++; renderMasterTable()" class="px-3 py-1 rounded border border-slate-300 bg-white" data-tip="Thực hiện thao tác: Sau →.">Sau
+                →</button></div>
+          </div>
+        </div>
+
+        <!-- MASTER UNIFIED WORKSTATION MODAL -->
+        <div id="masterModal" class="fixed inset-0 bg-slate-900/50 hidden z-50 flex items-center justify-center p-4"
+          onclick="if(event.target===this) closeMasterModal()">
+          <div
+            class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div
+              class="px-5 py-3.5 bg-[#164397] text-white flex justify-between items-center border-b-4 border-[#F58220] shrink-0">
+              <h3 id="mmTitle" class="text-sm font-bold truncate pr-3">Thêm mới / Cập nhật Thông tin Trạm Biến Áp</h3>
+              <div class="flex items-center gap-2 shrink-0">
+                <div id="mmNavGroup" class="hidden items-center gap-1 bg-white/10 rounded-lg p-1 text-xs">
+                  <button id="mmPrevBtn" onclick="stepMasterModal(-1)"
+                    class="px-2 py-0.5 rounded hover:bg-white/20 disabled:opacity-35 cursor-pointer" data-tip="Thực hiện thao tác: ‹ Trước.">‹ Trước</button>
+                  <span id="mmNavPos" class="px-1.5 font-mono text-[11px] text-sky-100 num"></span>
+                  <button id="mmNextBtn" onclick="stepMasterModal(1)"
+                    class="px-2 py-0.5 rounded hover:bg-white/20 disabled:opacity-35 cursor-pointer" data-tip="Thực hiện thao tác: Sau ›.">Sau ›</button>
+                </div>
+                <button onclick="closeMasterModal()"
+                  class="text-white/80 hover:text-white text-lg leading-none px-1 cursor-pointer" data-tip="Thực hiện thao tác: ✕.">✕</button>
+              </div>
+            </div>
+            <div class="p-5 overflow-y-auto space-y-4 text-xs flex-1">
+              <div id="mmReconcileBox" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                <div class="flex flex-wrap justify-between items-center gap-2">
+                  <span class="font-bold text-[#164397] uppercase text-[11px]">Đối chiếu 3 nguồn dữ liệu</span>
+                  <span id="mmAuditSummary" class="font-semibold"></span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div class="bg-white border border-slate-200 rounded-lg p-2.5 space-y-1">
+                    <div class="flex justify-between items-center">
+                      <span class="font-bold text-purple-800 text-[11px]">1. Doxa2 (Đo xa)</span>
+                      <button id="mmCopyEvnBtn" onclick="copyEvnToModal()"
+                        class="px-2 py-0.5 rounded bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 font-semibold text-[10px] cursor-pointer" data-tip="Thực hiện thao tác: Chép Tên Doxa2 ↓.">Chép
+                        Tên Doxa2 ↓</button>
+                    </div>
+                    <div id="mmEvnInfo" class="text-slate-700 leading-snug">—</div>
+                  </div>
+                  <div class="bg-white border border-slate-200 rounded-lg p-2.5 space-y-1">
+                    <div class="flex justify-between items-center">
+                      <span class="font-bold text-[#164397] text-[11px]">2. Sơ đồ nguyên lý PDF (10/2026)</span>
+                      <button id="mmCopySdnlBtn" onclick="copySdnlToModal()"
+                        class="px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-[#164397] border border-blue-200 font-semibold text-[10px] cursor-pointer" data-tip="Thực hiện thao tác: Chép Sđm &amp;amp; XT ↓.">Chép
+                        Sđm &amp; XT ↓</button>
+                    </div>
+                    <div id="mmSdnlInfo" class="text-slate-700 leading-snug">—</div>
+                  </div>
+                </div>
+                <div id="mmGuideBox"
+                  class="text-[11px] bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-2 leading-snug">
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input id="mmRowId" type="hidden" />
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Mã điểm đo EVN *</label>
+                  <input id="mmCode" type="text" placeholder="VD: PC08EE000123001"
+                    class="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono" />
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Tên Trạm Biến Áp *</label>
+                  <input id="mmTen" type="text" placeholder="VD: Trạm Xóm Mới 2"
+                    class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Mã phụ (T.xxx)</label>
+                  <input id="mmMaPhu" type="text" placeholder="VD: T.457"
+                    class="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono" />
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Xuất tuyến trung áp (XT)</label>
+                  <input id="mmXt" list="xtDatalist" type="text" placeholder="VD: 476/TAN"
+                    class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Phân loại Tài sản</label>
+                  <select id="mmTaiSan" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+                    <option value="Ngành điện">Ngành điện</option>
+                    <option value="Khách hàng">Khách hàng</option>
+                    <option value="Đầu nguồn">Đầu nguồn</option>
+                    <option value="Đo ghi ranh giới">Đo ghi ranh giới</option>
+                    <option value="C.tơ KH DSPM">C.tơ KH DSPM</option>
+                    <option value="Khác">Khác</option>
+                  </select>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block font-bold text-slate-600 mb-1">Công suất Sđm (kVA)</label>
+                    <input id="mmSdm" list="sdmDatalist" type="number" step="1" placeholder="250"
+                      class="w-full border border-slate-300 rounded-lg px-3 py-2 num" />
+                  </div>
+                  <div>
+                    <label class="block font-bold text-slate-600 mb-1">Hệ số nhân (HSN)</label>
+                    <input id="mmHsn" type="number" step="0.1" value="1"
+                      class="w-full border border-slate-300 rounded-lg px-3 py-2 num" />
+                  </div>
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Ngày hiệu lực áp dụng (SCD2)</label>
+                  <input id="mmEffDate" type="date" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Trạng thái chuẩn hóa</label>
+                  <select id="mmStatus" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+                    <option value="active">Chuẩn (active)</option>
+                    <option value="auto_new">Mới tự thêm</option>
+                    <option value="inactive_on_evn">Ngừng Doxa2</option>
+                  </select>
+                </div>
+                <div
+                  class="sm:col-span-2 flex items-center gap-3 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                  <label class="inline-flex items-center gap-2 font-bold text-emerald-800 cursor-pointer">
+                    <input id="mmBuHa" type="checkbox" class="rounded border-emerald-400" />
+                    <span>Trạm này ĐÃ LẮP ĐẶT tủ tụ bù hạ thế (master_bu_ha)</span>
+                  </label>
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Lý do cập nhật (lưu lịch sử SCD2)</label>
+                  <input id="mmReason" type="text" placeholder="VD: Nâng MBA 160 -> 250 kVA"
+                    class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-600 mb-1">Ghi chú hiển thị</label>
+                  <input id="mmNote" type="text" placeholder="Ghi chú thêm..."
+                    class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+                </div>
+              </div>
+            </div>
+            <div
+              class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap justify-between items-center gap-2 text-xs shrink-0">
+              <div class="flex items-center gap-2">
+                <button id="mmHistBtn" onclick="openHistoryFromModal()"
+                  class="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#164397] border border-sky-200 font-semibold cursor-pointer" data-tip="Thực hiện thao tác: 📜 Lịch sử SCD2.">📜
+                  Lịch sử SCD2</button>
+                <button id="mmDeleteBtn" onclick="deleteFromModal()"
+                  class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold cursor-pointer" data-tip="Thực hiện thao tác: ✕ Xóa trạm.">✕
+                  Xóa trạm</button>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button onclick="closeMasterModal()"
+                  class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white font-semibold cursor-pointer" data-tip="Thực hiện thao tác: Đóng.">Đóng</button>
+                <button id="mmVerifyBtn" onclick="verifyFromModal()"
+                  class="hidden px-3.5 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold cursor-pointer" data-tip="Thực hiện thao tác: ✓ Giữ hiện tại &amp;amp; Tắt cảnh báo.">✓
+                  Giữ hiện tại &amp; Tắt cảnh báo</button>
+                <button onclick="submitMasterModal()"
+                  class="px-4 py-2 rounded-lg bg-[#164397] hover:bg-[#0F2F52] text-white font-bold cursor-pointer" data-tip="Thực hiện thao tác: ✓ Lưu cập nhật (SCD2).">✓ Lưu
+                  cập nhật (SCD2)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. SYNC, BACKFILL & AUDIT -->
+      <section id="view-sync" class="view-panel hidden space-y-5">
+        <!-- KHU A: BẢN TIN SÁNG + SỨC KHỎE HỆ THỐNG 1-CHẠM -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-[#164397]">Trung tâm Điều hành Dữ liệu Đo xa &amp; Kiểm toán Lưới điện
+              </h3>
+              <div id="opsDigestBanner" class="text-xs text-slate-600 mt-0.5">Đang tổng hợp tình hình dữ liệu mới
+                nhất...</div>
+            </div>
+            <div class="flex flex-wrap gap-2 text-xs">
+              <button onclick="document.getElementById('opsGuidePanel').classList.toggle('hidden')"
+                class="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-semibold cursor-pointer" data-tip="Thực hiện thao tác: 📖 Hướng dẫn sử dụng.">📖
+                Hướng dẫn sử dụng</button>
+              <button onclick="runSelfCheck(this)"
+                data-tip="Kiểm tra nhanh kết nối Doxa2, API DSPM/RF, độ nguyên vẹn CSDL và dung lượng ổ đĩa"
+                class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 font-semibold cursor-pointer">🩺
+                Kiểm tra Sức khỏe Hệ thống</button>
+              <button onclick="copyTelemetryZalo(this)"
+                data-tip="Tạo sẵn tin nhắn liệt kê công tơ mất tín hiệu ≥3 ngày và sai lệch số liệu để dán vào Zalo Tổ đo đếm"
+                class="px-3 py-1.5 rounded-lg bg-[#0068FF] hover:bg-blue-700 text-white font-semibold cursor-pointer">💬
+                Chép Phiếu Tổ Đo Đếm</button>
+              <a href="/api/data-ops/export-audit"
+                data-tip="Tải file CSV mở bằng Excel gồm toàn bộ công tơ mất tín hiệu, sai lệch TSVH-A30, lệch giờ và trùng mã"
+                class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">📥 Xuất Kiểm
+                toán (.csv)</a>
+              <button id="abortSyncBtn" onclick="abortActiveSync()"
+                class="hidden px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer" data-tip="Thực hiện thao tác: ⏹ Dừng an toàn.">⏹
+                Dừng an toàn</button>
+            </div>
+          </div>
+          <div id="opsGuidePanel"
+            class="bg-amber-50/70 border border-amber-200 rounded-xl p-4 text-xs text-slate-700 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 pb-2">
+              <div>
+                <b class="text-amber-900 text-sm">📖 Sổ tay Hướng dẫn Sử dụng Chi tiết — Trung tâm Điều hành Dữ liệu Đo
+                  xa</b>
+                <div class="text-[11px] text-amber-800">Chọn từng chương bên dưới để xem hướng dẫn chi tiết từng nút
+                  bấm, ý nghĩa số liệu và quy trình xử lý sự cố (bấm "📖 Hướng dẫn sử dụng" ở trên để thu gọn).</div>
+              </div>
+              <div class="flex flex-wrap gap-1 text-[11px] font-semibold">
+                <button type="button" onclick="setGuideChapter(1)"
+                  class="guide-ch-btn px-2.5 py-1 rounded-lg bg-[#164397] text-white cursor-pointer" data-ch="1" data-tip="Thực hiện thao tác: 1. Tổng quan &amp;amp; Luồng dữ liệu.">1. Tổng
+                  quan &amp; Luồng dữ liệu</button>
+                <button type="button" onclick="setGuideChapter(2)"
+                  class="guide-ch-btn px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-amber-300 cursor-pointer"
+                  data-ch="2" data-tip="Thực hiện thao tác: 2. Các nút Đồng bộ &amp;amp; Tải bù.">2. Các nút Đồng bộ &amp; Tải bù</button>
+                <button type="button" onclick="setGuideChapter(3)"
+                  class="guide-ch-btn px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-amber-300 cursor-pointer"
+                  data-ch="3" data-tip="Thực hiện thao tác: 3. Lịch nhiệt, Kho gốc &amp;amp; Sao lưu.">3. Lịch nhiệt, Kho gốc &amp; Sao lưu</button>
+                <button type="button" onclick="setGuideChapter(4)"
+                  class="guide-ch-btn px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-amber-300 cursor-pointer"
+                  data-ch="4" data-tip="Thực hiện thao tác: 4. Xử lý 7 Tab Kiểm toán.">4. Xử lý 7 Tab Kiểm toán</button>
+                <button type="button" onclick="setGuideChapter(5)"
+                  class="guide-ch-btn px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-amber-300 cursor-pointer"
+                  data-ch="5" data-tip="Thực hiện thao tác: 5. Xử lý Sự cố thường gặp.">5. Xử lý Sự cố thường gặp</button>
+              </div>
+            </div>
+            <div id="opsGuideBody"
+              class="bg-white rounded-lg border border-amber-200 p-3 text-[11px] leading-relaxed text-slate-700"></div>
+          </div>
+          <div id="selfCheckStrip"
+            class="hidden grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2 border-t border-slate-100 text-[11px]"></div>
+        </div>
+
+        <!-- KHU B: TẢI BÙ & ĐỒNG BỘ LINH HOẠT -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h4 class="text-xs font-bold text-slate-800">1. Tải bù Lịch sử &amp; Đồng bộ Phạm vi Tùy chọn</h4>
+              <p class="text-[11px] text-slate-500">Kéo dữ liệu nhiều ngày, tự động quét lấp ngày thiếu, hoặc kéo riêng
+                1 công tơ / 1 xuất tuyến</p>
+            </div>
+            <div class="flex flex-wrap gap-1.5 text-xs">
+              <button onclick="startBackfill(30)"
+                class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 font-semibold" data-tip="Thực hiện thao tác: Tải bù 30 ngày.">Tải
+                bù 30 ngày</button>
+              <button onclick="startBackfill(90)"
+                class="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-800 font-semibold" data-tip="Thực hiện thao tác: Tải bù 90 ngày.">Tải
+                bù 90 ngày</button>
+              <button onclick="startBackfill(180)"
+                class="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-800 font-semibold" data-tip="Thực hiện thao tác: Tải bù 180 ngày.">Tải
+                bù 180 ngày</button>
+              <button onclick="startBackfill(365)"
+                class="px-2.5 py-1.5 rounded-lg bg-[#0f2f52] hover:bg-[#003E78] text-white font-semibold" data-tip="Thực hiện thao tác: Tải bù 365 ngày.">Tải bù 365
+                ngày</button>
+              <button onclick="startAutoGapFill()"
+                class="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-semibold" data-tip="Thực hiện thao tác: ⚡ Tự quét &amp;amp; Bù ngày thiếu.">⚡ Tự quét
+                &amp; Bù ngày thiếu</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-xs">
+            <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2">
+              <span class="text-slate-500 whitespace-nowrap">Khoảng ngày:</span>
+              <input id="syncRangeStart" type="date"
+                class="border border-slate-300 rounded px-1.5 py-1 bg-white text-[11px] flex-1" />
+              <span>→</span>
+              <input id="syncRangeEnd" type="date"
+                class="border border-slate-300 rounded px-1.5 py-1 bg-white text-[11px] flex-1" />
+              <button onclick="startTargetedSync('range')"
+                class="px-2.5 py-1 rounded bg-[#164397] hover:bg-blue-800 text-white font-semibold whitespace-nowrap" data-tip="Thực hiện thao tác: Tải khoảng này.">Tải
+                khoảng này</button>
+            </div>
+            <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2">
+              <input id="syncSingleCode" type="text" placeholder="Mã điểm đo (VD: PC08EE...)"
+                class="border border-slate-300 rounded px-2 py-1 bg-white text-[11px] flex-1 font-mono" />
+              <button onclick="startTargetedSync('meter')"
+                class="px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-800 text-white font-semibold whitespace-nowrap" data-tip="Thực hiện thao tác: Kéo riêng 1 Công tơ.">Kéo
+                riêng 1 Công tơ</button>
+            </div>
+            <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2">
+              <input id="syncSingleXt" type="text" placeholder="Xuất tuyến (VD: 476/AMY)"
+                class="border border-slate-300 rounded px-2 py-1 bg-white text-[11px] flex-1" />
+              <button onclick="startTargetedSync('xt')"
+                class="px-2.5 py-1 rounded bg-indigo-700 hover:bg-indigo-800 text-white font-semibold whitespace-nowrap" data-tip="Thực hiện thao tác: Kéo riêng 1 Tuyến.">Kéo
+                riêng 1 Tuyến</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- KHU C: LỊCH NHIỆT PHỦ DỮ LIỆU 45 NGÀY -->
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="text-xs font-bold text-slate-800">2. Lịch Nhiệt Phủ Dữ liệu 45 Ngày gần nhất</h4>
+              <p class="text-[11px] text-slate-500">Bấm vào ô màu vàng/xám để chọn nhanh ngày đó vào ô tải bù phía trên
+              </p>
+            </div>
+            <div class="flex items-center gap-3 text-[11px] text-slate-600">
+              <span class="inline-flex items-center gap-1"><span
+                  class="w-3 h-3 rounded bg-emerald-500 inline-block"></span> Đủ 100%</span>
+              <span class="inline-flex items-center gap-1"><span
+                  class="w-3 h-3 rounded bg-amber-400 inline-block"></span> Thiếu mẫu / Lệch luồng</span>
+              <span class="inline-flex items-center gap-1"><span
+                  class="w-3 h-3 rounded bg-slate-200 inline-block"></span> Chưa có dữ liệu</span>
+            </div>
+          </div>
+          <div id="opsCalendarHeatmap" class="grid grid-cols-9 sm:grid-cols-[repeat(15,minmax(0,1fr))] gap-1.5"></div>
+        </div>
+
+        <!-- KHU D: KHO GỐC 3 LUỒNG + SAO LƯU/KHÔI PHỤC + LỊCH TỰ ĐỘNG -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between gap-3">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-bold text-slate-800 text-xs">3. Kho Dữ liệu Gốc (3 Luồng)</h4>
+                <span id="storageDiskBadge"
+                  class="px-2 py-0.5 rounded bg-sky-50 text-[#164397] border border-sky-200 text-[10px] font-bold">—</span>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-1">Lưu số đo 15–30p gốc. Chỉ cần bấm <b>Tính lại chỉ số</b> sau
+                khi sửa công suất MBA hoặc HSN ở Master (chạy vài giây, không cần mạng).</p>
+              <div id="bronzeSummary" class="mt-2 space-y-1.5 text-xs text-slate-700">Đang tải thông số kho...</div>
+            </div>
+            <button onclick="recomputeFromBronze()"
+              class="w-full px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#0F2F52] text-white text-xs font-semibold" data-tip="Thực hiện thao tác: 🔄 Tính lại toàn bộ chỉ số (Offline).">🔄
+              Tính lại toàn bộ chỉ số (Offline)</button>
+          </div>
+
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between gap-3">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-bold text-slate-800 text-xs">4. Sao lưu &amp; Khôi phục CSDL (Tối đa 5 bản)</h4>
+                <button onclick="createBackupNow(this)"
+                  class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer" data-tip="Thực hiện thao tác: + Sao lưu ngay.">+
+                  Sao lưu ngay</button>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-1">Tạo bản dự phòng trước khi sửa lớn. Nếu lỡ thao tác nhầm, bấm
+                <b>Khôi phục</b> để quay lại trạng thái cũ.
+              </p>
+              <div id="backupListWrap" class="mt-2 max-h-[125px] overflow-y-auto divide-y divide-slate-100 text-[11px]">
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between gap-3">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="font-bold text-slate-800 text-xs">5. Lập lịch Đồng bộ Tự động Hằng ngày</h4>
+                <span
+                  class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">Tự
+                  động lưu</span>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-1">Tự đăng nhập Doxa2 đúng giờ cài đặt, tải 2 ngày gần nhất và tự
+                bù các công tơ lỗi.</p>
+              <div class="mt-2.5 space-y-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs">
+                <div class="flex items-center justify-between">
+                  <label class="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                    <input id="schedEnabled" type="checkbox" class="rounded border-slate-300 text-[#164397]" /> Bật tự
+                    động chạy
+                  </label>
+                  <input id="schedTime" type="time" value="06:00"
+                    class="bg-white border border-slate-300 rounded px-2 py-1 text-xs font-mono" />
+                </div>
+                <div id="schedStatus" class="text-[11px] text-slate-500">Đang tải...</div>
+              </div>
+            </div>
+            <button onclick="saveSchedulerConfig()"
+              class="w-full px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold" data-tip="Thực hiện thao tác: 💾 Lưu lịch chạy tự động.">💾
+              Lưu lịch chạy tự động</button>
+          </div>
+        </div>
+
+        <!-- KHU E: KPI CHẤT LƯỢNG & BẢNG KIỂM TOÁN ĐA TAB -->
+        <div class="grid grid-cols-2 md:grid-cols-6 gap-3">
+          <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm">
+            <div class="text-[11px] text-slate-500">Công tơ DSPM</div>
+            <div id="a-dspm" class="text-xl font-extrabold mt-0.5 num">—</div>
+          </div>
+          <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm">
+            <div class="text-[11px] text-slate-500">RF Đầu nguồn</div>
+            <div id="a-rf" class="text-xl font-extrabold mt-0.5 num">—</div>
+          </div>
+          <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm border-l-4 border-l-emerald-500">
+            <div class="text-[11px] text-slate-500">Độ đủ mẫu TB</div>
+            <div id="opsAvgComp" class="text-xl font-extrabold text-emerald-700 mt-0.5 num">—</div>
+          </div>
+          <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm border-l-4 border-l-rose-500">
+            <div class="text-[11px] text-slate-500">Mất tín hiệu ≥3n</div>
+            <div id="opsDeadCnt" class="text-xl font-extrabold text-rose-600 mt-0.5 num">—</div>
+          </div>
+          <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm border-l-4 border-l-amber-500">
+            <div class="text-[11px] text-slate-500">Mã sai / Chưa mã</div>
+            <div class="text-xl font-extrabold text-amber-600 mt-0.5 num"><span id="a-ao">—</span> / <span
+                id="a-trong">—</span><span id="a-thieu" class="hidden">—</span></div>
+          </div>
+          <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm border-l-4 border-l-purple-500">
+            <div class="text-[11px] text-slate-500">Công tơ chờ bù</div>
+            <div id="failPendingBadge" class="text-xl font-extrabold text-purple-700 mt-0.5 num">0</div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div
+            class="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap justify-between items-center gap-2">
+            <div class="flex flex-wrap gap-1 text-xs font-semibold">
+              <button onclick="setOpsSubTab('dead')"
+                class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-[#164397] text-white" data-sub="dead" data-tip="Thực hiện thao tác: 1. Mất tín hiệu ≥3 ngày.">1. Mất tín hiệu ≥3
+                ngày</button>
+              <button onclick="setOpsSubTab('quality')"
+                class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-700 border border-slate-200"
+                data-sub="quality" data-tip="Thực hiện thao tác: 2. Sai lệch số liệu &amp;amp; Giờ.">2. Sai lệch số liệu &amp; Giờ</button>
+              <button onclick="setOpsSubTab('audit')"
+                class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-700 border border-slate-200"
+                data-sub="audit" data-tip="Thực hiện thao tác: 3. Đối soát Master &amp;amp; Trùng mã.">3. Đối soát Master &amp; Trùng mã</button>
+              <button onclick="setOpsSubTab('diff')"
+                class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-700 border border-slate-200"
+                data-sub="diff" data-tip="Thực hiện thao tác: 4. Thay đổi từ Doxa2.">4. Thay đổi từ Doxa2</button>
+              <button onclick="setOpsSubTab('failures')"
+                class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-700 border border-slate-200"
+                data-sub="failures" data-tip="Thực hiện thao tác: 5. Công tơ lỗi đồng bộ.">5. Công tơ lỗi đồng bộ</button>
+              <button onclick="setOpsSubTab('runs')"
+                class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-700 border border-slate-200"
+                data-sub="runs" data-tip="Thực hiện thao tác: 6. Lịch sử đồng bộ.">6. Lịch sử đồng bộ</button>
+              <button onclick="setOpsSubTab('logs')"
+                class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-700 border border-slate-200"
+                data-sub="logs" data-tip="Thực hiện thao tác: 7. Nhật ký thao tác.">7. Nhật ký thao tác</button>
+            </div>
+            <div id="opsSubActions" class="flex gap-2 text-xs"></div>
+          </div>
+          <div id="opsSubGuide" class="px-4 py-2 border-b border-slate-100 bg-sky-50/60 text-[11px] text-slate-700">
+          </div>
+          <div id="opsSubToolbar"
+            class="px-4 py-2 border-b border-slate-100 bg-white hidden flex-wrap items-center justify-between gap-2 text-xs">
+          </div>
+          <div class="overflow-x-auto max-h-[420px]">
+            <table class="w-full text-left text-xs">
+              <thead id="opsSubHead"
+                class="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 sticky top-0"></thead>
+              <tbody id="opsSubBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- CAPACITY OPTIMIZATION & SWAP PLANNER VIEW -->
+      <section id="view-capacity" class="view-panel hidden space-y-4">
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-semibold">
+              <button type="button" id="capScopePeriod" onclick="setCapScope('period')"
+                class="px-3 py-1 rounded-md bg-[#164397] text-white cursor-pointer" data-tip="Thực hiện thao tác: 📅 Theo Kỳ đang chọn.">📅 Theo Kỳ đang chọn</button>
+              <button type="button" id="capScopeAll" onclick="setCapScope('all_time')"
+                class="px-3 py-1 rounded-md text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 🏔️ Đỉnh Toàn lịch sử.">🏔️ Đỉnh Toàn lịch sử</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-4 text-xs">
+              <label class="flex items-center gap-2">Dự phòng tăng tải: <input id="capGrowthSlider" type="range" min="0"
+                  max="25" step="5" value="15" oninput="onCapSliderChange()" onchange="loadCapacityPlan()"
+                  class="w-24"><b id="capGrowthVal" class="num text-[#164397]">+15%</b></label>
+              <label class="flex items-center gap-2">Ngưỡng Non tải: <input id="capUnderloadSlider" type="range"
+                  min="25" max="45" step="5" value="35" oninput="onCapSliderChange()" onchange="loadCapacityPlan()"
+                  class="w-24"><b id="capUnderloadVal" class="num text-sky-700">≤35%</b></label>
+              <button type="button" onclick="openCapExecuteModal({ mode: 'company_loan' })"
+                class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer" data-tip="Thực hiện thao tác: 🛠️ Mượn máy Công ty / Sự cố.">🛠️
+                Mượn máy Công ty / Sự cố</button>
+              <a id="capExportExcelBtn" href="#"
+                class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">📥 Xuất
+                Excel Phương án</a>
+            </div>
+          </div>
+          <div id="capTierBar" class="flex flex-wrap gap-2"></div>
+          <div id="capExcludedBar" class="hidden text-xs bg-rose-50 border border-rose-200 rounded-lg px-3 py-1.5">
+          </div>
+        </div>
+
+        <div id="capParetoGrid" class="grid grid-cols-1 md:grid-cols-3 gap-3"></div>
+
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-200 flex flex-wrap gap-2 bg-slate-50">
+            <button type="button" onclick="setCapSubTab('plan')" data-sub="plan"
+              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#164397] text-white cursor-pointer" data-tip="Thực hiện thao tác: 📋 Bảng Phương án Đề xuất.">📋
+              Bảng Phương án Đề xuất</button>
+            <button type="button" onclick="setCapSubTab('soft')" data-sub="soft"
+              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer" data-tip="Thực hiện thao tác: ⚖️ Quá tải giả &amp;amp; TBA Khách hàng.">⚖️
+              Quá tải giả &amp; TBA Khách hàng</button>
+            <button type="button" onclick="setCapSubTab('idle')" data-sub="idle"
+              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer" data-tip="Thực hiện thao tác: ♻️ Tối ưu Toàn bộ TBA Non tải.">♻️
+              Tối ưu Toàn bộ TBA Non tải</button>
+            <button type="button" onclick="setCapSubTab('feeder')" data-sub="feeder"
+              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer" data-tip="Thực hiện thao tác: 🔌 Cán cân Công suất Xuất tuyến.">🔌
+              Cán cân Công suất Xuất tuyến</button>
+            <button type="button" onclick="setCapSubTab('sandbox')" data-sub="sandbox"
+              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer" data-tip="Thực hiện thao tác: 🧪 Ghép thử, Kho &amp;amp; Liên thông 0.4kV.">🧪
+              Ghép thử, Kho &amp; Liên thông 0.4kV</button>
+          </div>
+          <div id="capSubContent"></div>
+        </div>
+      </section>
+
+      <!-- TAB 8: HỒ SƠ & LỊCH SỬ VẬN HÀNH TOÀN DIỆN MBA -->
+      <section id="view-lifecycle" class="view-panel hidden space-y-4">
+        <div id="lifecycleKpiGrid" class="grid grid-cols-2 md:grid-cols-5 gap-3"></div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2 flex-1">
+              <input id="lcSearchInput" type="text" oninput="setLifecycleFilters()"
+                placeholder="🔍 Tìm Tên TBA, Mã điểm đo, Xuất tuyến, Số chế tạo..."
+                class="w-full md:w-72 px-3 py-1.5 rounded-lg border border-slate-300 text-xs">
+              <select id="lcAssetFilter" onchange="setLifecycleFilters()"
+                class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                <option value="all">Tất cả Tài sản</option>
+                <option value="nd">MBA Ngành điện</option>
+                <option value="kh">TBA Khách hàng</option>
+              </select>
+              <select id="lcStatusFilter" onchange="setLifecycleFilters()"
+                class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                <option value="all">Tất cả Trạng thái</option>
+                <option value="loaned">🛠️ Đang mượn máy Công ty</option>
+                <option value="swapped">🔄 Từng Hoán đổi / Nâng hạ công suất</option>
+                <option value="has_logs">📝 Có Nhật ký / Xử lý kỹ thuật</option>
+                <option value="test_overdue">⏰ Quá hạn Thí nghiệm định kỳ</option>
+                <option value="special">🏷️ Đặc thù (Mặt trời / Cô lập / Bán TT)</option>
+                <option value="high_risk">⚠️ Nguy cơ cao (&lt;70 điểm)</option>
+              </select>
+              <span id="lcCountLabel" class="text-xs font-semibold text-slate-500"></span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="openTthtSyncModal()"
+                data-tip="Mở bảng quản lý kết nối hệ thống TTHT (ttht.cpc.vn) để xem trạng thái phiên và đồng bộ tọa độ GPS, đường dây trung thế và sơ đồ cột toàn PC08EE."
+                class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103478] text-white text-xs font-semibold cursor-pointer">🛰️
+                Đồng bộ GIS (TTHT)</button>
+              <button type="button" onclick="openSheetNotesPreviewModal()"
+                data-tip="Đọc và xem trước cột Ghi chú sự cố / sửa chữa / thay máy từ Google Sheet TỔNG HỢP để nhập vào nhật ký vòng đời MBA."
+                class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer">📋
+                Xem trước Ghi chú từ Sheet</button>
+              <button type="button" onclick="loadMbaLifecycle(true)"
+                data-tip="Tải lại toàn bộ danh sách lý lịch 514 MBA và lịch sử vận hành/thí nghiệm mới nhất từ CSDL."
+                class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer">🔄
+                Làm mới</button>
+              <a href="/api/mba/lifecycle/export-excel"
+                data-tip="Xuất file Excel tổng hợp hồ sơ lý lịch, lịch sử thay đổi công suất (SCD Type 2) và nhật ký vận hành của toàn bộ MBA."
+                class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">📥
+                Xuất Excel Lý lịch Toàn lưới</a>
+            </div>
+          </div>
+        </div>
+        <div id="lifecycleTableWrap" class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        </div>
+      </section>
+
+      <!-- TAB 9: CHUYỂN TẢI HẠ THẾ 0.4KV & ĐIỂM CẮT TỐI ƯU -->
+      <section id="view-lv-transfer" class="view-panel hidden space-y-4">
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+            <div class="md:col-span-5">
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Chọn Trạm Biến Áp cần San tải / Sự cố
+                (Ngành điện)</label>
+              <div class="flex gap-1.5">
+                <input id="lvTabStationSearch" type="text" oninput="filterLvStationDropdown()" onkeydown="handleLvSearchKeydown(event)"
+                  placeholder="🔍 Tìm tên/mã T.xxx..."
+                  class="w-44 shrink-0 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
+                <select id="lvTabStationSelect" onchange="runLvTabAnalysis()"
+                  class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold"></select>
+              </div>
+              <div class="flex flex-wrap items-center gap-1 mt-1.5">
+                <button type="button" data-qf="all" onclick="setLvQuickFilter('all')" data-tip="Hiển thị toàn bộ danh sách các trạm biến áp ngành điện." class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-[#164397] text-white border-[#164397]">Tất cả</button>
+                <button type="button" data-qf="over85" onclick="setLvQuickFilter('over85')" data-tip="Lọc nhanh các trạm đang quá tải &gt;85% công suất định mức." class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-white text-slate-700 border-slate-300 hover:bg-slate-100">🔴 Quá tải &gt;85%</button>
+                <button type="button" data-qf="warn75" onclick="setLvQuickFilter('warn75')" data-tip="Lọc nhanh các trạm mang tải cao 75–85%." class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-white text-slate-700 border-slate-300 hover:bg-slate-100">🟠 75–85%</button>
+                <button type="button" data-qf="doxa" onclick="setLvQuickFilter('doxa')" data-tip="Lọc nhanh các trạm đã có dữ liệu đo đếm thực tế công tơ KH từ Doxa2." class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-white text-slate-700 border-slate-300 hover:bg-slate-100">✅ Có Doxa2 thật</button>
+              </div>
+            </div>
+            <div class="md:col-span-3">
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Bài toán xử lý</label>
+              <select id="lvTabModeSelect" onchange="runLvTabAnalysis()"
+                class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                <option value="relief">⚡ San tải chống quá tải (→ ≤75%)</option>
+                <option value="emergency_100">🚨 Khôi phục 100% Sự cố Hỏng máy</option>
+              </select>
+            </div>
+            <div class="md:col-span-1">
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Bán kính</label>
+              <select id="lvTabRadiusSelect" onchange="runLvTabAnalysis()"
+                class="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                <option value="300">≤ 300m</option>
+                <option value="600">≤ 600m</option>
+                <option value="1000" selected>≤ 1km</option>
+                <option value="1500">≤ 1.5km</option>
+              </select>
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Ngưỡng Trạm nhận</label>
+              <select id="lvTabTargetSelect" onchange="runLvTabAnalysis()"
+                class="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                <option value="80">An toàn (≤80%)</option>
+                <option value="85" selected>Tiêu chuẩn (≤85%)</option>
+                <option value="100">Khẩn cấp (≤100%)</option>
+              </select>
+            </div>
+            <div class="md:col-span-1">
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Dây trục / Nhánh</label>
+              <div class="flex gap-1">
+                <select id="lvTabWireSelect" onchange="runLvTabAnalysis()" title="Dây trục chính mặc định"
+                  class="w-1/2 px-1 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold">
+                  <option value="ABC95">ABC95</option>
+                  <option value="ABC70" selected>ABC70</option>
+                  <option value="ABC50">ABC50</option>
+                  <option value="AV-95">AV-95</option>
+                  <option value="AV-70">AV-70</option>
+                </select>
+                <select id="lvTabBranchWireSelect" onchange="runLvTabAnalysis()" title="Dây nhánh rẽ (/)"
+                  class="w-1/2 px-1 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold">
+                  <option value="ABC50" selected>ABC50</option>
+                  <option value="ABC70">ABC70</option>
+                  <option value="AV-50">AV-50</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="lvTabContent" class="space-y-4"></div>
+      </section>
+
+      <!-- ================= TAB 10: SỔ BIẾN ĐỘNG & ĐIỀU ĐỘ THỐNG NHẤT ================= -->
+      <section id="view-ops-ledger" class="view-panel hidden space-y-4">
+        <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <button type="button" onclick="setOpsLedgerTab('loaned')" class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-amber-500 p-3.5 shadow-sm hover:shadow cursor-pointer">
+            <div class="text-[11px] font-bold uppercase text-amber-700">🛠️ Đang mượn MBA</div>
+            <div id="opsKpiLoaned" class="text-2xl font-extrabold text-amber-700 num mt-1">0</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">Sự cố / mượn tạm chưa trả</div>
+          </button>
+          <button type="button" onclick="setOpsLedgerTab('lv')" class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-sky-600 p-3.5 shadow-sm hover:shadow cursor-pointer">
+            <div class="text-[11px] font-bold uppercase text-sky-700">⚡ Đang san tải 0.4kV</div>
+            <div id="opsKpiLv" class="text-2xl font-extrabold text-sky-700 num mt-1">0</div>
+            <div class="text-[11px] text-slate-500 mt-0.5"><span id="opsKpiLvRecv">0</span> trạm nhận đang gánh tải</div>
+          </button>
+          <button type="button" onclick="setOpsLedgerTab('changes')" class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-emerald-600 p-3.5 shadow-sm hover:shadow cursor-pointer">
+            <div class="text-[11px] font-bold uppercase text-emerald-700">🔄 Đổi MBA (90 ngày)</div>
+            <div id="opsKpiChanges" class="text-2xl font-extrabold text-emerald-700 num mt-1">0</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">Hoán đổi 1-1 / Nâng hạ / Kho</div>
+          </button>
+          <button type="button" onclick="setOpsLedgerTab('rem')" class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-rose-600 p-3.5 shadow-sm hover:shadow cursor-pointer">
+            <div class="text-[11px] font-bold uppercase text-rose-700">⏳ Đang theo dõi xử lý</div>
+            <div id="opsKpiRem" class="text-2xl font-extrabold text-rose-700 num mt-1">0</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">Đã báo Tổ / Chờ nghiệm thu</div>
+          </button>
+          <div class="bg-white rounded-xl border border-slate-200 border-l-4 border-l-[#164397] p-3.5 shadow-sm">
+            <div class="text-[11px] font-bold uppercase text-[#164397]">📦 Kho MBA dự phòng</div>
+            <div id="opsKpiSpare" class="text-2xl font-extrabold text-[#164397] num mt-1">0</div>
+            <div id="opsSpareMiniList" class="text-[10px] text-slate-500 mt-0.5 truncate">Tồn kho sẵn sàng cấp</div>
+          </div>
+        </div>
+
+        <div id="opsLedgerPanel" class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="bg-slate-800 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="font-bold text-xs">📋 SỔ THEO DÕI BIẾN ĐỘNG &amp; TRẠNG THÁI THỐNG NHẤT TOÀN ĐIỆN LỰC (TAB 7–8–9)</div>
+              <div class="text-[10px] text-slate-300">Single Source of Truth: đồng bộ tức thì với Hoán đổi MBA (Tab 7), Vòng đời SCD2 (Tab 8) &amp; San tải 0.4kV (Tab 9)</div>
+            </div>
+            <button type="button" onclick="loadOpsLedger()" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold cursor-pointer" data-tip="Tải mới toàn bộ trạng thái đồng bộ Tab 7, Tab 8, Tab 9.">🔄 Làm mới Sổ cái</button>
+          </div>
+          <div class="p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5" id="opsLedgerTabs">
+                <button type="button" onclick="setOpsLedgerTab('loaned')" data-opstab="loaned" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-[#164397] border border-[#164397] text-white">🛠️ Đang mượn MBA (<span id="opsCntLoaned">0</span>)</button>
+                <button type="button" onclick="setOpsLedgerTab('lv')" data-opstab="lv" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-slate-100 border border-slate-200 text-slate-700">⚡ Đang san tải 0.4kV (<span id="opsCntLv">0</span>)</button>
+                <button type="button" onclick="setOpsLedgerTab('changes')" data-opstab="changes" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-slate-100 border border-slate-200 text-slate-700">🔄 Hoán đổi / Đổi MBA 90d (<span id="opsCntChanges">0</span>)</button>
+                <button type="button" onclick="setOpsLedgerTab('rem')" data-opstab="rem" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-slate-100 border border-slate-200 text-slate-700">⏳ Đang theo dõi xử lý (<span id="opsCntRem">0</span>)</button>
+              </div>
+              <input id="opsLedgerSearch" type="text" oninput="renderOpsLedger()" placeholder="🔍 Tìm mã / tên TBA / xuất tuyến..." class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs w-64">
+            </div>
+            <div id="opsLedgerBody" class="overflow-x-auto text-xs text-slate-700">
+              <div class="p-6 text-center text-slate-400">⏳ Đang tải Sổ theo dõi thống nhất...</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- TBA 360° DETAIL DRAWER -->
+  <div id="tbaDrawer" class="fixed inset-0 bg-slate-900/45 hidden z-50 flex justify-end"
+    onclick="if(event.target===this) closeDrawer()">
+    <div class="w-full max-w-2xl bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden">
+      <div
+        class="px-6 py-4 bg-[#164397] text-white flex justify-between items-start shrink-0 border-b-4 border-[#F58220]">
+        <div>
+          <div id="drCode" class="text-xs font-mono text-sky-200"></div>
+          <h3 id="drName" class="text-base font-bold mt-0.5"></h3>
+          <div id="drMeta" class="text-xs text-sky-100 mt-1"></div>
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+          <div id="drNavGroup" class="hidden items-center gap-1 bg-white/10 rounded-lg p-1 text-xs">
+            <button id="drPrevBtn" onclick="stepDrawer(-1)"
+              class="px-2 py-1 rounded hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+              title="Trạm trước (Phím ←)">‹ Trước</button>
+            <span id="drNavPos" class="px-1.5 font-mono text-[11px] text-sky-100 num"></span>
+            <button id="drNextBtn" onclick="stepDrawer(1)"
+              class="px-2 py-1 rounded hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+              title="Trạm sau (Phím →)">Sau ›</button>
+          </div>
+          <div class="text-right">
+            <div id="drScoreLabel" class="text-[10px] uppercase text-[#FFF200] font-bold">Điểm Sức khỏe</div>
+            <div id="drHealth" class="text-2xl font-extrabold leading-none num">—</div>
+          </div>
+          <button onclick="closeDrawer()" title="Đóng (Esc)"
+            class="text-white/80 hover:text-white text-xl leading-none px-1 cursor-pointer">✕</button>
+        </div>
+      </div>
+      <div id="drContent" class="p-6 overflow-y-auto space-y-5 text-xs flex-1"></div>
+    </div>
+  </div>
+
+  <!-- GLOBAL COMMAND OMNI-SEARCH MODAL (Ctrl+K) -->
+  <div id="cmdOmniModal" class="fixed inset-0 bg-slate-900/50 hidden z-[9999] flex items-start justify-center pt-16 p-4"
+    onclick="if(event.target===this) closeOmniSearch()">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200 bg-[#EFF5FF] flex items-center gap-3">
+        <svg class="w-4 h-4 text-[#164397] shrink-0" fill="none" stroke="currentColor" stroke-width="2.5"
+          viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 1010.5 18a7.5 7.5 0 006.15-3.35z" />
+        </svg>
+        <input id="omniInput" type="text"
+          placeholder="Tìm không dấu (phu luong), cú pháp (xt:476 tải>80 io>30), dán mã Excel hoặc gõ tên Tab..."
+          class="flex-1 bg-transparent text-xs font-medium text-slate-900 focus:outline-none placeholder:text-slate-400" />
+        <button onclick="closeOmniSearch()"
+          class="px-2 py-0.5 rounded bg-white border border-slate-300 text-[10px] font-mono text-slate-500" data-tip="Thực hiện thao tác: ESC.">ESC</button>
+      </div>
+      <div id="omniResults" class="max-h-[420px] overflow-y-auto divide-y divide-slate-100"></div>
+      <div
+        class="px-4 py-2 bg-slate-50 border-t border-slate-200 text-[10px] text-slate-500 flex flex-wrap justify-between gap-2">
+        <span>Cú pháp: <b class="font-mono text-[#164397]">xt:476 • tải&gt;80 • io&gt;30 • sk&lt;65 • cos&lt;0.85 • 1pha
+            • rf • dubu • matpha</b></span>
+        <span>↑ ↓ Chọn • Enter: Mở / Lọc</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/utils.js?v=20261202_06"></script>
+  <script src="/static/js/smart_search.js?v=20261202_06"></script>
+  <script src="/static/js/drawers.js?v=20261203_02"></script>
+  <script src="/static/js/admin.js?v=20261202_06"></script>
+  <script src="/static/js/capacity.js?v=20261202_31"></script>
+  <script src="/static/js/lifecycle.js?v=20261203_01"></script>
+  <script src="/static/js/lv_transfer.js?v=20261203_01"></script>
+  <script src="/static/js/app.js?v=20261203_01"></script>
+</body>
+
+</html>

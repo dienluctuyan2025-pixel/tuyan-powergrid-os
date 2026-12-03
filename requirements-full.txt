@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+pandas
+numpy
+scipy
+pyarrow
+openpyxl
+python-dotenv
+python-docx
+pymupdf
+pydantic

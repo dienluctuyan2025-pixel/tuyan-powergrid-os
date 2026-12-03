@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: tuyan-powergrid-os
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: EVN_MA_DON_VI
+        value: PC08EE
