@@ -1047,6 +1047,14 @@ def query_period_analytics(
         sim_best_row = max(clean_i_rows, key=lambda r: (r.get("simultaneous_io_pct_max") or r.get("io_pct_sim_max") or 0.0))
         sim_io_pct = round(float(sim_best_row.get("simultaneous_io_pct_max") or sim_best_row.get("io_pct_sim_max") or 0.0), 2)
         sim_io_val = round(float(sim_best_row.get("simultaneous_io_max") or 0.0), 2)
+        ia_sim = round(float(sim_best_row.get("ia_at_iomax") or 0.0), 2)
+        ib_sim = round(float(sim_best_row.get("ib_at_iomax") or 0.0), 2)
+        ic_sim = round(float(sim_best_row.get("ic_at_iomax") or 0.0), 2)
+        if max(ia_sim, ib_sim, ic_sim) <= 0:
+            ia_sim = round(float(sim_best_row.get("ia_max") or 0.0), 2)
+            ib_sim = round(float(sim_best_row.get("ib_max") or 0.0), 2)
+            ic_sim = round(float(sim_best_row.get("ic_max") or 0.0), 2)
+        i_avg_unb = max(ia_sim, ib_sim, ic_sim) if loai_mba == "1 pha" else round((ia_sim + ib_sim + ic_sim) / 3.0, 2)
         if loai_mba == "1 pha":
             io_max, io_pct = 0.0, 0.0
         elif sim_io_pct > 0:
@@ -1501,6 +1509,7 @@ def query_period_analytics(
             "io_max": io_max, "io_pct": io_pct, "io_pct_avg": io_pct_avg,
             "avg_ia": avg_ia, "avg_ib": avg_ib, "avg_ic": avg_ic,
             "completeness_pct": round(sum((r.get("completeness_pct") or (100.0 if (r.get("total_samples") or 0) >= 4 else 0.0)) for r in d_rows) / max(1, days_total), 1),
+            "ia_sim": ia_sim, "ib_sim": ib_sim, "ic_sim": ic_sim, "i_avg_unb": i_avg_unb,
             "simultaneous_io_pct_max": max((r.get("simultaneous_io_pct_max") or r.get("io_pct_sim_max") or 0.0) for r in clean_i_rows),
             "time_io_max": max(clean_i_rows, key=lambda r: (r.get("simultaneous_io_pct_max") or r.get("io_pct_sim_max") or 0.0)).get("time_io_max") or "",
             "suspected_phase_loss": suspected_phase_loss,
