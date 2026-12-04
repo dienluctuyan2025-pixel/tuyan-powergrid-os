@@ -210,6 +210,8 @@ def health():
         "master_tba_count": tba_cnt,
         "master_xt_count": xt_cnt,
         "pending_failures": pending_fail,
+        "remote_db_configured": bool(os.getenv("REMOTE_DB_URL", "").strip()),
+        "firebase_rtdb_configured": bool(os.getenv("FIREBASE_RTDB_URL", "").strip()),
         "latest_run": dict(latest_run) if latest_run else None,
         "latest_attempt": dict(latest_attempt) if latest_attempt else None,
     }
