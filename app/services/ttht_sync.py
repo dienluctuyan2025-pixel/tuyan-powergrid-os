@@ -428,6 +428,95 @@ def sync_ttht_grid(madviqly: str = "PC08EE") -> Dict[str, Any]:
                 now,
             )
 
+    # 4b. Low-voltage substation catalog recovery (/api/HATHE_getDMTram_byMadviqly)
+    # Catches newer/renamed stations whose MV pole lacks MA_TRAM/TEN_TRAM in TRUNGTHE.
+    try:
+        hathe_raw = _ttht_get_json(f"/api/HATHE_getDMTram_byMadviqly/{urllib.parse.quote(madviqly)}", cookie)
+    except Exception:
+        hathe_raw = []
+    hathe_trams = (
+        hathe_raw
+        if isinstance(hathe_raw, list)
+        else (hathe_raw.get("result") or [] if isinstance(hathe_raw, dict) else [])
+    )
+    for ht in hathe_trams:
+        ma_tram = (ht.get("MA_TRAM") or "").strip()
+        ten_tram = (ht.get("TEN_TRAM") or "").strip()
+        loai_tram = (ht.get("LOAI_TRAM") or "").strip().upper()
+        if not ma_tram or loai_tram == "SPRIVATE":
+            continue
+        pseudo_pole = {"MA_TRAM": ma_tram, "TEN_TRAM": ten_tram, "SO_COT": ""}
+        matched_code = _match_pole_to_master(pseudo_pole, lookup, hard_map=hard_map)
+        if not matched_code:
+            continue
+        existing = gis_records.get(matched_code)
+        if existing and (existing[1] or "").strip():
+            continue
+        lat = existing[8] if existing else None
+        lon = existing[9] if existing else None
+        so_cot = existing[7] if existing else ""
+        if lat is None or lon is None:
+            try:
+                lv_raw = _ttht_get_json(
+                    f"/api/HATHE_getDSCot_byTramhathe/{urllib.parse.quote(madviqly)}/%20/HA_THE/{urllib.parse.quote(ma_tram)}",
+                    cookie,
+                )
+                lv_poles = (
+                    lv_raw
+                    if isinstance(lv_raw, list)
+                    else (lv_raw.get("result") or [] if isinstance(lv_raw, dict) else [])
+                )
+            except Exception:
+                lv_poles = []
+            for lp in lv_poles:
+                try:
+                    lx = float(lp.get("X_COT")) if lp.get("X_COT") not in (None, "") else None
+                    ly = float(lp.get("Y_COT")) if lp.get("Y_COT") not in (None, "") else None
+                except (TypeError, ValueError):
+                    lx, ly = None, None
+                if lx is None or ly is None:
+                    continue
+                lp_cot = (lp.get("SO_COT") or "").strip()
+                if lat is None or lon is None:
+                    lat, lon, so_cot = lx, ly, lp_cot
+                if lp_cot.upper() in ("0", "TBA") or lp_cot.upper().startswith("TBA"):
+                    lat, lon, so_cot = lx, ly, lp_cot
+                    break
+        if lat is None or lon is None:
+            continue
+        tram_type = loai_tram or (existing[3] if existing else "SPUBLIC") or "SPUBLIC"
+        xt = existing[4] if existing else ""
+        all_subs_records[ma_tram] = (
+            ma_tram,
+            ten_tram,
+            tram_type,
+            xt,
+            so_cot,
+            lat,
+            lon,
+            matched_code,
+            now,
+        )
+        gis_records[matched_code] = (
+            matched_code,
+            ma_tram,
+            ten_tram,
+            tram_type,
+            xt,
+            existing[5] if existing else "",
+            existing[6] if existing else "",
+            so_cot,
+            lat,
+            lon,
+            existing[10] if existing else "",
+            existing[11] if existing else "",
+            existing[12] if existing else "",
+            existing[13] if existing else "[]",
+            existing[14] if existing else "",
+            existing[15] if existing else "",
+            now,
+        )
+
     conn = get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
