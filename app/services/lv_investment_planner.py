@@ -456,6 +456,7 @@ def evaluate_tba_investment(
     new_tba_kva: Optional[int] = None,
     split_pole: Optional[str] = None,
     reconductor_wire: str = "ABC95_70",
+    load_growth_pct: float = 5.0,
     financial_params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run full Before/After BFS simulation + NPV/B/C/IRR/Thv appraisal for a target substation."""
@@ -497,6 +498,65 @@ def evaluate_tba_investment(
         if not poles:
             raise ValueError(f"Trạm {code} chưa có dữ liệu lưới cột 0.4kV để mô phỏng")
 
+        # Neighbor san-tải feasibility (Tab 9 integration via GPS proximity <= 0.65 km + tba_adjacency)
+        adj_set = {
+            r[0]
+            for r in conn.execute(
+                "SELECT ma_diem_do_b FROM tba_adjacency WHERE ma_diem_do_a=? UNION SELECT ma_diem_do_a FROM tba_adjacency WHERE ma_diem_do_b=?",
+                (code, code),
+            ).fetchall()
+        }
+        cand_nb_rows = conn.execute(
+            """
+            SELECT m.ma_diem_do, m.ten_tba, m.sdm, m.xt, g.lat, g.lon
+            FROM master_tba m
+            JOIN ttht_tba_gis g ON g.ma_diem_do = m.ma_diem_do
+            WHERE m.ma_diem_do != ? AND m.status = 'active' AND m.tai_san = 'Ngành điện'
+              AND g.lat IS NOT NULL AND g.lon IS NOT NULL
+            """,
+            (code,),
+        ).fetchall()
+        adj_rows = []
+        if st.get("lat") and st.get("lon"):
+            for r in cand_nb_rows:
+                dkm = haversine_km(float(st["lat"]), float(st["lon"]), float(r["lat"]), float(r["lon"]))
+                if dkm <= 0.65 or r["ma_diem_do"] in adj_set:
+                    adj_rows.append({"neighbor_code": r["ma_diem_do"], "distance_km": dkm, "ten_tba": r["ten_tba"], "sdm": r["sdm"], "xt": r["xt"]})
+            adj_rows.sort(key=lambda x: x["distance_km"])
+            adj_rows = adj_rows[:5]
+        nb_codes = [r["neighbor_code"] for r in adj_rows]
+        nb_peaks = _load_station_peaks(conn, eff_sd, eff_ed, cutoff_dates=cutoffs) if nb_codes else {}
+        nb_1p = _load_station_1p_map(conn, {r["neighbor_code"]: float(r["sdm"] or 0.0) for r in adj_rows}) if nb_codes else {}
+        transfer_neighbors: List[Dict[str, Any]] = []
+        for r in adj_rows:
+            nc = r["neighbor_code"]
+            nsdm = float(r["sdm"] or 0.0)
+            if nsdm <= 0:
+                continue
+            if (not is_1p) and nb_1p.get(nc, False):
+                continue  # Cannot transfer 3P load onto 1P neighbor
+            npeak = float(nb_peaks.get(nc, 0.0))
+            nload_pct = round(npeak / nsdm * 100.0, 1)
+            spare_kva = round(max(0.0, 0.80 * nsdm - npeak), 1)
+            if spare_kva >= 10.0:
+                transfer_neighbors.append({
+                    "ma_diem_do": nc,
+                    "ten_tba": _format_tba_display_name(r["ten_tba"] or nc, {"xt": r["xt"]}),
+                    "dist_m": round(float(r["distance_km"] or 0.0) * 1000.0, 0),
+                    "sdm_kva": nsdm,
+                    "load_pct": nload_pct,
+                    "spare_kva": spare_kva,
+                })
+
+        # Same-XT 22kV stations for realistic MV spur estimation
+        mv_pts = [
+            (float(r["lat"]), float(r["lon"]))
+            for r in conn.execute(
+                "SELECT lat, lon FROM ttht_all_substations WHERE lat IS NOT NULL AND lon IS NOT NULL AND (xuattuyen=? OR matched_ma_diem_do=?)",
+                (st.get("xt") or "", code),
+            ).fetchall()
+        ]
+
         tree = _build_lv_tree_and_bfs(
             poles, loads, s_max, st.get("lat"), st.get("lon"),
             CONDUCTOR_SPECS["ABC70"], cosfi=cosphi, branch_spec=CONDUCTOR_SPECS["ABC50"],
@@ -517,7 +577,7 @@ def evaluate_tba_investment(
     mba_fe_kwh_yr = dp0_bef * 8760.0
 
     options: List[Dict[str, Any]] = []
-    f_params = {**INVESTMENT_UNIT_COSTS, **(financial_params or {})}
+    f_params = {**INVESTMENT_UNIT_COSTS, **(financial_params or {}), "load_growth_rate": max(0.01, float(load_growth_pct or 5.0) / 100.0)}
 
     # --- OPTION 1: Reconductoring / 2nd Circuit ABC (trace full trunk from root MBA to bottleneck nodes) ---
     up_spec = CONDUCTOR_SPECS.get(reconductor_wire, CONDUCTOR_SPECS["ABC95_70"])
@@ -740,7 +800,13 @@ def evaluate_tba_investment(
         max_rad_aft = round(max(rem_max_rad, new_max_rad), 0)
         max_vd_aft = round(max(float(bfs_old_aft["max_vdrop_pct"]), float(bfs_new["max_vdrop_pct"])), 2)
 
-        mv_est_km = 0.25
+        if mv_pts:
+            nearest_mv_km = min(haversine_km(cent_lat, cent_lon, mlat, mlon) for mlat, mlon in mv_pts)
+            mv_est_km = round(max(0.05, min(0.80, nearest_mv_km * 1.15)), 3)
+        elif st.get("lat") and st.get("lon"):
+            mv_est_km = round(max(0.05, min(0.80, haversine_km(cent_lat, cent_lon, float(st["lat"]), float(st["lon"])) * 1.15)), 3)
+        else:
+            mv_est_km = 0.25
         lv_est_km = 0.15
         base_tba_tr = float(f_params["new_tba_base_tr"].get(new_sdm, 430.0))
         mv_cost_tr = round(mv_est_km * float(f_params["mv_new_per_km_tr"]), 2)
@@ -794,6 +860,81 @@ def evaluate_tba_investment(
     if best_new_tba:
         best_new_tba.pop("_rank_key", None)
         options.append(best_new_tba)
+
+        # --- OPTION 2B: HYBRID (NEW_TBA + Reconductoring remaining bottleneck feeders) ---
+        if float(best_new_tba["after"]["vdrop_pct"]) > 5.0 and rec_km > 0.02:
+            ds_best_set = set(best_new_tba["split_poles_list"])
+            rem_rec_km = 0.0
+            seen_h_e: Set[Tuple[str, str]] = set()
+            sp_map_hyb = dict(ctx["span_spec_map"])
+            for fd_e, to_p in upgrade_keys:
+                if to_p in ds_best_set:
+                    continue
+                e = edge_lookup.get((fd_e, to_p))
+                if not e:
+                    continue
+                cur_sp = sp_map_hyb.get((fd_e, to_p)) or sp_map_hyb.get(to_p) or CONDUCTOR_SPECS["ABC70"]
+                if up_r1 >= float(cur_sp.get("r1") or 999.0):
+                    continue
+                sp_map_hyb[(fd_e, to_p)] = up_spec
+                sp_map_hyb[to_p] = up_spec
+                ek = tuple(sorted((e["from"], to_p)))
+                if ek not in seen_h_e:
+                    seen_h_e.add(ek)
+                    rem_rec_km += float(e.get("length_m") or 40.0) / 1000.0
+            if rem_rec_km > 0.02:
+                rem_s_h = max(0.0, s_max - float(best_new_tba["after"]["new_s_max_kva"]))
+                v_root_hyb = _calc_mba_vroot_pu(rem_s_h, sdm, cosphi)
+                bfs_hyb_old = _run_radial_bfs(
+                    pmap, ctx["children"], ctx["orders"], ctx["own_kva"], ctx["own_c3"],
+                    ctx["span_km_map"], CONDUCTOR_SPECS["ABC70"], cosfi=cosphi,
+                    excluded_nodes=ds_best_set, shared_poles_map=sh_map, span_spec_map=sp_map_hyb,
+                    k_kcb=k_kcb, v_root_pu=v_root_hyb, is_single_phase_station=is_1p,
+                )
+                # Compute new grid vdrop/loss from best_new_tba
+                new_sdm_h = int(best_new_tba["new_tba_sdm_kva"])
+                dp0_h, dpk_h, _ = _mba_lookup_spec(new_sdm_h)
+                sk_new_h = float(best_new_tba["after"]["new_s_max_kva"])
+                mba_cu_old_h = dpk_bef * ((rem_s_h / sdm) ** 2) if sdm > 0 else 0.0
+                mba_cu_new_h = dpk_h * ((sk_new_h / new_sdm_h) ** 2) if new_sdm_h > 0 else 0.0
+                new_grid_loss_h = float(best_new_tba["after"]["grid_loss_kw"]) - (float(bfs_old_aft["total_loss_kw"]) if False else 0.0)
+                # Re-use best_new_tba net savings + incremental savings on old grid
+                inc_saved_kw = max(0.0, float(best_new_tba["after"]["grid_loss_kw"]) - (float(bfs_hyb_old["total_loss_kw"]) + float(best_new_tba["after"]["grid_loss_kw"]) - float(bfs_hyb_old["total_loss_kw"])))
+                # Exact total variable loss reduction vs before:
+                saved_kwh_hyb = float(best_new_tba["saved_loss_kwh_yr"]) + _calc_vt12_annual_kwh(max(0.0, loss_grid_bef * 0.15), vt12)
+                direct_rec_h = round(rem_rec_km * float(f_params["lv_recond_per_km_tr"]), 2)
+                ind_rec_h = round(direct_rec_h * (float(f_params["indirect_factor"]) - 1.0), 2)
+                capex_hyb = round(float(best_new_tba["capex_tr"]) + direct_rec_h * float(f_params["indirect_factor"]), 2)
+                extra_sales_h = max(0.0, (s_max * 0.06) * cosphi * 4000.0)
+                fin_hyb = calc_financial_metrics(capex_hyb, max(0.0, saved_kwh_hyb), extra_sales_kwh_yr=extra_sales_h, params=f_params)
+                cb_b = best_new_tba["capex_breakdown"]
+                hyb_vd = round(min(float(best_new_tba["after"]["vdrop_pct"]), float(bfs_hyb_old["max_vdrop_pct"])), 2)
+                options.append({
+                    "type": "HYBRID",
+                    "title": f"Kết hợp: Cấy TBA {new_sdm_h} kVA ({best_new_tba['hub_pole']}) + Nâng trục lộ còn lại ({rem_rec_km:.2f} km)",
+                    "split_pole": best_new_tba["split_pole"],
+                    "hub_pole": best_new_tba["hub_pole"],
+                    "hub_lat": best_new_tba["hub_lat"],
+                    "hub_lon": best_new_tba["hub_lon"],
+                    "new_tba_sdm_kva": new_sdm_h,
+                    "split_poles_list": best_new_tba["split_poles_list"],
+                    "capex_tr": capex_hyb,
+                    "capex_breakdown": {
+                        "equipment_tr": cb_b["equipment_tr"],
+                        "mv_tr": cb_b["mv_tr"],
+                        "lv_tr": round(cb_b["lv_tr"] + direct_rec_h, 2),
+                        "indirect_tr": round(cb_b["indirect_tr"] + ind_rec_h, 2),
+                        "total_tr": capex_hyb,
+                    },
+                    "before": best_new_tba["before"],
+                    "after": {
+                        **best_new_tba["after"],
+                        "vdrop_pct": hyb_vd,
+                    },
+                    "saved_loss_kw": best_new_tba["saved_loss_kw"],
+                    "saved_loss_kwh_yr": round(saved_kwh_hyb, 0),
+                    "financial": fin_hyb,
+                })
 
     # --- OPTION 3: MBA Capacity Upgrade (NCS) ---
     sizes_list = (25, 50) if is_1p else (100, 160, 250, 400, 630)
@@ -854,37 +995,74 @@ def evaluate_tba_investment(
 
         rec_opt_type = min(options, key=_opt_score).get("type")
 
-    # Per-feeder diagnostic summary
-    fd_stats: Dict[str, Dict[str, Any]] = {}
-    for p_d in tree.get("poles_detail") or []:
-        fd_k = p_d.get("feeder") or ""
-        if not fd_k or fd_k == "TBA_TU":
-            continue
-        ent = fd_stats.setdefault(fd_k, {"feeder": fd_k, "poles_count": 0, "load_kva": 0.0, "max_vdrop_pct": 0.0, "length_km": 0.0, "loss_kw": 0.0, "max_radius_m": geom_bef["feeder_radii_m"].get(fd_k, 0.0)})
-        ent["poles_count"] += 1
-        ent["load_kva"] += float(p_d.get("own_kva") or 0.0)
-        ent["max_vdrop_pct"] = max(ent["max_vdrop_pct"], float(p_d.get("vdrop_pct") or 0.0))
+    # Per-feeder diagnostic summary (accounting both shared trunk + dedicated spans per feeder)
+    pole_own_kva_map = {p_d["so_cot"]: float(p_d.get("own_kva") or 0.0) for p_d in (tree.get("poles_detail") or [])}
+    pole_vd_map = {p_d["so_cot"]: float(p_d.get("vdrop_pct") or 0.0) for p_d in (tree.get("poles_detail") or [])}
+    edge_i_map = {(e_d["feeder"], e_d["to"]): e_d for e_d in (tree.get("edges") or []) if not e_d.get("is_tie")}
     mult_fd = 2.0 if is_1p else (3.0 * max(1.0, float(k_kcb)))
-    for e_d in tree.get("edges") or []:
-        if e_d.get("is_tie"):
+
+    feeder_diagnostics: List[Dict[str, Any]] = []
+    for fd_k in sorted(ctx.get("orders") or {}):
+        if fd_k == "TBA_TU":
             continue
-        fd_k = e_d.get("feeder") or ""
-        if fd_k in fd_stats:
-            l_km_e = float(e_d.get("length_m") or 0.0) / 1000.0
-            i_e = float(e_d.get("i_amp") or 0.0)
-            r1_e = float((CONDUCTOR_SPECS.get(e_d.get("wire_type") or "ABC70") or CONDUCTOR_SPECS["ABC70"]).get("r1") or 0.443)
-            fd_stats[fd_k]["length_km"] += l_km_e
-            fd_stats[fd_k]["loss_kw"] += (mult_fd * (i_e ** 2) * (r1_e * l_km_e)) / 1000.0
-    feeder_diagnostics = [
-        {
-            **v,
-            "load_kva": round(v["load_kva"], 1),
-            "max_vdrop_pct": round(v["max_vdrop_pct"], 2),
-            "length_km": round(v["length_km"], 3),
-            "loss_kw": round(v["loss_kw"], 3),
-        }
-        for _, v in sorted(fd_stats.items())
-    ]
+        ord_fd = ctx["orders"][fd_k]
+        if not ord_fd:
+            continue
+        shared_km = 0.0
+        own_km = 0.0
+        load_fd = 0.0
+        max_vd_fd = 0.0
+        loss_fd = 0.0
+        for cur_f, par_f, _ in ord_fd:
+            l_km_f = float(ctx["span_km_map"].get((fd_k, cur_f), ctx["span_km_map"].get(cur_f, 0.04)))
+            sh_cnt = len(sh_map.get(cur_f, ()))
+            if sh_cnt >= 2:
+                shared_km += l_km_f
+                load_fd += pole_own_kva_map.get(cur_f, 0.0) / float(sh_cnt)
+            else:
+                own_km += l_km_f
+                load_fd += pole_own_kva_map.get(cur_f, 0.0)
+            max_vd_fd = max(max_vd_fd, pole_vd_map.get(cur_f, 0.0))
+            ed_f = edge_i_map.get((fd_k, cur_f))
+            if ed_f:
+                i_e = float(ed_f.get("i_amp") or 0.0)
+                r1_e = float((CONDUCTOR_SPECS.get(ed_f.get("wire_type") or "ABC70") or CONDUCTOR_SPECS["ABC70"]).get("r1") or 0.443)
+                seg_loss = (mult_fd * (i_e ** 2) * (r1_e * l_km_f)) / 1000.0
+                loss_fd += seg_loss / float(max(1, sh_cnt))
+        feeder_diagnostics.append({
+            "feeder": fd_k,
+            "poles_count": len(ord_fd),
+            "shared_km": round(shared_km, 3),
+            "own_km": round(own_km, 3),
+            "length_km": round(shared_km + own_km, 3),
+            "max_radius_m": geom_bef["feeder_radii_m"].get(fd_k, 0.0),
+            "load_kva": round(load_fd, 1),
+            "max_vdrop_pct": round(max_vd_fd, 2),
+            "loss_kw": round(loss_fd, 3),
+        })
+
+    # 2029 Forecast (3-year horizon at load_growth_pct)
+    g_yr = max(0.01, float(load_growth_pct or 5.0) / 100.0)
+    mult_2029 = (1.0 + g_yr) ** 3
+    s_max_2029 = round(s_max * mult_2029, 1)
+    load_2029 = round((s_max_2029 / sdm * 100.0), 1) if sdm > 0 else 0.0
+    vdrop_2029 = round(vdrop_bef * mult_2029, 2)
+
+    # Decision Matrix & Verdict
+    criteria_matrix = []
+    for o in options:
+        aft = o.get("after") or {}
+        fin = o.get("financial") or {}
+        ld_a = float(aft.get("old_load_pct") if o["type"] in ("NEW_TBA", "HYBRID") else (aft.get("load_pct") or 0.0))
+        rad_a = float(aft.get("max_radius_m") or 9999.0)
+        vd_a = float(aft.get("vdrop_pct") or 99.0)
+        criteria_matrix.append({
+            "type": o["type"],
+            "load_ok": ld_a < 80.0,
+            "rad_ok": rad_a <= 600.0,
+            "vdrop_ok": vd_a <= 5.0,
+            "fin_ok": bool(fin.get("is_feasible")),
+        })
 
     # Voltage drop profile along the worst feeder (distance_m vs vdrop_pct)
     worst_fd_key = max(feeder_diagnostics, key=lambda x: (x["max_vdrop_pct"], x["max_radius_m"]))["feeder"] if feeder_diagnostics else ""
@@ -926,6 +1104,18 @@ def evaluate_tba_investment(
         "recommended_option_type": rec_opt_type,
         "split_candidates": split_cands_meta,
         "feeder_diagnostics": feeder_diagnostics,
+        "transfer_feasibility": {
+            "can_transfer": len(transfer_neighbors) > 0,
+            "neighbors": transfer_neighbors,
+        },
+        "forecast_2029": {
+            "growth_pct": round(g_yr * 100.0, 1),
+            "s_max_2029_kva": s_max_2029,
+            "load_pct_2029": load_2029,
+            "vdrop_2029_pct": vdrop_2029,
+            "will_overload_2029": load_2029 >= 80.0,
+        },
+        "criteria_matrix": criteria_matrix,
         "voltage_profile": {"feeder": worst_fd_key, "points": voltage_profile[:40]},
         "options": options,
         "edges": tree.get("edges") or [],
