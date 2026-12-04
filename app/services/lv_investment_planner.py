@@ -615,7 +615,13 @@ def evaluate_tba_investment(
             continue
         from_p = e["from"]
         cur_sp = sp_map_rec.get((fd_e, to_p)) or sp_map_rec.get(to_p) or CONDUCTOR_SPECS["ABC70"]
-        if up_r1 >= float(cur_sp.get("r1") or 999.0):
+        cur_r1 = float(cur_sp.get("r1") or 999.0)
+        if up_r1 >= cur_r1:
+            continue
+        # Only upgrade spans carrying meaningful load/drop (skip 0-15A dead-end tails where upgrading saves <0.05% Vd)
+        i_e_val = float(e.get("i_amp") or 0.0)
+        ld_e_val = float(e.get("loading_pct") or 0.0)
+        if i_e_val < 18.0 and ld_e_val < 12.0:
             continue
         sp_map_rec[(fd_e, to_p)] = up_spec
         sp_map_rec[to_p] = up_spec
@@ -625,6 +631,8 @@ def evaluate_tba_investment(
             seen_rec_edges.add(ek)
             l_m_r = float(e.get("length_m") or 40.0)
             rec_km += l_m_r / 1000.0
+            is_par = "_" in reconductor_wire
+            add_wire = reconductor_wire.split("_")[0] if is_par else reconductor_wire
             rec_spans_raw.append({
                 "feeder": fd_e,
                 "from": from_p,
@@ -632,8 +640,9 @@ def evaluate_tba_investment(
                 "length_m": round(l_m_r, 0),
                 "old_wire": e.get("wire_type") or "ABC70",
                 "new_wire": reconductor_wire,
-                "method": "Kéo mạch 2 song song" if "_" in reconductor_wire else f"Thay dây {reconductor_wire}",
-                "i_amp": round(float(e.get("i_amp") or 0.0), 1),
+                "added_wire": add_wire,
+                "method": f"Kéo tăng cường mạch 2 ({add_wire} song song)" if is_par else f"Tháo dây cũ, thay mới {add_wire}",
+                "i_amp": round(i_e_val, 1),
                 "vdrop_before_pct": round(float(e.get("vdrop_to_pct") or 0.0), 2),
                 "capex_tr": round((l_m_r / 1000.0) * float(f_params["lv_recond_per_km_tr"]) * float(f_params["indirect_factor"]), 2),
             })
@@ -650,6 +659,58 @@ def evaluate_tba_investment(
             v_aft_val = aft_vd_fd.get((sp_r["feeder"], sp_r["to"]), aft_vd_pole.get(sp_r["to"], sp_r["vdrop_before_pct"]))
             sp_r["vdrop_after_pct"] = round(float(v_aft_val), 2)
         rec_spans_raw.sort(key=lambda x: (x["feeder"], x["vdrop_before_pct"]))
+
+        # Group contiguous spans into Engineering Design Segments + compute Material BOM
+        rec_segments: List[Dict[str, Any]] = []
+        for sp_r in rec_spans_raw:
+            if (
+                rec_segments
+                and rec_segments[-1]["feeder"] == sp_r["feeder"]
+                and rec_segments[-1]["end_pole"] == sp_r["from"]
+                and rec_segments[-1]["old_wire"] == sp_r["old_wire"]
+            ):
+                seg = rec_segments[-1]
+                seg["end_pole"] = sp_r["to"]
+                seg["spans_count"] += 1
+                seg["length_m"] += sp_r["length_m"]
+                seg["i_min_a"] = min(seg["i_min_a"], sp_r["i_amp"])
+                seg["i_max_a"] = max(seg["i_max_a"], sp_r["i_amp"])
+                seg["vdrop_after_end"] = sp_r["vdrop_after_pct"]
+                seg["capex_tr"] = round(seg["capex_tr"] + sp_r["capex_tr"], 2)
+            else:
+                rec_segments.append({
+                    "feeder": sp_r["feeder"],
+                    "start_pole": sp_r["from"],
+                    "end_pole": sp_r["to"],
+                    "spans_count": 1,
+                    "length_m": sp_r["length_m"],
+                    "old_wire": sp_r["old_wire"],
+                    "new_wire": sp_r["new_wire"],
+                    "method": sp_r["method"],
+                    "i_min_a": sp_r["i_amp"],
+                    "i_max_a": sp_r["i_amp"],
+                    "vdrop_before_start": sp_r["vdrop_before_pct"],
+                    "vdrop_after_end": sp_r["vdrop_after_pct"],
+                    "capex_tr": sp_r["capex_tr"],
+                })
+
+        total_m_net = sum(s["length_m"] for s in rec_spans_raw)
+        n_poles_rec = len({s["from"] for s in rec_spans_raw} | {s["to"] for s in rec_spans_raw})
+        n_segs = len(rec_segments)
+        is_parallel = "_" in reconductor_wire
+        wire_label = f"Cáp vặn xoắn ABC 4x{reconductor_wire.split('_')[0].replace('ABC', '')}" if "ABC" in reconductor_wire else reconductor_wire
+        rec_bom = [
+            {"item": wire_label, "unit": "m", "qty": round(total_m_net * 1.05, 0), "note": "Đã cộng 5% độ võng & đấu nối"},
+            {"item": "Bộ kẹp néo + khóa néo cáp ABC", "unit": "bộ", "qty": max(2, n_segs * 2), "note": "Đầu/cuối đoạn tuyến & góc rẽ"},
+            {"item": "Bộ kẹp treo trung gian cáp ABC", "unit": "bộ", "qty": max(0, n_poles_rec - n_segs * 2), "note": "Các cột đỡ thẳng dọc tuyến"},
+            {"item": "Kẹp rẽ nhánh cách điện IPC (đấu song song)", "unit": "cái", "qty": n_poles_rec * 4 if is_parallel else max(4, n_segs * 4), "note": "Đấu lèo mạch 2 / rẽ nhánh 3P+N"},
+            {"item": "Bộ tiếp địa lặp lại 0.4kV (R ≤ 10 Ω)", "unit": "bộ", "qty": max(1, int(total_m_net // 200)), "note": "Chu kỳ ~200m/điểm"},
+        ]
+        rec_construction_note = (
+            "Kiểm tra khả năng chịu lực cột BTLT & tăng cường néo hãm tại các cột đầu/cuối/góc trước khi căng thêm mạch 2."
+            if is_parallel
+            else "Cắt điện từng lộ hoặc thi công thay dây có giá đỡ tạm, thu hồi dây cũ nhập kho."
+        )
         loss_rec_kw = float(bfs_rec["total_loss_kw"])
         vdrop_rec = float(bfs_rec["max_vdrop_pct"])
         saved_kw_rec = max(0.0, loss_grid_bef - loss_rec_kw)
@@ -665,6 +726,9 @@ def evaluate_tba_investment(
             "reconductor_km": round(rec_km, 3),
             "reconductor_edges": rec_edges_list,
             "reconductor_spans": rec_spans_raw,
+            "reconductor_segments": rec_segments,
+            "reconductor_bom": rec_bom,
+            "construction_note": rec_construction_note,
             "wire_type": reconductor_wire,
             "capex_tr": capex_rec,
             "capex_breakdown": {
@@ -1223,24 +1287,53 @@ def build_lv_investment_docx_bytes(eval_data: Dict[str, Any]) -> bytes:
             row[6].text = str(fin.get("bc_ratio", 0))
             row[7].text = f"{fin.get('irr_pct', 0)}%"
 
-    rec_opt = next((o for o in opts if o.get("reconductor_spans")), None)
-    if rec_opt and rec_opt.get("reconductor_spans"):
-        doc.add_heading("3. Bảng Khối lượng Thiết kế Chi tiết từng Khoảng cột (Nâng tiết diện / Kéo mạch 2)", level=2)
-        tbl_s = doc.add_table(rows=1, cols=8)
-        tbl_s.style = "Table Grid"
-        hdr_s = ["Lộ", "Khoảng cột", "Dài (m)", "Dây cũ", "Dây mới", "Biện pháp", "I (A)", "ΔU trước→sau (%)"]
-        for idx, h in enumerate(hdr_s):
-            tbl_s.rows[0].cells[idx].text = h
-        for sp in rec_opt["reconductor_spans"][:80]:
-            row = tbl_s.add_row().cells
-            row[0].text = str(sp.get("feeder", ""))
-            row[1].text = f"{sp.get('from', '')} → {sp.get('to', '')}"
-            row[2].text = str(sp.get("length_m", 0))
-            row[3].text = str(sp.get("old_wire", ""))
-            row[4].text = str(sp.get("new_wire", ""))
-            row[5].text = str(sp.get("method", ""))
-            row[6].text = str(sp.get("i_amp", 0))
-            row[7].text = f"{sp.get('vdrop_before_pct', 0)} → {sp.get('vdrop_after_pct', 0)}"
+    rec_opt = next((o for o in opts if o.get("reconductor_segments") or o.get("reconductor_spans")), None)
+    if rec_opt:
+        if rec_opt.get("reconductor_segments"):
+            doc.add_heading("3. Phương án Thiết kế Nâng tiết diện theo Đoạn tuyến & Tổng hợp Vật tư", level=2)
+            if rec_opt.get("construction_note"):
+                doc.add_paragraph(f"Lưu ý thi công: {rec_opt['construction_note']}")
+            tbl_g = doc.add_table(rows=1, cols=7)
+            tbl_g.style = "Table Grid"
+            for idx, h in enumerate(["Lộ", "Đoạn tuyến", "Số khoảng", "Dài (m)", "Dây cũ → Mới", "Biện pháp", "I max (A)"]):
+                tbl_g.rows[0].cells[idx].text = h
+            for sg in rec_opt["reconductor_segments"]:
+                row = tbl_g.add_row().cells
+                row[0].text = str(sg["feeder"])
+                row[1].text = f"{sg['start_pole']} → {sg['end_pole']}"
+                row[2].text = str(sg["spans_count"])
+                row[3].text = str(sg["length_m"])
+                row[4].text = f"{sg['old_wire']} → {sg['new_wire']}"
+                row[5].text = str(sg["method"])
+                row[6].text = str(sg["i_max_a"])
+        if rec_opt.get("reconductor_bom"):
+            doc.add_heading("4. Bảng Tổng hợp Vật tư Thiết kế dự kiến (BOM)", level=2)
+            tbl_b = doc.add_table(rows=1, cols=4)
+            tbl_b.style = "Table Grid"
+            for idx, h in enumerate(["Vật tư thiết bị", "ĐVT", "Khối lượng", "Ghi chú định mức"]):
+                tbl_b.rows[0].cells[idx].text = h
+            for bm in rec_opt["reconductor_bom"]:
+                row = tbl_b.add_row().cells
+                row[0].text = str(bm["item"])
+                row[1].text = str(bm["unit"])
+                row[2].text = str(bm["qty"])
+                row[3].text = str(bm["note"])
+        if rec_opt.get("reconductor_spans"):
+            doc.add_heading("5. Chi tiết từng Khoảng cột", level=2)
+            tbl_s = doc.add_table(rows=1, cols=8)
+            tbl_s.style = "Table Grid"
+            for idx, h in enumerate(["Lộ", "Khoảng cột", "Dài (m)", "Dây cũ", "Dây mới", "Biện pháp", "I (A)", "ΔU trước→sau (%)"]):
+                tbl_s.rows[0].cells[idx].text = h
+            for sp in rec_opt["reconductor_spans"][:80]:
+                row = tbl_s.add_row().cells
+                row[0].text = str(sp.get("feeder", ""))
+                row[1].text = f"{sp.get('from', '')} → {sp.get('to', '')}"
+                row[2].text = str(sp.get("length_m", 0))
+                row[3].text = str(sp.get("old_wire", ""))
+                row[4].text = str(sp.get("new_wire", ""))
+                row[5].text = str(sp.get("method", ""))
+                row[6].text = str(sp.get("i_amp", 0))
+                row[7].text = f"{sp.get('vdrop_before_pct', 0)} → {sp.get('vdrop_after_pct', 0)}"
 
     buf = io.BytesIO()
     doc.save(buf)
