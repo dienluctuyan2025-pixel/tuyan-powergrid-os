@@ -416,14 +416,23 @@ def screen_all_stations_for_investment(
 
             if ov_flag and (rad_flag or vd_flag):
                 rec = "Cấy mới TBA"
+                est_capex_tr = 750.0
             elif rad_flag or vd_flag:
-                rec = "Cấy mới TBA" if max_rad_m > radius_limit_m * 1.1 else "Nâng tiết diện / Kéo mạch 2"
+                if max_rad_m > radius_limit_m * 1.15:
+                    rec = "Cấy mới TBA"
+                    est_capex_tr = 720.0
+                else:
+                    rec = "Nâng tiết diện / Kéo mạch 2"
+                    est_capex_tr = 350.0
             elif ov_flag:
-                rec = "San tải / Cấy TBA"
+                rec = "Nâng công suất MBA / San tải"
+                est_capex_tr = 300.0
             elif hl_flag:
                 rec = "Nâng tiết diện / Giảm TTĐN"
+                est_capex_tr = 280.0
             else:
                 rec = "Bình thường"
+                est_capex_tr = 0.0
 
             if ov_flag or rad_flag or vd_flag or hl_flag:
                 summary["needs_investment"] += 1
@@ -464,11 +473,38 @@ def screen_all_stations_for_investment(
                     "high_loss": hl_flag,
                 },
                 "recommended_action": rec,
+                "est_capex_tr": est_capex_tr,
                 "priority_score": round(prio_score, 1),
             })
 
         items.sort(key=lambda x: (-x["priority_score"], -x["load_pct"], -x["max_radius_m"]))
-        return {"summary": summary, "stations": items}
+        portfolio_buckets: Dict[str, Dict[str, Any]] = {}
+        tier_counts = {"urgent_2027": 0, "plan_2028": 0, "watch_2029": 0}
+        total_est_capex_tr = 0.0
+        for it in items:
+            act = it["recommended_action"]
+            if act == "Bình thường":
+                continue
+            b = portfolio_buckets.setdefault(act, {"action": act, "count": 0, "est_capex_tr": 0.0})
+            b["count"] += 1
+            b["est_capex_tr"] = round(b["est_capex_tr"] + float(it.get("est_capex_tr") or 0.0), 1)
+            total_est_capex_tr += float(it.get("est_capex_tr") or 0.0)
+            if it["priority_score"] >= 45.0:
+                tier_counts["urgent_2027"] += 1
+            elif it["priority_score"] >= 20.0:
+                tier_counts["plan_2028"] += 1
+            else:
+                tier_counts["watch_2029"] += 1
+
+        return {
+            "summary": summary,
+            "portfolio_summary": {
+                "total_est_capex_ty": round(total_est_capex_tr / 1000.0, 2),
+                "by_action": sorted(portfolio_buckets.values(), key=lambda x: -x["count"]),
+                "tiers": tier_counts,
+            },
+            "stations": items,
+        }
     finally:
         conn.close()
 
@@ -1090,10 +1126,11 @@ def evaluate_tba_investment(
                     "financial": fin_hyb,
                 })
 
-    # --- OPTION 3: MBA Capacity Upgrade (NCS) ---
+    # --- OPTION 3: MBA Capacity Upgrade (ONLY applicable if MBA is actually heavily loaded >= 75% AND radius <= 650m) ---
     sizes_list = (25, 50) if is_1p else (100, 160, 250, 400, 630)
     next_sizes = [sz for sz in sizes_list if sz > sdm]
-    if next_sizes:
+    cur_load_pct = (s_max / sdm * 100.0) if sdm > 0 else 0.0
+    if next_sizes and (cur_load_pct >= 75.0 or (not options)):
         up_sdm = next_sizes[0]
         dp0_up, dpk_up, _ = _mba_lookup_spec(up_sdm)
         mba_cu_up = dpk_up * ((s_max / up_sdm) ** 2) if up_sdm > 0 else 0.0
@@ -1155,6 +1192,15 @@ def evaluate_tba_investment(
             return (rad_ok + vd_ok + ld_ok, 0 if npv_v > 0 else 1, -npv_v, float(o.get("capex_tr") or 1e9))
 
         rec_opt_type = min(options, key=_opt_score).get("type")
+
+    # Build explicit Executive Action Plan (what to do step-by-step for this station)
+    rec_o = next((o for o in options if o.get("type") == rec_opt_type), None)
+    if transfer_neighbors and cur_load_pct >= 75.0 and geom_bef["max_radius_m"] <= 650.0:
+        exec_dir = f"ƯU TIÊN 0 ĐỒNG: San tải qua Tab 9 sang {transfer_neighbors[0]['ten_tba']} (cách {transfer_neighbors[0]['dist_m']:.0f}m, dư {transfer_neighbors[0]['spare_kva']:.0f} kVA) trước khi đầu tư."
+    elif rec_o:
+        exec_dir = f"CHỐT HƯỚNG ĐTXD: {rec_o['title']} (TMĐT {rec_o['capex_tr']:.1f} Tr.đ). {'KHÔNG nâng công suất MBA cũ vì tải hiện tại chỉ ' + str(round(cur_load_pct, 1)) + '%.' if cur_load_pct < 75.0 else 'KHÔNG cần nâng công suất MBA cũ nếu đã cấy TBA tách tải.'}"
+    else:
+        exec_dir = "Tiếp tục theo dõi vận hành, cân pha định kỳ."
 
     # Per-feeder diagnostic summary (accounting both shared trunk + dedicated spans per feeder)
     pole_own_kva_map = {p_d["so_cot"]: float(p_d.get("own_kva") or 0.0) for p_d in (tree.get("poles_detail") or [])}
@@ -1263,6 +1309,7 @@ def evaluate_tba_investment(
             **energy,
         },
         "recommended_option_type": rec_opt_type,
+        "executive_direction": exec_dir,
         "split_candidates": split_cands_meta,
         "feeder_diagnostics": feeder_diagnostics,
         "transfer_feasibility": {
