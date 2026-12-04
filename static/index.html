@@ -1093,6 +1093,9 @@
               <button id="tableResetBtn" onclick="resetSuperFilters()"
                 class="hidden px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-bold transition cursor-pointer"
                 title="Xóa toàn bộ bộ lọc đang bật mà không cần cuộn lên đầu trang">↺ Đặt lại (0)</button>
+              <input id="fSearchInline" type="text" placeholder="🔍 Lọc nhanh trạm / T.xxx..."
+                oninput="const f=document.getElementById('fSearch'); if(f){f.value=this.value;} resetPageAndRender();"
+                class="bg-white border border-slate-300 focus:border-[#164397] rounded-md px-2.5 py-0.5 text-xs w-44 outline-none" />
               <button id="toggleChartsBtn" onclick="toggleTbaCharts()"
                 class="px-2 py-0.5 rounded-md bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 font-semibold transition cursor-pointer"
                 title="Thu gọn hoặc mở rộng 2 biểu đồ phía trên">📊 Ẩn biểu đồ</button>
