@@ -121,6 +121,7 @@ _READONLY_POST_ALLOW = {
     "/api/capacity/lv-export-docx",
     "/api/investment/evaluate",
     "/api/investment/export-excel",
+    "/api/investment/export-docx",
 }
 
 
@@ -2462,6 +2463,30 @@ def api_investment_export_excel():
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="Quy_Hoach_DTXD_04kV_TuyAn.xlsx"'},
     )
+
+
+@app.post("/api/investment/export-docx")
+def api_investment_export_docx(body: LvInvestmentEvalRequest):
+    from fastapi.responses import Response
+    from app.services.lv_investment_planner import build_lv_investment_docx_bytes, evaluate_tba_investment
+
+    try:
+        ev = evaluate_tba_investment(
+            ma_diem_do=body.ma_diem_do,
+            new_tba_kva=body.new_tba_kva,
+            split_pole=body.split_pole,
+            reconductor_wire=body.reconductor_wire,
+            financial_params=body.financial_params,
+        )
+        doc_bytes = build_lv_investment_docx_bytes(ev)
+        safe_code = "".join(ch if ch.isalnum() else "_" for ch in body.ma_diem_do)
+        return Response(
+            content=doc_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": f'attachment; filename="ThamDinh_DTXD_04kV_{safe_code}.docx"'},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/capacity/lv-export-docx")
