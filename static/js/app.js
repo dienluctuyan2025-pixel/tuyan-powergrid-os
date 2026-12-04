@@ -2299,9 +2299,11 @@ async function refreshAdminGuardUI() {
     const txt = document.getElementById('adminLockText');
     if (!btn) return;
     if (!_adminReadonlyState.readonly_public) {
+      document.body.classList.remove('guest-readonly');
       btn.classList.add('hidden');
       return;
     }
+    document.body.classList.toggle('guest-readonly', !_adminReadonlyState.unlocked);
     btn.classList.remove('hidden');
     if (_adminReadonlyState.unlocked) {
       btn.className = 'px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800';
