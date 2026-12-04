@@ -97,6 +97,24 @@
     setTxt('invKpiRadius', s.radius_violation ?? 0);
     setTxt('invKpiVdrop', s.vdrop_violation ?? 0);
     setTxt('invKpiHighLoss', s.high_loss ?? 0);
+
+    const pfEl = document.getElementById('invPortfolioBanner');
+    const pf = invState.screening?.portfolio_summary;
+    if (pfEl && pf) {
+      const actPills = (pf.by_action || []).map(a =>
+        `<span class="px-2.5 py-1 rounded-lg bg-white border border-blue-200 text-[11px]"><b class="text-[#164397]">${_esc(a.action)}</b>: <b>${a.count}</b> TBA (~${_fmtNum(a.est_capex_tr / 1000, 2)} tỷ)</span>`
+      ).join('');
+      const tr = pf.tiers || {};
+      pfEl.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div class="font-extrabold text-[#164397] text-sm">🧭 ĐỊNH HƯỚNG ĐẦU TƯ XÂY DỰNG TOÀN ĐL TUY AN (${s.needs_investment ?? 0} TBA cần xử lý • Tổng khái toán ~${_fmtNum(pf.total_est_capex_ty, 1)} tỷ đồng)</div>
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">Ưu tiên 1 (Khẩn cấp 2027): ${tr.urgent_2027 ?? 0} TBA</span>
+          <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">Ưu tiên 2 (Kế hoạch 2028): ${tr.plan_2028 ?? 0} TBA</span>
+          <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">Theo dõi 2029: ${tr.watch_2029 ?? 0} TBA</span>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">${actPills}</div>`;
+    }
   }
 
   function renderInvScreening() {
@@ -267,8 +285,9 @@
           ? `<span class="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">✅ Có thể san tải Tab 9 sang ${_esc(nbTop.ten_tba)} (${_fmtNum(nbTop.dist_m, 0)}m, dư ${_fmtNum(nbTop.spare_kva, 0)} kVA)</span>`
           : `<span class="inline-block px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">⚠️ Không có TBA lân cận đủ dự phòng san tải (bắt buộc ĐTXD)</span>`;
         const fcBadge = `<span class="inline-block px-2 py-0.5 rounded ${fc.will_overload_2029 ? 'bg-rose-100 text-rose-700 font-bold' : 'bg-blue-100 text-[#164397] font-semibold'}">📈 Dự báo năm 2029 (+${_fmtNum(fc.growth_pct, 0)}%/năm): Tải ${_fmtNum(fc.load_pct_2029, 1)}% (${_fmtNum(fc.s_max_2029_kva, 1)} kVA)</span>`;
-        return `<div class="mb-3 rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-2 text-[11px] text-slate-800 space-y-1.5">
-          <div><b>🩺 Kết luận Kỹ sư trưởng:</b> ${diagTxt.length ? diagTxt.join(' • ') + '.' : 'Lưới vận hành sát ngưỡng.'} ${recSummary}</div>
+        return `<div class="mb-3 rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-2.5 text-[11px] text-slate-800 space-y-1.5">
+          ${data.executive_direction ? `<div class="rounded-lg bg-[#164397] text-white px-2.5 py-1.5 font-bold text-xs">🎯 ${_esc(data.executive_direction)}</div>` : ''}
+          <div><b>🩺 Chẩn đoán kỹ thuật:</b> ${diagTxt.length ? diagTxt.join(' • ') + '.' : 'Lưới vận hành sát ngưỡng.'} ${recSummary}</div>
           <div class="flex flex-wrap items-center gap-2 text-[10px]">${tfBadge}${fcBadge}</div>
         </div>`;
       })()}
