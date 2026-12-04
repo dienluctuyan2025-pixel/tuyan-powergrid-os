@@ -211,10 +211,16 @@ def sync_lv_with_doxa2(
             except Exception:
                 pass
         if not cso_rows and custs:
-            raise RuntimeError(
-                f"Không lấy được dữ liệu đo đếm Doxa2 (/api/cso-tsvh/chiso) cho trạm {code} ({ttht_ma_tram}). "
-                f"Vui lòng kiểm tra kết nối/token Doxa2 và thử lại cho đến khi lấy được dữ liệu thật!"
+            has_3p_or_dspm = any(
+                int(c.get("so_pha") or 1) >= 3
+                or any(k in (c.get("loai_cto") or "").upper() for k in ("PB3FA", "ELSTER", "A1700", "LANDIS", "GENIUS", "EDMI", "DT-03"))
+                for c in custs
             )
+            if not has_3p_or_dspm:
+                raise RuntimeError(
+                    f"Không lấy được dữ liệu đo đếm Doxa2 (/api/cso-tsvh/chiso) cho trạm {code} ({ttht_ma_tram}). "
+                    f"Vui lòng kiểm tra kết nối/token Doxa2 và thử lại cho đến khi lấy được dữ liệu thật!"
+                )
         for cr in cso_rows:
             md = (cr.get("MaDiemDo") or "").strip()
             if not md:
@@ -265,6 +271,11 @@ def sync_lv_with_doxa2(
         except Exception:
             pass
     tba_op_rows = fetcher.fetch_dspm_operating([code], start_dt, end_dt).get(code, []) if tsvh_ddos else []
+    if custs and not cso_by_ddo and not dspm_cso_by_ddo and not any(dspm_cust_data.values()) and not any(rf_data.values()) and not tba_op_rows:
+        raise RuntimeError(
+            f"Không lấy được dữ liệu đo đếm Doxa2 (RFSPIDER/DSPM) cho trạm {code} ({ttht_ma_tram}). "
+            f"Vui lòng kiểm tra kết nối/token Doxa2 và thử lại cho đến khi lấy được dữ liệu thật!"
+        )
 
     actual_map: Dict[str, Dict[str, Any]] = {}
     anomalies: List[Dict[str, Any]] = []
