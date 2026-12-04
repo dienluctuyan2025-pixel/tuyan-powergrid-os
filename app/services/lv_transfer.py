@@ -116,10 +116,11 @@ def _resolve_ttht_tram_code(conn: Any, code: str, cookie: str, madviqly: str = "
     except Exception:
         g_row = conn.execute("SELECT ttht_ma_tram, '' AS ttht_ten_tram FROM ttht_tba_gis WHERE ma_diem_do=?", (code,)).fetchone()
     if g_row and g_row["ttht_ma_tram"]:
-        g_name = _norm_txt(g_row["ttht_ten_tram"] or "")
-        # Guard against stale E-token collision (e.g. E401/474/TAN Đèo Tam Giang vs E401/484/TAN Hội Phú)
-        g_cleaned = re.sub(r"^(tram|tba)\s+[et]\.?\d+[^ ]*\s*", "", g_name)
-        if not nm_target or not g_cleaned or nm_target in g_cleaned or g_cleaned in nm_target:
+        g_name_raw = (g_row["ttht_ten_tram"] or "").upper()
+        # Only reject cached ttht_ma_tram if xt_target explicitly conflicts with a DIFFERENT 3-digit feeder in g_name_raw
+        xt_m = re.search(r"(\d{3})", xt_target or "")
+        g_xt_m = re.search(r"/(\d{3})/", g_name_raw)
+        if not (xt_m and g_xt_m and xt_m.group(1) != g_xt_m.group(1)):
             return g_row["ttht_ma_tram"].strip()
 
     if not m_row:
