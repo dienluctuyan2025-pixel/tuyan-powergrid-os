@@ -1935,26 +1935,27 @@ async function _checkTthtExpiryBanner() {
       fetch('/api/health').catch(() => null),
     ]);
     const health = (rHealth && rHealth.ok) ? await rHealth.json() : {};
-    if (health.cloud_mode) {
+    const isCloud = Boolean(health.cloud_mode);
+    if (isCloud) {
       document.getElementById('quickSyncBtn')?.classList.add('hidden');
       document.getElementById('syncBtn')?.classList.add('hidden');
       document.getElementById('tthtExpiryAlertBtn')?.classList.add('hidden');
       document.getElementById('cloudModeBadge')?.classList.remove('hidden');
-      return;
     }
-    if (!rTtht.ok) return;
-    const st = await rTtht.json();
+    const st = (rTtht && rTtht.ok) ? await rTtht.json() : { has_cookie: false, expired: true };
     const tthtOk = Boolean(st.has_cookie && !st.expired);
     const btn = document.getElementById('tthtExpiryAlertBtn');
-    if (btn) btn.classList.toggle('hidden', tthtOk);
+    if (btn && !isCloud) btn.classList.toggle('hidden', tthtOk);
     if (tthtOk) {
       sessionStorage.removeItem('ttht_alert_dismissed');
     } else if (!sessionStorage.getItem('ttht_alert_dismissed')) {
       _showDataAlertPopup(
         'Phiên TTHT đã hết hạn (24h)',
-        'Hệ thống phát hiện phiên <b>ttht.cpc.vn</b> đã hết hạn hoặc bị ngắt — không thể tự động quét thay đổi lưới mới. Dữ liệu cũ trong kho vẫn dùng bình thường, nhưng Admin cần gia hạn lại phiên 2FA.',
-        '🔑 Gia hạn TTHT ngay',
-        () => { if (typeof openTthtSyncModal === 'function') openTthtSyncModal(); },
+        isCloud
+          ? 'Phiên <b>ttht.cpc.vn</b> hiện đã hết hạn — chưa quét được thay đổi lưới/cột mới nhất. Vui lòng mở máy có VPN để gia hạn 2FA và đồng bộ lại dữ liệu!'
+          : 'Hệ thống phát hiện phiên <b>ttht.cpc.vn</b> đã hết hạn hoặc bị ngắt — không thể tự động quét thay đổi lưới mới. Dữ liệu cũ trong kho vẫn dùng bình thường, nhưng Admin cần gia hạn lại phiên 2FA.',
+        isCloud ? '✓ Đã hiểu' : '🔑 Gia hạn TTHT ngay',
+        () => { if (!isCloud && typeof openTthtSyncModal === 'function') openTthtSyncModal(); },
         'ttht_alert_dismissed',
         '1'
       );
@@ -1973,8 +1974,8 @@ async function _checkTthtExpiryBanner() {
         _showDataAlertPopup(
           'Cảnh báo: Đồng bộ dữ liệu Doxa2 bị lỗi!',
           `Phiên đồng bộ gần nhất lúc <b>${lr.started_at || ''}</b> bị gián đoạn nên dữ liệu chưa cập nhật mới:<br><code class="block mt-1.5 p-2 rounded bg-rose-50 text-rose-800 border border-rose-200 break-all">${String(errMsg).slice(0, 220)}</code>`,
-          '🔄 Chạy đồng bộ lại ngay',
-          () => { if (typeof startQuickSync === 'function') startQuickSync(); },
+          isCloud ? '✓ Đã hiểu (Xử lý trên máy có VPN)' : '🔄 Chạy đồng bộ lại ngay',
+          () => { if (!isCloud && typeof startQuickSync === 'function') startQuickSync(); },
           'doxa_err_dismissed',
           errId
         );
@@ -1988,9 +1989,9 @@ async function _checkTthtExpiryBanner() {
     if (pending > 0 && !sessionStorage.getItem('doxa_pending_dismissed')) {
       _showDataAlertPopup(
         `Phát hiện ${pending} công tơ lỗi chưa bù được`,
-        `Đang có <b>${pending}</b> công tơ lỗi trong hàng đợi đồng bộ Doxa2. Vui lòng kiểm tra VPN nội bộ và bấm <b>Tải bù công tơ lỗi</b>.`,
-        '🔄 Mở Tab Đồng bộ',
-        () => { if (typeof switchTab === 'function') switchTab('sync'); },
+        `Đang có <b>${pending}</b> công tơ lỗi trong hàng đợi đồng bộ Doxa2. Vui lòng kiểm tra VPN nội bộ và chạy bù công tơ lỗi.`,
+        isCloud ? '✓ Đã hiểu' : '🔄 Mở Tab Đồng bộ',
+        () => { if (!isCloud && typeof switchTab === 'function') switchTab('sync'); },
         'doxa_pending_dismissed'
       );
     }
