@@ -500,8 +500,9 @@ def evaluate_tba_investment(
     options: List[Dict[str, Any]] = []
     f_params = {**INVESTMENT_UNIT_COSTS, **(financial_params or {})}
 
-    # --- OPTION 1: Reconductoring / 2nd Circuit ABC ---
+    # --- OPTION 1: Reconductoring / 2nd Circuit ABC (strictly upgrade, never downgrade) ---
     up_spec = CONDUCTOR_SPECS.get(reconductor_wire, CONDUCTOR_SPECS["ABC95_70"])
+    up_r1 = float(up_spec.get("r1") or 999.0)
     sp_map_rec = dict(ctx["span_spec_map"])
     rec_km = 0.0
     seen_rec_edges: Set[Tuple[str, str]] = set()
@@ -512,6 +513,9 @@ def evaluate_tba_investment(
         to_p = e["to"]
         from_p = e["from"]
         if float(e.get("loading_pct") or 0.0) >= 55.0 or float(e.get("vdrop_to_pct") or 0.0) > 3.5:
+            cur_sp = sp_map_rec.get((fd_e, to_p)) or sp_map_rec.get(to_p) or CONDUCTOR_SPECS["ABC70"]
+            if up_r1 >= float(cur_sp.get("r1") or 999.0):
+                continue
             sp_map_rec[(fd_e, to_p)] = up_spec
             sp_map_rec[to_p] = up_spec
             ek = tuple(sorted((from_p, to_p)))
@@ -562,19 +566,22 @@ def evaluate_tba_investment(
         ds_p = sub_list_map.get(split_pole, [split_pole])
         cand_splits = [(0.0, split_pole, ds_p, float(sub_kva_map.get(split_pole, 0.0)))]
     else:
+        longest_fd = max(geom_bef["feeder_radii_m"].items(), key=lambda x: x[1])[0] if geom_bef.get("feeder_radii_m") else ""
+        p_fd_map = tree.get("pole_feeder") or {}
         for sc_p, ds_p in sub_list_map.items():
-            if tree.get("pole_feeder", {}).get(sc_p) == "TBA_TU" or len(ds_p) < 3:
+            if p_fd_map.get(sc_p) == "TBA_TU" or len(ds_p) < 3:
                 continue
             sk_v = float(sub_kva_map.get(sc_p, 0.0))
             if sk_v < max(15.0, 0.18 * s_max) or sk_v > 0.72 * s_max:
                 continue
-            # Prefer poles that remove the longest feeder bottleneck without slicing too small
-            score_c = abs(sk_v - 0.45 * s_max) + (15.0 if sc_p in sh_map else 0.0)
+            # Prefer poles on the longest bottleneck feeder that balance load without hitting shared poles
+            fd_bonus = 0.0 if p_fd_map.get(sc_p) == longest_fd else 25.0
+            score_c = abs(sk_v - 0.45 * s_max) + fd_bonus + (15.0 if sc_p in sh_map else 0.0)
             cand_splits.append((score_c, sc_p, ds_p, sk_v))
         cand_splits.sort(key=lambda x: x[0])
 
     best_new_tba: Optional[Dict[str, Any]] = None
-    for _, sp_pole, ds_p, sk_new in cand_splits[:8]:
+    for _, sp_pole, ds_p, sk_new in cand_splits[:12]:
         ds_set = set(ds_p)
         rem_s_old = max(0.0, s_max - sk_new)
         new_sdm = int(new_tba_kva) if new_tba_kva else _select_standard_mba_size(sk_new, is_1p=is_1p)
