@@ -1946,7 +1946,7 @@ async function _checkTthtExpiryBanner() {
     const tthtOk = Boolean(st.has_cookie && !st.expired);
     const btn = document.getElementById('tthtExpiryAlertBtn');
     if (btn && !isCloud) btn.classList.toggle('hidden', tthtOk);
-    if (tthtOk) {
+    if (tthtOk || isCloud) {
       sessionStorage.removeItem('ttht_alert_dismissed');
     } else if (!sessionStorage.getItem('ttht_alert_dismissed')) {
       _showDataAlertPopup(
