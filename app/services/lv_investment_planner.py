@@ -254,6 +254,12 @@ def calc_financial_metrics(
                 hi = mid
         irr_pct = round(0.5 * (lo + hi) * 100.0, 2)
 
+    cum_list: List[float] = []
+    run_c = 0.0
+    for cf_v in cashflows:
+        run_c += cf_v
+        cum_list.append(round(run_c, 2))
+
     return {
         "npv_tr": round(npv_tr, 2),
         "bc_ratio": round(bc_ratio, 2),
@@ -269,6 +275,10 @@ def calc_financial_metrics(
             "yr1_net_tr": round(cashflows[1], 2) if len(cashflows) > 1 else 0.0,
             "yr15_net_tr": round(cashflows[-1], 2) if len(cashflows) > 1 else 0.0,
         },
+        "cashflow_series": [
+            {"year": idx, "net_tr": round(cashflows[idx], 2), "cum_tr": cum_list[idx]}
+            for idx in range(len(cashflows))
+        ],
     }
 
 
@@ -876,6 +886,22 @@ def evaluate_tba_investment(
         for _, v in sorted(fd_stats.items())
     ]
 
+    # Voltage drop profile along the worst feeder (distance_m vs vdrop_pct)
+    worst_fd_key = max(feeder_diagnostics, key=lambda x: (x["max_vdrop_pct"], x["max_radius_m"]))["feeder"] if feeder_diagnostics else ""
+    pole_vd_map = {p_d["so_cot"]: float(p_d.get("vdrop_pct") or 0.0) for p_d in (tree.get("poles_detail") or [])}
+    voltage_profile: List[Dict[str, Any]] = []
+    if worst_fd_key and worst_fd_key in (ctx.get("orders") or {}):
+        d_acc: Dict[str, float] = {}
+        for cur_v, par_v, _ in ctx["orders"][worst_fd_key]:
+            l_m_v = float(ctx["span_km_map"].get((worst_fd_key, cur_v), ctx["span_km_map"].get(cur_v, 0.04))) * 1000.0
+            d_acc[cur_v] = (d_acc[par_v] + l_m_v) if (par_v and par_v in d_acc) else l_m_v
+            voltage_profile.append({
+                "pole": cur_v,
+                "dist_m": round(d_acc[cur_v], 0),
+                "vdrop_pct": round(pole_vd_map.get(cur_v, 0.0), 2),
+            })
+        voltage_profile.sort(key=lambda x: x["dist_m"])
+
     return {
         "station": {
             "ma_diem_do": code,
@@ -900,7 +926,74 @@ def evaluate_tba_investment(
         "recommended_option_type": rec_opt_type,
         "split_candidates": split_cands_meta,
         "feeder_diagnostics": feeder_diagnostics,
+        "voltage_profile": {"feeder": worst_fd_key, "points": voltage_profile[:40]},
         "options": options,
         "edges": tree.get("edges") or [],
         "poles_detail": tree.get("poles_detail") or [],
     }
+
+
+def build_lv_investment_docx_bytes(eval_data: Dict[str, Any]) -> bytes:
+    """Generate an executive EVNCPC 0.4kV Investment Appraisal report (.docx)."""
+    import io
+    from docx import Document
+
+    st = eval_data.get("station") or {}
+    fds = eval_data.get("feeder_diagnostics") or []
+    opts = eval_data.get("options") or []
+    rec_type = eval_data.get("recommended_option_type")
+
+    doc = Document()
+    doc.add_heading(f"BÁO CÁO THẨM ĐỊNH ĐTXD LƯỚI HẠ ÁP 0.4kV — {st.get('ten_tba', '')}", level=1)
+    doc.add_paragraph(
+        f"Mã ĐĐ: {st.get('ma_diem_do', '')} | Xuất tuyến: {st.get('xt', '')} | "
+        f"Sđm: {st.get('sdm_kva', 0)} kVA ({'1P 230V' if st.get('is_1p') else '3P 400V'}) | "
+        f"Ngày lập: {datetime.now().strftime('%d/%m/%Y')}"
+    )
+    doc.add_heading("1. Hiện trạng vận hành & Chẩn đoán từng lộ", level=2)
+    doc.add_paragraph(
+        f"Phụ tải đỉnh 30 ngày: {st.get('s_max_kva', 0)} kVA ({st.get('load_pct', 0)}% Sđm) | "
+        f"Bán kính max: {st.get('max_radius_m', 0)} m | Sụt áp cuối nguồn: {st.get('max_vdrop_pct', 0)}% | "
+        f"Tổn thất lưới BFS: {st.get('grid_loss_kw', 0)} kW | Tổng chiều dài ĐZHA: {st.get('total_lv_km', 0)} km | "
+        f"Số khách hàng: {st.get('cust_count', 0)}"
+    )
+    if fds:
+        tbl_f = doc.add_table(rows=1, cols=7)
+        tbl_f.style = "Table Grid"
+        hdr = ["Lộ", "Số cột", "Chiều dài (km)", "Bán kính (m)", "Tải (kVA)", "Sụt áp (%)", "Tổn thất (kW)"]
+        for idx, h in enumerate(hdr):
+            tbl_f.rows[0].cells[idx].text = h
+        for f in fds:
+            row = tbl_f.add_row().cells
+            row[0].text = f"Lộ {f.get('feeder', '')}"
+            row[1].text = str(f.get("poles_count", 0))
+            row[2].text = str(f.get("length_km", 0))
+            row[3].text = str(f.get("max_radius_m", 0))
+            row[4].text = str(f.get("load_kva", 0))
+            row[5].text = str(f.get("max_vdrop_pct", 0))
+            row[6].text = str(f.get("loss_kw", 0))
+
+    doc.add_heading("2. So sánh Phương án Kỹ thuật & Hiệu quả Tài chính (15 năm)", level=2)
+    if opts:
+        tbl_o = doc.add_table(rows=1, cols=8)
+        tbl_o.style = "Table Grid"
+        hdr_o = ["Phương án", "TMĐT (Tr.đ)", "Bán kính sau ĐT", "Sụt áp sau ĐT", "TTĐN giảm (kWh/năm)", "NPV (Tr.đ)", "B/C", "IRR (%)"]
+        for idx, h in enumerate(hdr_o):
+            tbl_o.rows[0].cells[idx].text = h
+        for o in opts:
+            fin = o.get("financial") or {}
+            aft = o.get("after") or {}
+            row = tbl_o.add_row().cells
+            mark = " [KHUYẾN NGHỊ]" if o.get("type") == rec_type else ""
+            row[0].text = f"{o.get('title', '')}{mark}"
+            row[1].text = str(o.get("capex_tr", 0))
+            row[2].text = f"{aft.get('max_radius_m', 0)} m"
+            row[3].text = f"{aft.get('vdrop_pct', 0)}%"
+            row[4].text = str(o.get("saved_loss_kwh_yr", 0))
+            row[5].text = str(fin.get("npv_tr", 0))
+            row[6].text = str(fin.get("bc_ratio", 0))
+            row[7].text = f"{fin.get('irr_pct', 0)}%"
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
