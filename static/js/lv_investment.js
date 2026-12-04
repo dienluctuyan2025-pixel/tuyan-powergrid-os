@@ -6,8 +6,10 @@
     searchText: '',
     selectedCode: null,
     evalData: null,
+    activeOptType: null,
     map: null,
     mapLayers: null,
+    legendCtrl: null,
   };
   window.lvInvState = invState;
 
@@ -124,48 +126,89 @@
     }).join('');
   }
 
-  window.selectInvStation = async function (code) {
+  window.selectInvStation = async function (code, whatIfOpts) {
     invState.selectedCode = code;
+    if (!whatIfOpts) invState.activeOptType = null;
     renderInvScreening();
     const box = document.getElementById('invEvalDetail');
     if (box) box.innerHTML = '<div class="p-6 text-center text-slate-400">⏳ Đang chạy BFS mô phỏng Cấy trạm mới / Nâng dây / NCS & Tính NPV, B/C, IRR...</div>';
     try {
+      const payload = { ma_diem_do: code };
+      if (whatIfOpts?.split_pole) payload.split_pole = whatIfOpts.split_pole;
+      if (whatIfOpts?.new_tba_kva) payload.new_tba_kva = Number(whatIfOpts.new_tba_kva);
+      if (whatIfOpts?.reconductor_wire) payload.reconductor_wire = whatIfOpts.reconductor_wire;
       const resp = await fetch('/api/investment/evaluate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ma_diem_do: code }),
+        body: JSON.stringify(payload),
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       invState.evalData = await resp.json();
-      renderInvEvaluation();
+      if (!invState.activeOptType) {
+        invState.activeOptType = invState.evalData.recommended_option_type || (invState.evalData.options?.[0]?.type ?? null);
+      }
+      renderInvEvaluation(whatIfOpts || {});
       renderInvMap();
     } catch (e) {
       if (box) box.innerHTML = `<div class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">Không mô phỏng được trạm ${_esc(code)}: ${_esc(e.message)}</div>`;
     }
   };
 
-  function renderInvEvaluation() {
+  window.selectInvOptionType = function (optType) {
+    invState.activeOptType = optType;
+    renderInvEvaluation(window._lastInvWhatIf || {});
+    renderInvMap();
+  };
+
+  window.rerunInvWhatIf = function () {
+    if (!invState.selectedCode) return;
+    const opts = {
+      split_pole: document.getElementById('invWiSplitPole')?.value || '',
+      new_tba_kva: document.getElementById('invWiNewSdm')?.value || '',
+      reconductor_wire: document.getElementById('invWiWire')?.value || 'ABC95_70',
+    };
+    window._lastInvWhatIf = opts;
+    selectInvStation(invState.selectedCode, opts);
+  };
+
+  function renderInvEvaluation(whatIfOpts = {}) {
+    window._lastInvWhatIf = whatIfOpts;
     const box = document.getElementById('invEvalDetail');
     const data = invState.evalData;
     if (!box || !data) return;
     const st = data.station || {};
     const opts = data.options || [];
+    const recType = data.recommended_option_type;
+    const cands = data.split_candidates || [];
     const radStr = Object.entries(st.feeder_radii_m || {}).map(([k, v]) => `Lộ ${k}: <b>${_fmtNum(v, 0)}m</b>`).join(' • ') || '—';
+
+    const curSplit = whatIfOpts.split_pole || (opts.find(o => o.type === 'NEW_TBA')?.split_pole || '');
+    const curSdm = String(whatIfOpts.new_tba_kva || '');
+    const curWire = whatIfOpts.reconductor_wire || 'ABC95_70';
+
+    const splitOptsHtml = ['<option value="">Tự động tối ưu</option>'].concat(
+      cands.map(c => `<option value="${_esc(c.pole)}" ${curSplit === c.pole ? 'selected' : ''}>Cột ${_esc(c.pole)} (Lộ ${_esc(c.feeder)} • ${_fmtNum(c.load_kva, 1)} kVA • ${c.poles_count} cột)</option>`)
+    ).join('');
 
     const cards = opts.map(opt => {
       const fin = opt.financial || {};
       const bef = opt.before || {};
       const aft = opt.after || {};
+      const isRec = opt.type === recType;
+      const isActive = opt.type === invState.activeOptType;
       const okBadge = fin.is_feasible
         ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Đạt hiệu quả tài chính</span>'
-        : '<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Chủ yếu giải quyết an toàn/áp</span>';
+        : '<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Giải quyết an toàn/áp</span>';
+      const recBadge = isRec
+        ? '<span class="px-2 py-0.5 rounded-full bg-[#164397] text-white text-[10px] font-bold">★ Khuyến nghị tối ưu</span>'
+        : '';
       const loadLine = opt.type === 'NEW_TBA'
         ? `Cũ: <b>${_fmtNum(aft.old_load_pct, 1)}%</b> (${aft.old_sdm_kva} kVA) • Mới: <b>${_fmtNum(aft.new_load_pct, 1)}%</b> (${aft.new_sdm_kva} kVA)`
         : `Tải sau ĐT: <b>${_fmtNum(aft.load_pct, 1)}%</b> (${aft.sdm_kva} kVA)`;
-      return `<div class="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2">
-        <div class="flex items-start justify-between gap-2">
+      return `<div onclick="window.selectInvOptionType('${_esc(opt.type)}')" class="rounded-xl border ${isActive ? 'border-[#164397] ring-2 ring-[#164397]/20 bg-blue-50/30' : 'border-slate-200 bg-white hover:border-slate-300'} p-3.5 shadow-sm space-y-2 cursor-pointer transition">
+        <div class="flex flex-wrap items-start justify-between gap-2">
           <div class="text-xs font-bold text-[#164397]">${_esc(opt.title)}</div>
-          ${okBadge}
+          <div class="flex flex-wrap items-center gap-1">${recBadge}${okBadge}</div>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] bg-slate-50 rounded-lg p-2">
           <div><span class="text-slate-500">Khái toán TMĐT:</span><br><b class="text-slate-900 num">${_fmtNum(opt.capex_tr, 1)} Tr.đ</b></div>
@@ -196,6 +239,31 @@
           <button type="button" onclick="if (typeof jumpToLvTransfer === 'function') jumpToLvTransfer('${_esc(st.ma_diem_do)}')" class="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-700 text-[11px] font-bold hover:bg-emerald-50 cursor-pointer">⚡ Kiểm tra san tải (Tab 9)</button>
         </div>
       </div>
+      <div class="rounded-xl border border-slate-200 bg-slate-50/80 p-2.5 flex flex-wrap items-end gap-2 text-[11px]">
+        <div class="flex-1 min-w-[170px]">
+          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Cột cắt tách (Cấy TBA)</label>
+          <select id="invWiSplitPole" class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]">${splitOptsHtml}</select>
+        </div>
+        <div>
+          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">MBA mới</label>
+          <select id="invWiNewSdm" class="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]">
+            <option value="" ${curSdm === '' ? 'selected' : ''}>Tự động</option>
+            <option value="100" ${curSdm === '100' ? 'selected' : ''}>100 kVA</option>
+            <option value="160" ${curSdm === '160' ? 'selected' : ''}>160 kVA</option>
+            <option value="250" ${curSdm === '250' ? 'selected' : ''}>250 kVA</option>
+            <option value="400" ${curSdm === '400' ? 'selected' : ''}>400 kVA</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Dây nâng cấp</label>
+          <select id="invWiWire" class="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]">
+            <option value="ABC95" ${curWire === 'ABC95' ? 'selected' : ''}>ABC95</option>
+            <option value="ABC95_70" ${curWire === 'ABC95_70' ? 'selected' : ''}>Mạch 2 ABC95+70</option>
+            <option value="ABC95_95" ${curWire === 'ABC95_95' ? 'selected' : ''}>Mạch 2 ABC95+95</option>
+          </select>
+        </div>
+        <button type="button" onclick="window.rerunInvWhatIf()" class="px-3 py-1.5 rounded-lg bg-[#164397] text-white font-bold hover:bg-[#103274] cursor-pointer">↻ Mô phỏng lại</button>
+      </div>
       <div class="space-y-2.5">${cards || '<div class="text-xs text-slate-500">Không có phương án khả dụng.</div>'}</div>
     </div>`;
   }
@@ -208,35 +276,60 @@
       invState.map = L.map(mapEl, { zoomControl: true }).setView([13.28, 109.22], 15);
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, attribution: '© OSM' }).addTo(invState.map);
       invState.mapLayers = L.layerGroup().addTo(invState.map);
+      invState.legendCtrl = L.control({ position: 'bottomright' });
+      invState.legendCtrl.onAdd = function () {
+        const div = L.DomUtil.create('div', 'bg-white/95 backdrop-blur px-2.5 py-2 rounded-lg shadow border border-slate-200 text-[10px] leading-4 space-y-1');
+        div.innerHTML = `
+          <div><span class="inline-block w-2.5 h-2.5 rounded-full bg-[#164397] mr-1 align-middle"></span>TBA hiện hữu</div>
+          <div><span class="inline-block w-2.5 h-2.5 rounded-full bg-[#dc2626] mr-1 align-middle"></span>TBA mới / Vùng tách</div>
+          <div><span class="inline-block w-3 h-0.5 bg-[#ea580c] mr-1 align-middle"></span>Tuyến nâng tiết diện</div>
+          <div><span class="inline-block w-2.5 h-2.5 rounded-full border-2 border-[#f59e0b] bg-white mr-1 align-middle"></span>Điểm cắt tách lưới</div>`;
+        return div;
+      };
+      invState.legendCtrl.addTo(invState.map);
     }
     invState.mapLayers.clearLayers();
+    const st = data.station || {};
     const pmap = {};
     (data.poles_detail || []).forEach(p => { if (p.lat && p.lon) pmap[p.so_cot] = p; });
     const newOpt = (data.options || []).find(o => o.type === 'NEW_TBA');
-    const splitSet = new Set(newOpt?.split_poles_list || []);
+    const recOpt = (data.options || []).find(o => o.type === 'RECONDUCTOR');
+    const showRecond = invState.activeOptType === 'RECONDUCTOR' && recOpt;
+    const splitSet = new Set((!showRecond && newOpt?.split_poles_list) ? newOpt.split_poles_list : []);
+    const recEdgeSet = new Set((showRecond && recOpt?.reconductor_edges) ? recOpt.reconductor_edges.map(x => `${x[0]}::${x[1]}`) : []);
     const bounds = [];
 
     const fdColors = { A: '#2563eb', B: '#059669', C: '#d97706', D: '#9333ea', E: '#0891b2' };
     (data.edges || []).forEach(e => {
       const pf = pmap[e.from], pt = pmap[e.to];
       if (!pf || !pt) return;
+      const isRecSpan = recEdgeSet.has(`${e.from}::${e.to}`);
       const inSplit = splitSet.has(e.to);
-      const col = inSplit ? '#dc2626' : (fdColors[e.feeder] || '#475569');
-      L.polyline([[pf.lat, pf.lon], [pt.lat, pt.lon]], { color: col, weight: inSplit ? 4 : 2.5, opacity: 0.9 }).addTo(invState.mapLayers);
+      const col = isRecSpan ? '#ea580c' : (inSplit ? '#dc2626' : (fdColors[e.feeder] || '#475569'));
+      const wt = isRecSpan ? 5 : (inSplit ? 4 : 2.5);
+      L.polyline([[pf.lat, pf.lon], [pt.lat, pt.lon]], { color: col, weight: wt, opacity: 0.9 }).addTo(invState.mapLayers);
     });
 
     Object.values(pmap).forEach(p => {
       bounds.push([p.lat, p.lon]);
       const inSplit = splitSet.has(p.so_cot);
+      const isCutPole = !showRecond && newOpt && p.so_cot === newOpt.split_pole;
       L.circleMarker([p.lat, p.lon], {
-        radius: inSplit ? 5 : 3.5,
-        color: inSplit ? '#b91c1c' : '#1e293b',
+        radius: isCutPole ? 7 : (inSplit ? 5 : 3.5),
+        color: isCutPole ? '#f59e0b' : (inSplit ? '#b91c1c' : '#1e293b'),
         fillColor: inSplit ? '#ef4444' : '#ffffff',
-        fillOpacity: 1, weight: 1.5,
-      }).bindTooltip(`${p.so_cot} (${_fmtNum(p.own_kva, 1)} kVA • ΔU=${_fmtNum(p.vdrop_pct, 2)}%)`).addTo(invState.mapLayers);
+        fillOpacity: 1, weight: isCutPole ? 3 : 1.5,
+      }).bindTooltip(`${p.so_cot} (${_fmtNum(p.own_kva, 1)} kVA • ΔU=${_fmtNum(p.vdrop_pct, 2)}%)${isCutPole ? ' — ✂️ Điểm cắt tách' : ''}`).addTo(invState.mapLayers);
     });
 
-    if (newOpt && newOpt.hub_lat && newOpt.hub_lon) {
+    if (st.lat && st.lon) {
+      bounds.push([st.lat, st.lon]);
+      L.circleMarker([st.lat, st.lon], {
+        radius: 9, color: '#ffffff', fillColor: '#164397', fillOpacity: 1, weight: 2.5,
+      }).bindTooltip(`<b>🏢 TBA Hiện hữu: ${_esc(st.ten_tba)}</b><br>${st.sdm_kva} kVA • Tải ${_fmtNum(st.load_pct, 1)}%`).addTo(invState.mapLayers);
+    }
+
+    if (!showRecond && newOpt && newOpt.hub_lat && newOpt.hub_lon) {
       bounds.push([newOpt.hub_lat, newOpt.hub_lon]);
       L.circleMarker([newOpt.hub_lat, newOpt.hub_lon], {
         radius: 10, color: '#f59e0b', fillColor: '#dc2626', fillOpacity: 0.95, weight: 3,
