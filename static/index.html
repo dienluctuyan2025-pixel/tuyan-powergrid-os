@@ -2403,8 +2403,22 @@
             <div id="invEvalDetail" class="text-xs text-slate-500">Đang chờ chọn TBA...</div>
           </div>
           <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Bản đồ Topo 0.4kV, Điểm cắt tách &amp; Vị trí TBA mới</h3>
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Bản đồ Topo 0.4kV &amp; Vị trí Cấy TBA mới</h3>
+              <span class="text-[10px] text-slate-400">Bấm trực tiếp lên cột để thử cắt tách</span>
+            </div>
             <div id="invMapContainer" class="w-full h-[540px] rounded-xl border border-slate-200 bg-slate-100"></div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Biểu đồ Sụt áp Dọc tuyến Lộ yếu nhất (%) — Ngưỡng cho phép ≤ 5%</h3>
+            <div class="h-[220px]"><canvas id="invChartVdrop"></canvas></div>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Đường cong Dòng tiền Tích lũy 15 năm &amp; Điểm Hoàn vốn (Tr.đ)</h3>
+            <div class="h-[220px]"><canvas id="invChartCashflow"></canvas></div>
           </div>
         </div>
       </section>
