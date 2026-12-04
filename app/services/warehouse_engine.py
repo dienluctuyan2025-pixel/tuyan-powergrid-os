@@ -929,11 +929,17 @@ def query_period_analytics(
             p_est = p_raw if p_raw > 0 else round(s_est * 0.9, 2)
             return p_est, s_est
 
-        # Current peak from sanitized rows (capture phase triple AT peak day, not cross-day!)
+        # Independent 30-day peak per winding phase for thermal overload monitoring + peak day for balanced avg
+        ia_peak_row = max(clean_i_rows, key=lambda r: (r["ia_max"] or 0))
+        ib_peak_row = max(clean_i_rows, key=lambda r: (r["ib_max"] or 0))
+        ic_peak_row = max(clean_i_rows, key=lambda r: (r["ic_max"] or 0))
         i_peak_row = max(clean_i_rows, key=lambda r: max(r["ia_max"] or 0, r["ib_max"] or 0, r["ic_max"] or 0))
-        ia_max = round(i_peak_row["ia_max"] or 0, 2)
-        ib_max = round(i_peak_row["ib_max"] or 0, 2)
-        ic_max = round(i_peak_row["ic_max"] or 0, 2)
+        ia_max = round(ia_peak_row["ia_max"] or 0, 2)
+        ib_max = round(ib_peak_row["ib_max"] or 0, 2)
+        ic_max = round(ic_peak_row["ic_max"] or 0, 2)
+        day_ia_max = ia_peak_row["stat_date"]
+        day_ib_max = ib_peak_row["stat_date"]
+        day_ic_max = ic_peak_row["stat_date"]
         time_i_max = i_peak_row.get("time_i_max") or i_peak_row["stat_date"]
 
         ps_by_day = [(_day_p_s(r), r) for r in d_rows]
@@ -1022,7 +1028,7 @@ def query_period_analytics(
                 i_max_phase = "Pha B"
             else:
                 i_max_phase = "Pha C"
-            i_avg_3 = round((ia_max + ib_max + ic_max) / 3.0, 2)
+            i_avg_3 = round(((i_peak_row["ia_max"] or 0) + (i_peak_row["ib_max"] or 0) + (i_peak_row["ic_max"] or 0)) / 3.0, 2)
         i_avg_pct = round((i_avg_3 / idm) * 100.0, 1) if (idm and idm > 0) else None
         real_load_unb = i_max_3 >= max(10.0, (idm * 0.05) if idm else 10.0)
 
@@ -1477,6 +1483,7 @@ def query_period_analytics(
             "u_min": round(u_min_all, 1), "delta_u": delta_u,
             "time_u_max": time_u_max, "danh_gia_u": dg_u,
             "ia_max": ia_max, "ib_max": ib_max, "ic_max": ic_max,
+            "day_ia_max": day_ia_max, "day_ib_max": day_ib_max, "day_ic_max": day_ic_max,
             "i_max_3": round(i_max_3, 2), "i_max_phase": i_max_phase,
             "i_avg_3": i_avg_3, "i_avg_pct": i_avg_pct,
             "days_i_overload": days_i_overload, "freq_i_pct": freq_i_pct,
