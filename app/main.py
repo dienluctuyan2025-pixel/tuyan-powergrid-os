@@ -2257,8 +2257,20 @@ class LvTransferRequest(BaseModel):
     wire_type: str = "ABC70"
     branch_wire: str = "ABC50"
     feeder_wires: Optional[Dict[str, str]] = None
+    span_wires: Optional[List[Dict[str, str]]] = None
     start_date: str = ""
     end_date: str = ""
+
+
+def _parse_extra_span_wires(items: Optional[List[Dict[str, str]]]) -> Dict[Any, str]:
+    out: Dict[Any, str] = {}
+    for it in items or []:
+        u = (it.get("from") or "").strip().upper()
+        v = (it.get("to") or "").strip().upper()
+        wt = (it.get("wire_type") or "").strip().upper()
+        if u and v and wt:
+            out[(u, v)] = wt
+    return out
 
 
 @app.get("/api/capacity/lv-stations")
@@ -2306,6 +2318,7 @@ def api_capacity_lv_transfer_plan(body: LvTransferRequest):
             feeder_wires=body.feeder_wires,
             start_date=body.start_date,
             end_date=body.end_date,
+            extra_span_overrides=_parse_extra_span_wires(body.span_wires),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2319,6 +2332,7 @@ class LvScenarioDetailRequest(BaseModel):
     wire_type: str = "ABC70"
     branch_wire: str = "ABC50"
     feeder_wires: Dict[str, str] = {}
+    span_wires: Optional[List[Dict[str, str]]] = None
     start_date: str = ""
     end_date: str = ""
     scenario_index: Optional[int] = None
@@ -2341,6 +2355,7 @@ def api_capacity_lv_scenario_detail(body: LvScenarioDetailRequest):
             feeder_wires=body.feeder_wires,
             start_date=body.start_date,
             end_date=body.end_date,
+            extra_span_overrides=_parse_extra_span_wires(body.span_wires),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2363,6 +2378,7 @@ def api_capacity_lv_export_docx(body: LvScenarioDetailRequest):
             feeder_wires=body.feeder_wires,
             start_date=body.start_date,
             end_date=body.end_date,
+            extra_span_overrides=_parse_extra_span_wires(body.span_wires),
         )
         docx_bytes = build_lv_scenario_docx_bytes(detail)
         fname = f"Bao_cao_San_tai_{body.ma_diem_do}.docx"
