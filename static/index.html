@@ -59,6 +59,30 @@
       overflow: auto;
     }
 
+    body.guest-readonly #mmDeleteBtn,
+    body.guest-readonly #mmVerifyBtn,
+    body.guest-readonly #mmSaveBtn,
+    body.guest-readonly button[onclick*="syncMaster"],
+    body.guest-readonly button[onclick*="openBulkMaster"],
+    body.guest-readonly button[onclick*="openMasterModal(0)"],
+    body.guest-readonly button[onclick*="saveLvTransferPlan"],
+    body.guest-readonly button[onclick*="deleteLvSavedPlan"],
+    body.guest-readonly button[onclick*="saveLvSpanWire"],
+    body.guest-readonly button[onclick*="copyDoxaName"],
+    body.guest-readonly button[onclick*="applySdnl"],
+    body.guest-readonly button[onclick*="saveTthtCookie"],
+    body.guest-readonly button[onclick*="runSmartQuickSync"] {
+      display: none !important;
+    }
+
+    body.guest-readonly #masterModal input,
+    body.guest-readonly #masterModal select,
+    body.guest-readonly #masterModal textarea {
+      pointer-events: none !important;
+      background-color: #f8fafc !important;
+      color: #64748b !important;
+    }
+
     #tbaTableWrap thead th {
       position: sticky;
       top: 0;
@@ -1682,7 +1706,7 @@
                   class="hidden px-3.5 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold cursor-pointer"
                   data-tip="Thực hiện thao tác: ✓ Giữ hiện tại &amp;amp; Tắt cảnh báo.">✓
                   Giữ hiện tại &amp; Tắt cảnh báo</button>
-                <button onclick="submitMasterModal()"
+                <button id="mmSaveBtn" onclick="submitMasterModal()"
                   class="px-4 py-2 rounded-lg bg-[#164397] hover:bg-[#0F2F52] text-white font-bold cursor-pointer"
                   data-tip="Thực hiện thao tác: ✓ Lưu cập nhật (SCD2).">✓ Lưu
                   cập nhật (SCD2)</button>
@@ -2356,7 +2380,7 @@
   <script src="/static/js/capacity.js?v=20261202_31"></script>
   <script src="/static/js/lifecycle.js?v=20261203_01"></script>
   <script src="/static/js/lv_transfer.js?v=20261204_shared"></script>
-  <script src="/static/js/app.js?v=20261204_pin"></script>
+  <script src="/static/js/app.js?v=20261204_lockui"></script>
 </body>
 
 </html>
