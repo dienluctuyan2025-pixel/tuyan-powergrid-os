@@ -290,6 +290,9 @@ def sync_lv_with_doxa2(
             met = extract_customer_metrics(dspm_cust_data.get(ddo) or [], target_hours=target_hours)
             is_dspm_met = bool(met)
         cr = cso_by_ddo.get(ddo) or dspm_cso_by_ddo.get(ddo)
+        hsn = 1.0
+        sl_moi = None
+        sl_1 = None
         if cr:
             cs_cu = _to_f(cr.get("Rfspider_ChiSoCu"))
             cs_moi = _to_f(cr.get("Rfspider_ChiSoMoi"))
@@ -309,23 +312,30 @@ def sync_lv_with_doxa2(
                     }
                 )
 
-            if met and hsn != 1.0:
-                # Apply CT/VT multiplier to raw TSVH secondary readings unless already scaled
-                ref_kwh = sl_moi or sl_1 or 0.0
-                if is_dspm_met:
-                    # For DSPM: IMPORTKWH is secondary (needs HSN), while AP_T is primary kW
-                    if met["kwh_period"] > 0 and met["p_avg_kw"] > 0 and met["p_max_kw"] > met["p_avg_kw"] * max(2.0, hsn * 0.2):
-                        met["kwh_period"] = round(met["kwh_period"] * hsn, 2)
-                        met["p_avg_kw"] = round(met["p_avg_kw"] * hsn, 3)
-                    elif ref_kwh <= 0:
-                        met["kwh_period"] = round(met["kwh_period"] * hsn, 2)
-                        met["p_avg_kw"] = round(met["p_avg_kw"] * hsn, 3)
-                elif ref_kwh <= 0 or met["kwh_period"] < ref_kwh * 0.5:
+        if hsn == 1.0 and is_dspm_met and dspm_cust_data.get(ddo):
+            d_row0 = dspm_cust_data[ddo][0]
+            tu_ex = _to_f(d_row0.get("TU_EX")) or (_to_f(cr.get("TU_EX")) if cr else None) or 1.0
+            ti_ex = _to_f(d_row0.get("TI_EX")) or (_to_f(cr.get("TI_EX")) if cr else None) or 1.0
+            if tu_ex > 0 and ti_ex > 0 and tu_ex * ti_ex > 1.0:
+                hsn = tu_ex * ti_ex
+
+        if met and hsn != 1.0:
+            # Apply CT/VT multiplier to raw TSVH secondary readings unless already scaled
+            ref_kwh = sl_moi or sl_1 or 0.0
+            if is_dspm_met:
+                # For DSPM: IMPORTKWH is secondary (needs HSN), while AP_T is primary kW
+                if met["kwh_period"] > 0 and met["p_avg_kw"] > 0 and met["p_max_kw"] > met["p_avg_kw"] * max(2.0, hsn * 0.2):
                     met["kwh_period"] = round(met["kwh_period"] * hsn, 2)
                     met["p_avg_kw"] = round(met["p_avg_kw"] * hsn, 3)
-                    met["p_max_kw"] = round(met["p_max_kw"] * hsn, 3)
+                elif ref_kwh <= 0:
+                    met["kwh_period"] = round(met["kwh_period"] * hsn, 2)
+                    met["p_avg_kw"] = round(met["p_avg_kw"] * hsn, 3)
+            elif ref_kwh <= 0 or met["kwh_period"] < ref_kwh * 0.5:
+                met["kwh_period"] = round(met["kwh_period"] * hsn, 2)
+                met["p_avg_kw"] = round(met["p_avg_kw"] * hsn, 3)
+                met["p_max_kw"] = round(met["p_max_kw"] * hsn, 3)
 
-            if not met:
+        if cr and not met:
                 sl_moi_eff = sl_moi if (sl_moi is not None and sl_moi > 0) else (
                     (cs_moi - cs_cu) * hsn if (cs_moi is not None and cs_cu is not None and cs_moi > cs_cu) else 0.0
                 )
