@@ -265,7 +265,8 @@
         <div class="flex items-center justify-between">
           <span class="uppercase tracking-wider text-[#164397] font-bold text-[9px]">Sức Khỏe Dữ Liệu Kho</span>
           <button onclick="switchTab('sync')" class="text-[10px] text-[#F58220] hover:underline font-bold"
-            data-tip="Trung tâm điều hành kéo dữ liệu Doxa2, tải bù lịch sử 30–365 ngày, kho Bronze Parquet và lập lịch 06:00.">Chi tiết</button>
+            data-tip="Trung tâm điều hành kéo dữ liệu Doxa2, tải bù lịch sử 30–365 ngày, kho Bronze Parquet và lập lịch 06:00.">Chi
+            tiết</button>
         </div>
         <div id="whCoverageBadge" class="font-bold text-slate-900 mt-1 truncate">Đang kiểm tra kho...</div>
         <div class="w-full h-2 bg-blue-100 rounded-full overflow-hidden mt-1.5">
@@ -275,7 +276,8 @@
         </div>
         <div id="whRowCountSub" class="text-[10px] text-slate-500 mt-1 flex justify-between"><span>Mục tiêu 365
             ngày</span><span id="whRowsMini" class="num font-bold text-[#164397]"></span></div>
-        <div id="whFreshnessLines" class="mt-2 pt-2 border-t border-blue-200/70 space-y-1 text-[10px] text-slate-700"></div>
+        <div id="whFreshnessLines" class="mt-2 pt-2 border-t border-blue-200/70 space-y-1 text-[10px] text-slate-700">
+        </div>
       </div>
 
       <a id="exportLink" href="/api/export/excel"
@@ -584,7 +586,8 @@
             <div>
               <h3 class="text-sm font-bold text-[#164397]">Ma trận Sức khỏe &amp; Phụ tải theo Xuất tuyến Trung thế</h3>
               <p class="text-[11px] text-slate-500">Nhấp vào thẻ Xuất tuyến để lọc nhanh bảng ưu tiên bên dưới • Bấm
-                <b>360°</b> để mở hồ sơ Xuất tuyến</p>
+                <b>360°</b> để mở hồ sơ Xuất tuyến
+              </p>
             </div>
             <span id="execFeederMatrixMeta" class="text-[11px] font-semibold text-slate-500"></span>
           </div>
@@ -1092,32 +1095,44 @@
         </div>
 
         <div id="tbaTableCard" class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div class="px-4 py-2.5 border-b border-slate-200 bg-gradient-to-r from-slate-50 via-white to-blue-50/40 space-y-2 text-xs">
+          <div
+            class="px-4 py-2.5 border-b border-slate-200 bg-gradient-to-r from-slate-50 via-white to-blue-50/40 space-y-2 text-xs">
             <div class="flex flex-wrap justify-between items-center gap-2">
               <div class="flex flex-wrap items-center gap-1.5">
-                <span id="tbaTableSummary" class="font-bold text-[#164397] bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">0 trạm biến áp</span>
+                <span id="tbaTableSummary"
+                  class="font-bold text-[#164397] bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">0 trạm biến
+                  áp</span>
                 <div class="relative inline-flex items-center">
                   <input id="fSearchInline" type="text" placeholder="🔍 Tìm tên, T.xxx, io>30, 3p..."
                     oninput="const f=document.getElementById('fSearch'); if(f){f.value=this.value;} const clr=document.getElementById('fSearchInlineClear'); if(clr) clr.classList.toggle('hidden', !this.value); resetPageAndRender();"
                     class="bg-white border border-slate-300 focus:border-[#164397] focus:ring-2 focus:ring-blue-100 rounded-lg pl-2.5 pr-6 py-1 text-xs w-56 outline-none font-medium transition" />
-                  <button id="fSearchInlineClear" type="button" onclick="const i=document.getElementById('fSearchInline'); const f=document.getElementById('fSearch'); if(i) i.value=''; if(f) f.value=''; this.classList.add('hidden'); resetPageAndRender();"
+                  <button id="fSearchInlineClear" type="button"
+                    onclick="const i=document.getElementById('fSearchInline'); const f=document.getElementById('fSearch'); if(i) i.value=''; if(f) f.value=''; this.classList.add('hidden'); resetPageAndRender();"
                     class="hidden absolute right-1.5 text-slate-400 hover:text-rose-600 font-bold cursor-pointer">✕</button>
                 </div>
-                <select id="fXtInline" onchange="const f=document.getElementById('fXt'); if(f){f.value=this.value;} resetPageAndRender();"
-                  class="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-medium text-slate-700 cursor-pointer max-w-[145px]" title="Lọc nhanh theo Xuất tuyến"></select>
-                <select id="fStatusInline" onchange="const f=document.getElementById('fStatus'); if(f){f.value=this.value;} resetPageAndRender();"
-                  class="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-medium text-slate-700 cursor-pointer max-w-[175px]" title="Lọc nhanh theo Trạng thái / Mức độ"></select>
-                <button type="button" onclick="scrollToTbaTop(); const p=document.getElementById('superFilterPanel'); if(p && p.classList.contains('hidden')) toggleSuperFilter();"
-                  class="px-2.5 py-1 rounded-lg bg-[#EFF5FF] hover:bg-blue-100 text-[#164397] border border-blue-300 font-bold transition cursor-pointer" title="Mở Siêu bộ lọc đa chiều">🎛️ Siêu lọc</button>
+                <select id="fXtInline"
+                  onchange="const f=document.getElementById('fXt'); if(f){f.value=this.value;} resetPageAndRender();"
+                  class="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-medium text-slate-700 cursor-pointer max-w-[145px]"
+                  title="Lọc nhanh theo Xuất tuyến"></select>
+                <select id="fStatusInline"
+                  onchange="const f=document.getElementById('fStatus'); if(f){f.value=this.value;} resetPageAndRender();"
+                  class="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-medium text-slate-700 cursor-pointer max-w-[175px]"
+                  title="Lọc nhanh theo Trạng thái / Mức độ"></select>
+                <button type="button"
+                  onclick="scrollToTbaTop(); const p=document.getElementById('superFilterPanel'); if(p && p.classList.contains('hidden')) toggleSuperFilter();"
+                  class="px-2.5 py-1 rounded-lg bg-[#EFF5FF] hover:bg-blue-100 text-[#164397] border border-blue-300 font-bold transition cursor-pointer"
+                  title="Mở Siêu bộ lọc đa chiều">🎛️ Siêu lọc</button>
                 <button id="tableResetBtn" onclick="resetSuperFilters()"
                   class="hidden px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-bold transition cursor-pointer"
                   title="Xóa toàn bộ bộ lọc đang bật mà không cần cuộn lên đầu trang">↺ Đặt lại (0)</button>
               </div>
               <div class="flex flex-wrap items-center gap-1.5">
                 <button onclick="exportFilteredExcel()" title="Xuất Excel đúng theo các trạm đang hiển thị sau khi lọc"
-                  class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm cursor-pointer">📥 Excel</button>
+                  class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm cursor-pointer">📥
+                  Excel</button>
                 <button onclick="copyFilteredZalo(this)" title="Chép danh sách trạm đang lọc dán vào Zalo"
-                  class="px-2.5 py-1 rounded-lg bg-[#0068FF] hover:bg-blue-700 text-white font-semibold shadow-sm cursor-pointer">💬 Zalo</button>
+                  class="px-2.5 py-1 rounded-lg bg-[#0068FF] hover:bg-blue-700 text-white font-semibold shadow-sm cursor-pointer">💬
+                  Zalo</button>
                 <button id="toggleChartsBtn" onclick="toggleTbaCharts()"
                   class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 font-semibold transition cursor-pointer"
                   title="Thu gọn hoặc mở rộng 2 biểu đồ phía trên">📊 Ẩn biểu đồ</button>
@@ -1126,11 +1141,14 @@
                   title="Cuộn nhanh lên cụm bộ lọc đầu trang">↑ Đầu trang</button>
               </div>
             </div>
-            <div id="vipQuickFilterBar" class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70"></div>
+            <div id="vipQuickFilterBar" class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70">
+            </div>
           </div>
-          <div class="px-4 py-1.5 border-b border-slate-100 bg-white flex flex-wrap justify-between items-center gap-2 text-xs">
+          <div
+            class="px-4 py-1.5 border-b border-slate-100 bg-white flex flex-wrap justify-between items-center gap-2 text-xs">
             <div class="flex items-center gap-2 text-[11px] text-slate-500">
-              <span>💡 Mẹo: Gõ <b>tên trạm</b>, <b>T.xxx</b>, hoặc cú pháp nhanh <code>io&gt;30</code> <code>smax&gt;80</code> <code>3p</code> <code>rf</code> <code>dspm</code></span>
+              <span>💡 Mẹo: Gõ <b>tên trạm</b>, <b>T.xxx</b>, hoặc cú pháp nhanh <code>io&gt;30</code>
+                <code>smax&gt;80</code> <code>3p</code> <code>rf</code> <code>dspm</code></span>
             </div>
             <div class="flex flex-wrap items-center gap-2.5">
               <label
@@ -2283,17 +2301,22 @@
     <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden">
       <div class="px-4 py-3 border-b border-slate-200 bg-[#164397] text-white flex items-center justify-between">
         <div class="text-sm font-bold flex items-center gap-2">🔑 Mở khóa Quyền Quản trị</div>
-        <button type="button" onclick="closeAdminPinModal()" class="text-white/80 hover:text-white text-lg leading-none cursor-pointer">✕</button>
+        <button type="button" onclick="closeAdminPinModal()"
+          class="text-white/80 hover:text-white text-lg leading-none cursor-pointer">✕</button>
       </div>
       <div class="p-4 space-y-3 text-xs">
-        <p class="text-slate-600">Trang web đang ở <b>Chế độ Khách Chỉ Xem</b> để bảo vệ dữ liệu. Nhập Mã PIN Quản trị để mở khóa các thao tác sửa/lưu/đồng bộ.</p>
+        <p class="text-slate-600">Trang web đang ở <b>Chế độ Khách Chỉ Xem</b> để bảo vệ dữ liệu. Nhập Mã PIN Quản trị
+          để mở khóa các thao tác sửa/lưu/đồng bộ.</p>
         <input id="adminPinInput" type="password" inputmode="numeric" autocomplete="off" placeholder="Nhập Mã PIN..."
           onkeydown="if(event.key==='Enter') submitAdminPin()"
           class="w-full border border-slate-300 focus:border-[#164397] rounded-lg px-3 py-2 text-sm font-mono tracking-widest outline-none" />
         <div id="adminPinErr" class="hidden text-rose-600 font-semibold"></div>
         <div class="flex justify-end gap-2 pt-1">
-          <button type="button" onclick="closeAdminPinModal()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer">Đóng</button>
-          <button type="button" onclick="submitAdminPin()" class="px-4 py-1.5 rounded-lg bg-[#164397] hover:bg-blue-800 text-white font-bold cursor-pointer">Mở khóa</button>
+          <button type="button" onclick="closeAdminPinModal()"
+            class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer">Đóng</button>
+          <button type="button" onclick="submitAdminPin()"
+            class="px-4 py-1.5 rounded-lg bg-[#164397] hover:bg-blue-800 text-white font-bold cursor-pointer">Mở
+            khóa</button>
         </div>
       </div>
     </div>
@@ -2332,7 +2355,7 @@
   <script src="/static/js/admin.js?v=20261202_06"></script>
   <script src="/static/js/capacity.js?v=20261202_31"></script>
   <script src="/static/js/lifecycle.js?v=20261203_01"></script>
-  <script src="/static/js/lv_transfer.js?v=20261203_01"></script>
+  <script src="/static/js/lv_transfer.js?v=20261204_shared"></script>
   <script src="/static/js/app.js?v=20261204_pin"></script>
 </body>
 
