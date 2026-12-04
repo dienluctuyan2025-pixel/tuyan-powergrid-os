@@ -426,6 +426,7 @@ def resolve_station_conductors(
     explicit_feeder_wires: Optional[Dict[str, str]] = None,
     default_trunk_wire: str = "ABC70",
     default_branch_wire: str = "ABC50",
+    extra_span_overrides: Optional[Dict[Tuple[str, str], str]] = None,
 ) -> Dict[str, Any]:
     """Resolve conductor specs per feeder and per span using the 4-Tier Resolution Engine.
 
@@ -441,6 +442,18 @@ def resolve_station_conductors(
         }
     """
     span_overrides = get_span_wire_overrides(conn, ma_diem_do)
+    for (u_ov, v_ov), wt_ov in (extra_span_overrides or {}).items():
+        u_s, v_s = (u_ov or "").strip().upper(), (v_ov or "").strip().upper()
+        wt_u = (wt_ov or "").strip().upper()
+        if not u_s or not v_s:
+            continue
+        if wt_u == "AUTO":
+            span_overrides.pop((u_s, v_s), None)
+            span_overrides.pop((v_s, u_s), None)
+        elif wt_u:
+            norm_w = normalize_wire_type(wt_u)
+            span_overrides[(u_s, v_s)] = norm_w
+            span_overrides[(v_s, u_s)] = norm_w
     bm2_wires = get_bm2_station_wires(conn, ttht_ma_tram)
     explicit = explicit_feeder_wires or {}
     f_currents = feeder_currents_a or {}
