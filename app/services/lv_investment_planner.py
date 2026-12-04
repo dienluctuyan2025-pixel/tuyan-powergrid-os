@@ -375,7 +375,7 @@ def screen_all_stations_for_investment(
 
             if ov_flag and (rad_flag or vd_flag):
                 rec = "Cấy mới TBA"
-            elif rad_flag or (vd_flag and load_pct < 75.0):
+            elif rad_flag or vd_flag:
                 rec = "Cấy mới TBA" if max_rad_m > radius_limit_m * 1.1 else "Nâng tiết diện / Kéo mạch 2"
             elif ov_flag:
                 rec = "San tải / Cấy TBA"
