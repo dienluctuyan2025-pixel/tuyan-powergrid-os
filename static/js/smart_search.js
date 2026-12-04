@@ -181,12 +181,27 @@
       if (!fn(row)) return false;
     }
     if (parsed.textTokens.length) {
-      const hay = `${row.ma_diem_do || ''} ${row.ten_dstb || row.ten_tba || ''} ${row.tba_xt || row.ma_phu || ''} ${row.xt || ''} ${row.tai_san || ''} ${row.note || ''}`;
-      const hayFold = foldVi(hay);
-      const hayComp = compactVi(hay);
+      const nameStr = `${row.ten_dstb || row.ten_tba || ''} ${row.evn_ten || ''} ${row.tai_san || ''} ${row.note || ''}`;
+      const codeStr = `${row.ma_diem_do || ''} ${row.tba_xt || row.ma_phu || ''} ${row.xt || ''}`;
+      const nameFold = foldVi(nameStr);
+      const codeFold = foldVi(codeStr);
+      const allFold = `${nameFold} ${codeFold}`;
+      const allComp = compactVi(`${nameStr} ${codeStr}`);
+      const isMulti = parsed.textTokens.length >= 2;
+      const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       for (const t of parsed.textTokens) {
         const tc = compactVi(t);
-        if (!hayFold.includes(t) && (!tc || !hayComp.includes(tc))) return false;
+        if (isMulti && /^\d+$/.test(t)) {
+          // In multi-word queries like "Phú Hạnh 5", match standalone number "5" in name/ma_phu, not inside "PC08EE05..."
+          const numRe = new RegExp(`(?:^|[^0-9])${escRe(t)}(?:[^0-9]|$)`);
+          if (!numRe.test(nameFold) && !numRe.test(foldVi(row.tba_xt || row.ma_phu || ''))) return false;
+        } else if (isMulti && /^[a-z]{2,}$/.test(t)) {
+          // Match word start so "hanh" matches "Hạnh", not "Thanh" / "Thạnh"
+          const wordRe = new RegExp(`(?:^|[^a-z0-9])${escRe(t)}`);
+          if (!wordRe.test(allFold)) return false;
+        } else {
+          if (!allFold.includes(t) && (!tc || !allComp.includes(tc))) return false;
+        }
       }
     }
     return true;
