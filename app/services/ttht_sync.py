@@ -272,14 +272,23 @@ def _match_pole_to_master(
                 c_nums = re.findall(r"\b\d+\b", c_nm)
                 score = 10
                 if nm_short and c_nm:
+                    w_pole = {w for w in nm_short.split() if len(w) >= 2}
+                    w_cand = {w for w in c_nm.split() if len(w) >= 2}
+                    shared_w = w_pole & w_cand
                     if nm_short == c_nm:
                         score += 100
                     elif (nm_short in c_nm or c_nm in nm_short) and nm_nums == c_nums:
                         score += 60
                     elif nm_short.startswith(c_nm) or c_nm.startswith(nm_short):
                         score += 40
+                    elif len(shared_w) >= 2 or (len(shared_w) == 1 and len(w_cand) <= 2):
+                        score += 30 + 10 * len(shared_w)
+                    elif ma_tram.upper().startswith(("EH", "ED")) and len(lookup["by_num"].get(tok, [])) == 1:
+                        score += 20
                     else:
                         score -= 30  # penalize explicit name mismatch (e.g. Tuy Dương 2 vs Hà Yến)
+                elif ma_tram.upper().startswith(("EH", "ED")) and len(lookup["by_num"].get(tok, [])) == 1:
+                    score += 20
                 if c_xt and c_xt in xt_pole:
                     score += 40
                 if score > best_score:
@@ -443,7 +452,7 @@ def sync_ttht_grid(madviqly: str = "PC08EE") -> Dict[str, Any]:
         ma_tram = (ht.get("MA_TRAM") or "").strip()
         ten_tram = (ht.get("TEN_TRAM") or "").strip()
         loai_tram = (ht.get("LOAI_TRAM") or "").strip().upper()
-        if not ma_tram or loai_tram == "SPRIVATE":
+        if not ma_tram:
             continue
         pseudo_pole = {"MA_TRAM": ma_tram, "TEN_TRAM": ten_tram, "SO_COT": ""}
         matched_code = _match_pole_to_master(pseudo_pole, lookup, hard_map=hard_map)
