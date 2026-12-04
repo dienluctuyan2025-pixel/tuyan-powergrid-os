@@ -262,6 +262,13 @@ def calc_financial_metrics(
         "pv_benefit_tr": round(pv_benefit, 2),
         "pv_cost_tr": round(pv_cost, 2),
         "is_feasible": bool(npv_tr > 0 and bc_ratio > 1.0),
+        "cashflow_summary": {
+            "om_yr_tr": round(om_tr, 2),
+            "yr1_loss_ben_tr": round((max(0.0, saved_loss_kwh_yr) * p_buy0 * (1.0 + esc_buy)) / 1e6, 2),
+            "yr1_sales_ben_tr": round((max(0.0, extra_sales_kwh_yr) * max(0.0, p_sell0 * (1.0 + esc_sell) - p_buy0 * (1.0 + esc_buy))) / 1e6, 2),
+            "yr1_net_tr": round(cashflows[1], 2) if len(cashflows) > 1 else 0.0,
+            "yr15_net_tr": round(cashflows[-1], 2) if len(cashflows) > 1 else 0.0,
+        },
     }
 
 
@@ -557,7 +564,8 @@ def evaluate_tba_investment(
         vdrop_rec = float(bfs_rec["max_vdrop_pct"])
         saved_kw_rec = max(0.0, loss_grid_bef - loss_rec_kw)
         saved_kwh_rec = _calc_vt12_annual_kwh(saved_kw_rec, vt12)
-        capex_rec = round(rec_km * float(f_params["lv_recond_per_km_tr"]) * float(f_params["indirect_factor"]), 2)
+        direct_rec = round(rec_km * float(f_params["lv_recond_per_km_tr"]), 2)
+        capex_rec = round(direct_rec * float(f_params["indirect_factor"]), 2)
         extra_sales_rec = max(0.0, (s_max * 0.04) * cosphi * 3500.0) if (vdrop_bef > 5.0 or (sdm > 0 and s_max / sdm >= 0.8)) else 0.0
         fin_rec = calc_financial_metrics(capex_rec, saved_kwh_rec, extra_sales_kwh_yr=extra_sales_rec, params=f_params)
         options.append({
@@ -567,6 +575,10 @@ def evaluate_tba_investment(
             "reconductor_edges": rec_edges_list,
             "wire_type": reconductor_wire,
             "capex_tr": capex_rec,
+            "capex_breakdown": {
+                "equipment_tr": 0.0, "mv_tr": 0.0, "lv_tr": direct_rec,
+                "indirect_tr": round(capex_rec - direct_rec, 2), "total_tr": capex_rec,
+            },
             "before": {
                 "sdm_kva": sdm, "s_max_kva": round(s_max, 1), "p_max_kw": round(s_max * cosphi, 1),
                 "load_pct": round(s_max / sdm * 100.0, 1) if sdm > 0 else 0.0,
@@ -721,11 +733,10 @@ def evaluate_tba_investment(
         mv_est_km = 0.25
         lv_est_km = 0.15
         base_tba_tr = float(f_params["new_tba_base_tr"].get(new_sdm, 430.0))
-        capex_new = round(
-            (base_tba_tr + mv_est_km * float(f_params["mv_new_per_km_tr"]) + lv_est_km * float(f_params["lv_new_per_km_tr"]))
-            * float(f_params["indirect_factor"]),
-            2,
-        )
+        mv_cost_tr = round(mv_est_km * float(f_params["mv_new_per_km_tr"]), 2)
+        lv_cost_tr = round(lv_est_km * float(f_params["lv_new_per_km_tr"]), 2)
+        direct_new = base_tba_tr + mv_cost_tr + lv_cost_tr
+        capex_new = round(direct_new * float(f_params["indirect_factor"]), 2)
         # Incremental sales unlocked by relieving overload/voltage drop
         extra_sales = max(0.0, (s_max * 0.05) * cosphi * 4000.0) if (s_max / sdm >= 0.8 or vdrop_bef > 5.0) else 0.0
         fin_new = calc_financial_metrics(capex_new, max(0.0, saved_kwh_net), extra_sales_kwh_yr=extra_sales, params=f_params)
@@ -740,6 +751,10 @@ def evaluate_tba_investment(
             "new_tba_sdm_kva": new_sdm,
             "split_poles_list": ds_p,
             "capex_tr": capex_new,
+            "capex_breakdown": {
+                "equipment_tr": round(base_tba_tr, 2), "mv_tr": mv_cost_tr, "lv_tr": lv_cost_tr,
+                "indirect_tr": round(capex_new - direct_new, 2), "total_tr": capex_new,
+            },
             "before": {
                 "sdm_kva": sdm, "s_max_kva": round(s_max, 1), "p_max_kw": round(s_max * cosphi, 1),
                 "load_pct": round(s_max / sdm * 100.0, 1) if sdm > 0 else 0.0,
@@ -786,7 +801,8 @@ def evaluate_tba_investment(
         )
         saved_kw_up = (loss_grid_bef + mba_cu_bef) - (float(bfs_up["total_loss_kw"]) + mba_cu_up)
         saved_kwh_up = _calc_vt12_annual_kwh(saved_kw_up, vt12) - ((dp0_up - dp0_bef) * 8760.0)
-        capex_up = round(float(f_params["upgrade_mba_tr"].get(up_sdm, 250.0)) * float(f_params["indirect_factor"]), 2)
+        direct_up = float(f_params["upgrade_mba_tr"].get(up_sdm, 250.0))
+        capex_up = round(direct_up * float(f_params["indirect_factor"]), 2)
         extra_sales_up = max(0.0, (s_max * 0.05) * cosphi * 4000.0) if s_max / sdm >= 0.8 else 0.0
         fin_up = calc_financial_metrics(capex_up, max(0.0, saved_kwh_up), extra_sales_kwh_yr=extra_sales_up, params=f_params)
         options.append({
@@ -794,6 +810,10 @@ def evaluate_tba_investment(
             "title": f"Nâng công suất MBA {int(sdm)} → {up_sdm} kVA (lưu ý kiểm tra bán kính {geom_bef['max_radius_m']:.0f}m)",
             "new_sdm_kva": up_sdm,
             "capex_tr": capex_up,
+            "capex_breakdown": {
+                "equipment_tr": round(direct_up, 2), "mv_tr": 0.0, "lv_tr": 0.0,
+                "indirect_tr": round(capex_up - direct_up, 2), "total_tr": capex_up,
+            },
             "before": {
                 "sdm_kva": sdm, "s_max_kva": round(s_max, 1), "p_max_kw": round(s_max * cosphi, 1),
                 "load_pct": round(s_max / sdm * 100.0, 1) if sdm > 0 else 0.0,
@@ -824,6 +844,38 @@ def evaluate_tba_investment(
 
         rec_opt_type = min(options, key=_opt_score).get("type")
 
+    # Per-feeder diagnostic summary
+    fd_stats: Dict[str, Dict[str, Any]] = {}
+    for p_d in tree.get("poles_detail") or []:
+        fd_k = p_d.get("feeder") or ""
+        if not fd_k or fd_k == "TBA_TU":
+            continue
+        ent = fd_stats.setdefault(fd_k, {"feeder": fd_k, "poles_count": 0, "load_kva": 0.0, "max_vdrop_pct": 0.0, "length_km": 0.0, "loss_kw": 0.0, "max_radius_m": geom_bef["feeder_radii_m"].get(fd_k, 0.0)})
+        ent["poles_count"] += 1
+        ent["load_kva"] += float(p_d.get("own_kva") or 0.0)
+        ent["max_vdrop_pct"] = max(ent["max_vdrop_pct"], float(p_d.get("vdrop_pct") or 0.0))
+    mult_fd = 2.0 if is_1p else (3.0 * max(1.0, float(k_kcb)))
+    for e_d in tree.get("edges") or []:
+        if e_d.get("is_tie"):
+            continue
+        fd_k = e_d.get("feeder") or ""
+        if fd_k in fd_stats:
+            l_km_e = float(e_d.get("length_m") or 0.0) / 1000.0
+            i_e = float(e_d.get("i_amp") or 0.0)
+            r1_e = float((CONDUCTOR_SPECS.get(e_d.get("wire_type") or "ABC70") or CONDUCTOR_SPECS["ABC70"]).get("r1") or 0.443)
+            fd_stats[fd_k]["length_km"] += l_km_e
+            fd_stats[fd_k]["loss_kw"] += (mult_fd * (i_e ** 2) * (r1_e * l_km_e)) / 1000.0
+    feeder_diagnostics = [
+        {
+            **v,
+            "load_kva": round(v["load_kva"], 1),
+            "max_vdrop_pct": round(v["max_vdrop_pct"], 2),
+            "length_km": round(v["length_km"], 3),
+            "loss_kw": round(v["loss_kw"], 3),
+        }
+        for _, v in sorted(fd_stats.items())
+    ]
+
     return {
         "station": {
             "ma_diem_do": code,
@@ -847,6 +899,7 @@ def evaluate_tba_investment(
         },
         "recommended_option_type": rec_opt_type,
         "split_candidates": split_cands_meta,
+        "feeder_diagnostics": feeder_diagnostics,
         "options": options,
         "edges": tree.get("edges") or [],
         "poles_detail": tree.get("poles_detail") or [],
