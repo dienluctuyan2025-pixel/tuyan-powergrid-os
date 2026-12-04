@@ -11,6 +11,7 @@ const lvTabState = {
   wire: 'ABC70',
   branchWire: 'ABC50',
   feederWires: {},
+  simSpanWires: {},
   data: null,
   map: null,
   mapLayers: null,
@@ -173,6 +174,7 @@ async function runLvTabAnalysis() {
         wire_type: lvTabState.wire,
         branch_wire: lvTabState.branchWire,
         feeder_wires: lvTabState.feederWires,
+        span_wires: Object.values(lvTabState.simSpanWires || {}),
         start_date: sd,
         end_date: ed,
       }),
@@ -1291,6 +1293,7 @@ async function _loadLvScenarioDetail(idx) {
         wire_type: lvTabState.wire,
         branch_wire: lvTabState.branchWire,
         feeder_wires: lvTabState.feederWires,
+        span_wires: Object.values(lvTabState.simSpanWires || {}),
         scenario_index: idx,
         cuts: sc.cuts || [],
       }),
@@ -1321,6 +1324,7 @@ async function exportLvScenarioDocx() {
         wire_type: lvTabState.wire,
         branch_wire: lvTabState.branchWire,
         feeder_wires: lvTabState.feederWires,
+        span_wires: Object.values(lvTabState.simSpanWires || {}),
         scenario_index: lvTabState.activeScenario?.type === 'ranked' ? idx : null,
         cuts: sc?.cuts || [],
       }),
@@ -2639,9 +2643,20 @@ function copyLvTabZalo(soCot, feeder, targetName, kva, aAfter, bAfter, lossSaved
   navigator.clipboard.writeText(txt).then(() => alert('✅ Đã chép Lệnh Thao tác Zalo vào Clipboard!'));
 }
 
+function _isLvGuestSimMode() {
+  return typeof _adminReadonlyState !== 'undefined' && _adminReadonlyState.readonly_public && !_adminReadonlyState.unlocked;
+}
+
 async function saveLvSpanWireOverride(poleFrom, poleTo, wireType, targetStationCode = '') {
   const maDiemDo = targetStationCode || lvTabState.data?.station?.ma_diem_do;
   if (!maDiemDo) return;
+  if (_isLvGuestSimMode()) {
+    if (poleFrom && poleTo) {
+      lvTabState.simSpanWires[`${poleFrom}=>${poleTo}`] = { from: poleFrom, to: poleTo, wire_type: wireType };
+    }
+    await runLvTabAnalysis();
+    return;
+  }
   const res = await fetch('/api/capacity/lv-span-wire', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -2725,6 +2740,13 @@ async function saveLvSpanWireSubtree(poleFrom, poleTo, wireType, targetStationCo
   const ctx = _getLvStationWireContext(d, targetStationCode);
   if (!ctx.ma_diem_do) return;
   const spans = _getLvSubtreeSpans(ctx.edges, poleFrom, poleTo);
+  if (_isLvGuestSimMode()) {
+    spans.forEach(sp => {
+      if (sp.from && sp.to) lvTabState.simSpanWires[`${sp.from}=>${sp.to}`] = { from: sp.from, to: sp.to, wire_type: wireType };
+    });
+    await runLvTabAnalysis();
+    return;
+  }
   const res = await fetch('/api/capacity/lv-span-wire-batch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -2738,6 +2760,13 @@ async function resetLvAllWireOverrides(targetStationCode = '') {
   const d = lvTabState.data;
   const ctx = _getLvStationWireContext(d, targetStationCode || lvTabState.wireEditorStation || '');
   if (!ctx.ma_diem_do) return;
+  if (_isLvGuestSimMode()) {
+    lvTabState.simSpanWires = {};
+    closeLvWireEditorModal();
+    await runLvTabAnalysis();
+    openLvWireEditorModal('ALL', ctx.ma_diem_do);
+    return;
+  }
   if (!confirm(`Khôi phục toàn bộ khoảng cột của ${ctx.ten_tba} (${ctx.ma_diem_do}) về nguồn Tự động (BM2 2027 / Đo xa)?`)) return;
   const res = await fetch('/api/capacity/lv-span-wire-batch', {
     method: 'POST',
@@ -2912,6 +2941,15 @@ async function applyLvWireCascadeFromModal() {
     const parentEdge = ctx.edges.find(e => !e.is_tie && e.to === fromPole);
     spans = _getLvSubtreeSpans(ctx.edges, parentEdge ? parentEdge.from : '', fromPole);
     if (!spans.length) return alert(`Cột ${fromPole} không có khoảng cột hạ lưu nào.`);
+  }
+
+  if (_isLvGuestSimMode()) {
+    spans.forEach(sp => {
+      if (sp.from && sp.to) lvTabState.simSpanWires[`${sp.from}=>${sp.to}`] = { from: sp.from, to: sp.to, wire_type: wireType };
+    });
+    await runLvTabAnalysis();
+    openLvWireEditorModal(fdFlt, ctx.ma_diem_do);
+    return;
   }
 
   const res = await fetch('/api/capacity/lv-span-wire-batch', {
