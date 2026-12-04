@@ -64,9 +64,17 @@ def _scheduler_trigger(on_complete: Callable[[bool, str], None]) -> bool:
     return True
 
 
+_STARTUP_ERROR: Optional[str] = None
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    init_db()
+    global _STARTUP_ERROR
+    try:
+        init_db()
+    except Exception as _exc:
+        import traceback
+        _STARTUP_ERROR = f"{repr(_exc)}\n{traceback.format_exc()}"
     try:
         conn_fix = get_conn()
         conn_fix.execute(
@@ -287,6 +295,8 @@ def root():
 
 @app.get("/api/health")
 def health():
+    if _STARTUP_ERROR:
+        return JSONResponse(status_code=500, content={"status": "startup_error", "error": _STARTUP_ERROR})
     conn = get_conn()
     tba_cnt = conn.execute("SELECT COUNT(*) FROM master_tba").fetchone()[0]
     xt_cnt = conn.execute("SELECT COUNT(*) FROM master_xt_cspk").fetchone()[0]
