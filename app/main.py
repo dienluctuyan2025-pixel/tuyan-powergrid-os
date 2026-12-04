@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -10,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import openpyxl
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -99,6 +100,94 @@ app.add_middleware(GZipMiddleware, minimum_size=1000)
 STATIC_DIR = BASE_DIR / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+_ADMIN_PIN_SALT = "tuyan_pgos_2026"
+_DEFAULT_PIN_HASH = "dd753a9963f5c02b0f6b197ad1f842b0f76d798a665ffefd228f819bab8e9d7e"
+_READONLY_POST_ALLOW = {
+    "/api/admin/unlock",
+    "/api/admin/lock",
+    "/api/warehouse/export-excel-filtered",
+    "/api/capacity/simulate",
+    "/api/capacity/lv-transfer-plan",
+    "/api/capacity/lv-scenario-detail",
+    "/api/capacity/lv-export-docx",
+}
+
+
+def _expected_pin_hash() -> str:
+    env_pin = (os.getenv("ADMIN_PIN") or "").strip()
+    if env_pin:
+        return hashlib.sha256(f"{_ADMIN_PIN_SALT}:{env_pin}".encode()).hexdigest()
+    return _DEFAULT_PIN_HASH
+
+
+def _expected_admin_token() -> str:
+    return hashlib.sha256(f"token:{_expected_pin_hash()}".encode()).hexdigest()[:32]
+
+
+def _is_public_readonly_env() -> bool:
+    return bool(os.getenv("VERCEL") or os.getenv("READONLY_PUBLIC"))
+
+
+def _is_admin_unlocked(request: Request) -> bool:
+    if not _is_public_readonly_env():
+        return True
+    if request.cookies.get("pgos_admin") == _expected_admin_token():
+        return True
+    hdr_pin = (request.headers.get("X-Admin-Pin") or "").strip()
+    if hdr_pin:
+        return hashlib.sha256(f"{_ADMIN_PIN_SALT}:{hdr_pin}".encode()).hexdigest() == _expected_pin_hash()
+    return False
+
+
+@app.middleware("http")
+async def public_readonly_guard(request: Request, call_next):
+    if _is_public_readonly_env() and request.method in ("POST", "PUT", "DELETE", "PATCH"):
+        path = request.url.path.rstrip("/") or "/"
+        if path.startswith("/api/") and path not in _READONLY_POST_ALLOW and not _is_admin_unlocked(request):
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": "Chế độ Khách Chỉ Xem: Vui lòng bấm '🔒 Chế độ Xem' trên góc phải và nhập Mã PIN Quản trị để chỉnh sửa.",
+                    "readonly_locked": True,
+                },
+            )
+    return await call_next(request)
+
+
+class AdminPinRequest(BaseModel):
+    pin: str = ""
+
+
+@app.get("/api/admin/status")
+def get_admin_status(request: Request):
+    return {
+        "readonly_public": _is_public_readonly_env(),
+        "unlocked": _is_admin_unlocked(request),
+    }
+
+
+@app.post("/api/admin/unlock")
+def unlock_admin_mode(req: AdminPinRequest):
+    pin = (req.pin or "").strip()
+    if hashlib.sha256(f"{_ADMIN_PIN_SALT}:{pin}".encode()).hexdigest() != _expected_pin_hash():
+        raise HTTPException(status_code=403, detail="Mã PIN Quản trị không đúng!")
+    resp = JSONResponse({"success": True, "unlocked": True})
+    resp.set_cookie(
+        key="pgos_admin",
+        value=_expected_admin_token(),
+        max_age=43200,
+        httponly=True,
+        samesite="lax",
+    )
+    return resp
+
+
+@app.post("/api/admin/lock")
+def lock_admin_mode():
+    resp = JSONResponse({"success": True, "unlocked": False})
+    resp.delete_cookie("pgos_admin")
+    return resp
 
 
 class SyncRequest(BaseModel):
