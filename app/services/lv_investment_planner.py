@@ -207,6 +207,7 @@ def calc_financial_metrics(
     p_sell0 = float(p.get("sell_price_vnd_kwh", 2206.0))
     esc_buy = float(p.get("price_esc_buy", 0.0245))
     esc_sell = float(p.get("price_esc_sell", 0.0495))
+    g_load = float(p.get("load_growth_rate", 0.05))
 
     cashflows: List[float] = [-capex]
     pv_benefit = 0.0
@@ -214,12 +215,13 @@ def calc_financial_metrics(
     cum_cf = -capex
     payback_yr: Optional[float] = None
 
-    for t in range(1, n_yrs):
+    for t in range(1, n_yrs + 1):
         p_buy_t = p_buy0 * ((1.0 + esc_buy) ** t)
         p_sell_t = p_sell0 * ((1.0 + esc_sell) ** t)
-        # Saved grid loss directly reduces purchased wholesale energy (or frees kWh to sell at retail margin)
+        growth_mult = min(1.8, (1.0 + g_load) ** min(t - 1, 10))
+        # Saved grid loss reduces wholesale purchase; relieved bottleneck unlocks growing retail sales margin
         loss_ben_tr = (max(0.0, saved_loss_kwh_yr) * p_buy_t) / 1e6
-        sales_margin_tr = (max(0.0, extra_sales_kwh_yr) * max(0.0, p_sell_t - p_buy_t)) / 1e6
+        sales_margin_tr = (max(0.0, extra_sales_kwh_yr) * growth_mult * max(0.0, p_sell_t - p_buy_t)) / 1e6
         ben_t = loss_ben_tr + sales_margin_tr + float(reliability_benefit_tr_yr or 0.0)
         cost_t = om_tr
         net_t = ben_t - cost_t
@@ -500,28 +502,50 @@ def evaluate_tba_investment(
     options: List[Dict[str, Any]] = []
     f_params = {**INVESTMENT_UNIT_COSTS, **(financial_params or {})}
 
-    # --- OPTION 1: Reconductoring / 2nd Circuit ABC (strictly upgrade, never downgrade) ---
+    # --- OPTION 1: Reconductoring / 2nd Circuit ABC (trace full trunk from root MBA to bottleneck nodes) ---
     up_spec = CONDUCTOR_SPECS.get(reconductor_wire, CONDUCTOR_SPECS["ABC95_70"])
     up_r1 = float(up_spec.get("r1") or 999.0)
     sp_map_rec = dict(ctx["span_spec_map"])
-    rec_km = 0.0
-    seen_rec_edges: Set[Tuple[str, str]] = set()
+    edge_lookup: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    parent_lookup: Dict[Tuple[str, str], str] = {}
+    target_nodes: List[Tuple[str, str]] = []
     for e in tree.get("edges") or []:
         if e.get("is_tie"):
             continue
-        fd_e = e["feeder"]
-        to_p = e["to"]
+        fd_e, fp_e, tp_e = e["feeder"], e["from"], e["to"]
+        edge_lookup[(fd_e, tp_e)] = e
+        parent_lookup[(fd_e, tp_e)] = fp_e
+        if float(e.get("loading_pct") or 0.0) >= 55.0 or float(e.get("vdrop_to_pct") or 0.0) > 4.0:
+            target_nodes.append((fd_e, tp_e))
+
+    upgrade_keys: Set[Tuple[str, str]] = set()
+    for fd_t, tp_t in target_nodes:
+        cur_k = (fd_t, tp_t)
+        guard = 0
+        while cur_k in parent_lookup and guard < 120:
+            upgrade_keys.add(cur_k)
+            par_p = parent_lookup[cur_k]
+            cur_k = (fd_t, par_p)
+            guard += 1
+
+    rec_km = 0.0
+    seen_rec_edges: Set[Tuple[str, str]] = set()
+    rec_edges_list: List[List[str]] = []
+    for fd_e, to_p in upgrade_keys:
+        e = edge_lookup.get((fd_e, to_p))
+        if not e:
+            continue
         from_p = e["from"]
-        if float(e.get("loading_pct") or 0.0) >= 55.0 or float(e.get("vdrop_to_pct") or 0.0) > 3.5:
-            cur_sp = sp_map_rec.get((fd_e, to_p)) or sp_map_rec.get(to_p) or CONDUCTOR_SPECS["ABC70"]
-            if up_r1 >= float(cur_sp.get("r1") or 999.0):
-                continue
-            sp_map_rec[(fd_e, to_p)] = up_spec
-            sp_map_rec[to_p] = up_spec
-            ek = tuple(sorted((from_p, to_p)))
-            if ek not in seen_rec_edges:
-                seen_rec_edges.add(ek)
-                rec_km += float(e.get("length_m") or 40.0) / 1000.0
+        cur_sp = sp_map_rec.get((fd_e, to_p)) or sp_map_rec.get(to_p) or CONDUCTOR_SPECS["ABC70"]
+        if up_r1 >= float(cur_sp.get("r1") or 999.0):
+            continue
+        sp_map_rec[(fd_e, to_p)] = up_spec
+        sp_map_rec[to_p] = up_spec
+        rec_edges_list.append([from_p, to_p])
+        ek = tuple(sorted((from_p, to_p)))
+        if ek not in seen_rec_edges:
+            seen_rec_edges.add(ek)
+            rec_km += float(e.get("length_m") or 40.0) / 1000.0
     if rec_km > 0.02:
         bfs_rec = _run_radial_bfs(
             pmap, ctx["children"], ctx["orders"], ctx["own_kva"], ctx["own_c3"],
@@ -534,11 +558,13 @@ def evaluate_tba_investment(
         saved_kw_rec = max(0.0, loss_grid_bef - loss_rec_kw)
         saved_kwh_rec = _calc_vt12_annual_kwh(saved_kw_rec, vt12)
         capex_rec = round(rec_km * float(f_params["lv_recond_per_km_tr"]) * float(f_params["indirect_factor"]), 2)
-        fin_rec = calc_financial_metrics(capex_rec, saved_kwh_rec, params=f_params)
+        extra_sales_rec = max(0.0, (s_max * 0.04) * cosphi * 3500.0) if (vdrop_bef > 5.0 or (sdm > 0 and s_max / sdm >= 0.8)) else 0.0
+        fin_rec = calc_financial_metrics(capex_rec, saved_kwh_rec, extra_sales_kwh_yr=extra_sales_rec, params=f_params)
         options.append({
             "type": "RECONDUCTOR",
-            "title": f"Nâng tiết diện / Kéo mạch 2 ĐZHA ({reconductor_wire}, {rec_km:.3f} km)",
+            "title": f"Nâng tiết diện / Kéo mạch 2 trục chính ĐZHA ({reconductor_wire}, {rec_km:.3f} km)",
             "reconductor_km": round(rec_km, 3),
+            "reconductor_edges": rec_edges_list,
             "wire_type": reconductor_wire,
             "capex_tr": capex_rec,
             "before": {
@@ -572,16 +598,21 @@ def evaluate_tba_investment(
             if p_fd_map.get(sc_p) == "TBA_TU" or len(ds_p) < 3:
                 continue
             sk_v = float(sub_kva_map.get(sc_p, 0.0))
-            if sk_v < max(15.0, 0.18 * s_max) or sk_v > 0.72 * s_max:
+            if sk_v < max(10.0, 0.08 * s_max) or sk_v > 0.75 * s_max:
                 continue
-            # Prefer poles on the longest bottleneck feeder that balance load without hitting shared poles
-            fd_bonus = 0.0 if p_fd_map.get(sc_p) == longest_fd else 25.0
-            score_c = abs(sk_v - 0.45 * s_max) + fd_bonus + (15.0 if sc_p in sh_map else 0.0)
+            # Strongly prioritize poles on the longest/bottleneck feeder
+            fd_bonus = 0.0 if p_fd_map.get(sc_p) == longest_fd else 40.0
+            score_c = abs(sk_v - 0.40 * s_max) + fd_bonus + (15.0 if sc_p in sh_map else 0.0)
             cand_splits.append((score_c, sc_p, ds_p, sk_v))
         cand_splits.sort(key=lambda x: x[0])
 
+    split_cands_meta: List[Dict[str, Any]] = [
+        {"pole": sc_p, "feeder": (tree.get("pole_feeder") or {}).get(sc_p, ""), "load_kva": round(sk_v, 1), "poles_count": len(ds_p)}
+        for _, sc_p, ds_p, sk_v in cand_splits[:12]
+    ]
+
     best_new_tba: Optional[Dict[str, Any]] = None
-    for _, sp_pole, ds_p, sk_new in cand_splits[:12]:
+    for _, sp_pole, ds_p, sk_new in cand_splits[:20]:
         ds_set = set(ds_p)
         rem_s_old = max(0.0, s_max - sk_new)
         new_sdm = int(new_tba_kva) if new_tba_kva else _select_standard_mba_size(sk_new, is_1p=is_1p)
@@ -725,7 +756,12 @@ def evaluate_tba_investment(
             "saved_loss_kw": round(saved_var_kw, 3),
             "saved_loss_kwh_yr": round(saved_kwh_net, 0),
             "financial": fin_new,
-            "_rank_key": (0 if max_rad_aft <= 600.0 and max_vd_aft <= 5.0 else 1, -saved_kwh_net, max_rad_aft),
+            "_rank_key": (
+                0 if (max_rad_aft <= 600.0 and max_vd_aft <= 5.0) else 1,
+                round(max_rad_aft / 50.0),
+                max_vd_aft,
+                -saved_kwh_net,
+            ),
         }
         if best_new_tba is None or cand_obj["_rank_key"] < best_new_tba["_rank_key"]:
             best_new_tba = cand_obj
@@ -774,11 +810,27 @@ def evaluate_tba_investment(
             "financial": fin_up,
         })
 
+    # Pick recommended optimal option (satisfies radius<=600m, vdrop<=5%, load<80%, then highest NPV / lowest CAPEX)
+    rec_opt_type: Optional[str] = None
+    if options:
+        def _opt_score(o: Dict[str, Any]) -> Tuple[int, int, float, float]:
+            aft = o.get("after") or {}
+            rad_ok = 0 if float(aft.get("max_radius_m") or 9999.0) <= 600.0 else 1
+            vd_ok = 0 if float(aft.get("vdrop_pct") or 99.0) <= 5.0 else 1
+            ld_val = float(aft.get("old_load_pct") if o["type"] == "NEW_TBA" else (aft.get("load_pct") or 0.0))
+            ld_ok = 0 if ld_val < 80.0 else 1
+            npv_v = float((o.get("financial") or {}).get("npv_tr") or -1e9)
+            return (rad_ok + vd_ok + ld_ok, 0 if npv_v > 0 else 1, -npv_v, float(o.get("capex_tr") or 1e9))
+
+        rec_opt_type = min(options, key=_opt_score).get("type")
+
     return {
         "station": {
             "ma_diem_do": code,
             "ten_tba": _format_tba_display_name(st.get("ten_tba") or code, st),
             "xt": st.get("xt") or "",
+            "lat": st.get("lat"),
+            "lon": st.get("lon"),
             "sdm_kva": sdm,
             "is_1p": is_1p,
             "s_max_kva": round(s_max, 1),
@@ -793,6 +845,8 @@ def evaluate_tba_investment(
             "mba_fe_kwh_yr": round(mba_fe_kwh_yr, 0),
             **energy,
         },
+        "recommended_option_type": rec_opt_type,
+        "split_candidates": split_cands_meta,
         "options": options,
         "edges": tree.get("edges") or [],
         "poles_detail": tree.get("poles_detail") or [],
