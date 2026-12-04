@@ -1376,7 +1376,7 @@ def warehouse_coverage():
         gis_cnt = conn.execute("SELECT COUNT(*) FROM ttht_tba_gis").fetchone()[0]
         pole_tbas = conn.execute("SELECT COUNT(DISTINCT ma_diem_do) FROM ttht_lv_poles").fetchone()[0]
         doxa_tbas = conn.execute("SELECT COUNT(DISTINCT ma_diem_do) FROM lv_customer_loads WHERE is_actual=1").fetchone()[0]
-        row_ls = conn.execute("SELECT v FROM app_settings WHERE k='ttht_last_sync'").fetchone()
+        row_ls = conn.execute("SELECT value_json FROM app_settings WHERE key='ttht_last_sync'").fetchone()
         ttht_last = row_ls[0] if row_ls else None
     except Exception:
         gis_cnt = pole_tbas = doxa_tbas = 0

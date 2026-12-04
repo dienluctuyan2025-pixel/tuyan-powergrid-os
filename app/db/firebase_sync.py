@@ -137,7 +137,7 @@ def fb_hydrate_sqlite(conn: Any) -> None:
         for k in ("ttht_cookie", "ttht_user_info"):
             if ttht_sess.get(k):
                 conn.execute(
-                    "INSERT INTO app_settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                    "INSERT INTO app_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
                     (k, ttht_sess[k]),
                 )
     conn.commit()
