@@ -472,17 +472,25 @@
       if (!pf || !pt) return;
       const isRecSpan = recEdgeSet.has(`${e.from}::${e.to}`);
       const inSplit = splitSet.has(e.to);
+      const isCutSpan = !isHeat && !showRecond && newOpt && e.to === newOpt.split_pole && !splitSet.has(e.from);
       let col = fdColors[e.feeder] || '#475569';
       let wt = 2.5;
+      let dash = null;
+      let op = 0.9;
       if (isHeat) {
         const vd = Number(e.vdrop_to_pct || 0);
         col = vd > 5.0 ? '#dc2626' : (vd > 3.0 ? '#f59e0b' : '#10b981');
         wt = vd > 5.0 ? 4.5 : 3;
+      } else if (isCutSpan) {
+        col = '#94a3b8';
+        wt = 2;
+        dash = '6,6';
+        op = 0.65;
       } else {
         col = isRecSpan ? '#ea580c' : (inSplit ? '#dc2626' : col);
         wt = isRecSpan ? 5 : (inSplit ? 4 : 2.5);
       }
-      L.polyline([[pf.lat, pf.lon], [pt.lat, pt.lon]], { color: col, weight: wt, opacity: 0.9 }).addTo(invState.mapLayers);
+      L.polyline([[pf.lat, pf.lon], [pt.lat, pt.lon]], { color: col, weight: wt, opacity: op, dashArray: dash }).addTo(invState.mapLayers);
     });
 
     Object.values(pmap).forEach(p => {
@@ -600,21 +608,42 @@
 
     const topoBox = document.getElementById('invTopoTreeBox');
     if (topoBox) {
-      const byFd = {};
-      (data.poles_detail || []).forEach(p => {
-        if (!p.feeder || p.feeder === 'TBA_TU') return;
-        (byFd[p.feeder] = byFd[p.feeder] || []).push(p);
+      const pInfo = Object.fromEntries((data.poles_detail || []).map(p => [p.so_cot, p]));
+      const childrenByFd = {};
+      const rootsByFd = {};
+      const allToByFd = {};
+      (data.edges || []).forEach(e => {
+        if (e.is_tie || !e.feeder) return;
+        (childrenByFd[e.feeder] = childrenByFd[e.feeder] || {});
+        (childrenByFd[e.feeder][e.from] = childrenByFd[e.feeder][e.from] || []).push(e);
+        (allToByFd[e.feeder] = allToByFd[e.feeder] || new Set()).add(e.to);
       });
-      const fdBlocks = Object.entries(byFd).sort((a, b) => a[0].localeCompare(b[0])).map(([fd, arr]) => {
-        const pills = arr.map(p => {
-          const bad = p.vdrop_pct > 5;
-          return `<button type="button" onclick="window.selectInvStation('${_esc(data.station.ma_diem_do)}', { ...(window._lastInvWhatIf || {}), split_pole: '${_esc(p.so_cot)}' })"
-            class="px-2 py-0.5 rounded border text-[10px] cursor-pointer ${bad ? 'bg-rose-50 border-rose-300 text-rose-700 font-bold' : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-blue-50'}"
-            title="Bấm để thử cắt tách cấy TBA từ cột ${ _esc(p.so_cot) }">
-            ${_esc(p.so_cot)} <span class="text-slate-400">(${_fmtNum(p.own_kva, 1)}kVA•${_fmtNum(p.vdrop_pct, 1)}%)</span>
-          </button>`;
-        }).join(' <span class="text-slate-300">→</span> ');
-        return `<div class="mb-2.5"><div class="text-[11px] font-bold text-[#164397] mb-1">Lộ ${_esc(fd)} (${arr.length} cột)</div><div class="flex flex-wrap items-center gap-1">${pills}</div></div>`;
+      (data.edges || []).forEach(e => {
+        if (e.is_tie || !e.feeder) return;
+        if (!allToByFd[e.feeder].has(e.from)) {
+          (rootsByFd[e.feeder] = rootsByFd[e.feeder] || new Set()).add(e.from);
+        }
+      });
+      const renderNode = (fd, poleId, depth, seen) => {
+        if (seen.has(poleId) || depth > 40) return '';
+        seen.add(poleId);
+        const p = pInfo[poleId] || { so_cot: poleId, own_kva: 0, vdrop_pct: 0 };
+        const bad = p.vdrop_pct > 5;
+        const ch = (childrenByFd[fd]?.[poleId] || []);
+        const subHtml = ch.map(e => renderNode(fd, e.to, depth + 1, seen)).join('');
+        return `<li class="relative pl-3 border-l border-slate-200 ml-1.5 my-0.5">
+          <button type="button" onclick="window.selectInvStation('${_esc(data.station.ma_diem_do)}', { ...(window._lastInvWhatIf || {}), split_pole: '${_esc(poleId)}' })"
+            class="px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${bad ? 'bg-rose-50 text-rose-700 font-bold border border-rose-200' : 'hover:bg-blue-50 text-slate-700'}">
+            <span class="font-mono font-bold">${_esc(poleId)}</span>
+            <span class="text-slate-400">(${_fmtNum(p.own_kva, 1)}kVA • ΔU=${_fmtNum(p.vdrop_pct, 1)}%)</span>
+          </button>
+          ${subHtml ? `<ul class="mt-0.5">${subHtml}</ul>` : ''}
+        </li>`;
+      };
+      const fdBlocks = Object.keys(rootsByFd).sort().map(fd => {
+        const seen = new Set();
+        const treeHtml = [...rootsByFd[fd]].map(r => renderNode(fd, r, 0, seen)).join('');
+        return `<div class="mb-3"><div class="text-[11px] font-bold text-[#164397] mb-1">🌳 Lộ ${_esc(fd)}</div><ul>${treeHtml}</ul></div>`;
       }).join('');
       topoBox.innerHTML = fdBlocks || '<div class="text-slate-400">Không có cây topo.</div>';
     }
