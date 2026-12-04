@@ -2361,10 +2361,12 @@
               <button type="button" onclick="setInvFilter('all')" data-invfilter="all" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border bg-white text-slate-700 border-slate-200">Tất cả</button>
               <span id="invFilterCount" class="ml-2 text-xs font-bold text-slate-500 num"></span>
             </div>
-            <div class="flex items-center gap-2">
-              <span class="hidden xl:inline-block px-2 py-1 rounded-md bg-blue-50 text-[#164397] text-[11px] font-semibold border border-blue-200">Cửa sổ chuẩn: 30 ngày gần nhất</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="invXtFilter" onchange="onInvXtFilter(this.value)" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
+                <option value="">Tất cả Xuất tuyến 22kV</option>
+              </select>
               <input type="text" oninput="onInvSearchInput(this.value)" placeholder="🔍 Tìm mã / tên TBA / XT..."
-                class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs w-52">
+                class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs w-48">
               <button id="btnInvExport" type="button" onclick="exportLvInvestmentExcel()"
                 class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer">📥 Xuất Excel Quy hoạch</button>
             </div>
@@ -2403,9 +2405,12 @@
             <div id="invEvalDetail" class="text-xs text-slate-500">Đang chờ chọn TBA...</div>
           </div>
           <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col">
-            <div class="flex items-center justify-between mb-2">
-              <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Bản đồ Topo 0.4kV &amp; Vị trí Cấy TBA mới</h3>
-              <span class="text-[10px] text-slate-400">Bấm trực tiếp lên cột để thử cắt tách</span>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Bản đồ Topo 0.4kV</h3>
+              <div class="flex items-center gap-1">
+                <button type="button" data-invmapmode="option" onclick="setInvMapMode('option')" class="px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer bg-[#164397] text-white">Phương án ĐT</button>
+                <button type="button" data-invmapmode="heatmap" onclick="setInvMapMode('heatmap')" class="px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer bg-slate-100 text-slate-700">Heatmap ΔU%</button>
+              </div>
             </div>
             <div id="invMapContainer" class="w-full h-[540px] rounded-xl border border-slate-200 bg-slate-100"></div>
           </div>
@@ -2419,6 +2424,17 @@
           <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Đường cong Dòng tiền Tích lũy 15 năm &amp; Điểm Hoàn vốn (Tr.đ)</h3>
             <div class="h-[220px]"><canvas id="invChartCashflow"></canvas></div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Bảng Dòng tiền Chi tiết 15 năm (Năm 0 → Năm 15) — Phương án đang chọn</h3>
+            <div id="invCashflowTableBox" class="max-h-[260px] overflow-y-auto text-xs text-slate-500">Chọn một TBA để xem bảng dòng tiền 15 năm.</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Sơ đồ Cây Phân nhánh Topo 0.4kV (Bấm vào cột để thử cắt tách)</h3>
+            <div id="invTopoTreeBox" class="max-h-[260px] overflow-y-auto text-xs text-slate-500">Chọn một TBA để xem sơ đồ cây các lộ.</div>
           </div>
         </div>
       </section>
