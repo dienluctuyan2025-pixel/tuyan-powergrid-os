@@ -780,11 +780,74 @@ function getSuperFilterState() {
   };
 }
 
+let activeVipPreset = '';
+const VIP_PRESETS = [
+  { key: 'overload', label: '🔥 Quá tải ≥100%', test: r => (r.i_pct || 0) >= 100 || String(r.danh_gia_smax || '').includes('Quá tải') },
+  { key: 'phase_swap', label: '🔄 Cần đảo pha', test: r => r.loai_mba !== '1 pha' && (r.i_pct || 0) >= 100 && (r.i_avg_pct || 0) < 100 },
+  { key: 'unb30', label: '⚡ Lệch pha >30%', test: r => r.loai_mba !== '1 pha' && (r.io_pct || 0) > 30 },
+  { key: 'near85', label: '📈 Đầy tải 85–100%', test: r => (r.i_pct || 0) >= 85 && (r.i_pct || 0) < 100 },
+  { key: 'low25', label: '📉 Non tải <25%', test: r => (r.mang_tai_pct || 0) > 0 && (r.mang_tai_pct || 0) < 25 },
+  { key: 'overq', label: '🔋 Dư bù', test: r => r.tinh_trang_cspk === 'Dư bù' },
+  { key: 'underq', label: '⚡ Thiếu bù', test: r => r.tinh_trang_cspk === 'Thiếu bù' },
+  { key: 'crit', label: '🔴 Nguy cấp SK<50', test: r => (r.health_score ?? 100) < 50 },
+  { key: 'dspm', label: '📡 DSPM', test: r => r.he_thong === 'DSPM' },
+  { key: 'rf', label: '🌐 RF', test: r => r.he_thong === 'RF' },
+];
+
+function toggleVipPreset(key) {
+  activeVipPreset = (activeVipPreset === key) ? '' : key;
+  resetPageAndRender();
+}
+
+function renderVipQuickFilterBar() {
+  const bar = document.getElementById('vipQuickFilterBar');
+  if (!bar) return;
+  bar.innerHTML = `<span class="text-[11px] font-bold text-slate-500 mr-0.5">⚡ Lọc nhanh:</span>` + VIP_PRESETS.map(p => {
+    const on = activeVipPreset === p.key;
+    const cls = on
+      ? 'bg-[#164397] text-white border-[#164397] shadow-sm font-bold'
+      : 'bg-white hover:bg-blue-50 text-slate-700 border-slate-300 font-medium';
+    return `<button type="button" onclick="toggleVipPreset('${p.key}')" class="px-2 py-0.5 rounded-full border text-[11px] transition cursor-pointer ${cls}">${p.label}</button>`;
+  }).join('');
+}
+
+function syncInlineTableControls() {
+  const fSearch = document.getElementById('fSearch');
+  const fSearchIn = document.getElementById('fSearchInline');
+  const clr = document.getElementById('fSearchInlineClear');
+  if (fSearch && fSearchIn && fSearchIn.value !== fSearch.value) fSearchIn.value = fSearch.value;
+  if (clr && fSearchIn) clr.classList.toggle('hidden', !fSearchIn.value);
+
+  const fXt = document.getElementById('fXt');
+  const fXtIn = document.getElementById('fXtInline');
+  if (fXt && fXtIn) {
+    if (fXtIn.innerHTML !== fXt.innerHTML) fXtIn.innerHTML = fXt.innerHTML;
+    fXtIn.value = fXt.value;
+  }
+  const fSt = document.getElementById('fStatus');
+  const fStIn = document.getElementById('fStatusInline');
+  if (fSt && fStIn) {
+    if (fStIn.innerHTML !== fSt.innerHTML) fStIn.innerHTML = fSt.innerHTML;
+    fStIn.value = fSt.value;
+  }
+  const resetBtn = document.getElementById('tableResetBtn');
+  if (resetBtn) {
+    const cnt = [fSearch?.value, fXt?.value, fSt?.value, activeVipPreset].filter(Boolean).length;
+    resetBtn.classList.toggle('hidden', cnt === 0);
+    resetBtn.textContent = `↺ Đặt lại (${cnt})`;
+  }
+}
+
 function resetSuperFilters(autoRender = true) {
+  activeVipPreset = '';
   SF_ALL_IDS.forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
+  const fSearchIn = document.getElementById('fSearchInline');
+  if (fSearchIn) fSearchIn.value = '';
+  const clr = document.getElementById('fSearchInlineClear');
+  if (clr) clr.classList.add('hidden');
   const badXt = document.getElementById('fBadXtOnly');
   if (badXt) badXt.checked = false;
   const ts = document.getElementById('fTaiSan');
@@ -1225,11 +1288,31 @@ function renderTbaView() {
     const v = currentTab === 'overview' ? r.danh_gia_smax : currentTab === 'overload' ? r.qua_tai_cuon_day : currentTab === 'voltage' ? r.danh_gia_u : currentTab === 'unbalance' ? r.danh_gia_mcb : r.tinh_trang_cspk;
     return v === st;
   });
+  if (activeVipPreset) {
+    const presetObj = VIP_PRESETS.find(p => p.key === activeVipPreset);
+    if (presetObj) rows = rows.filter(presetObj.test);
+  }
+  syncInlineTableControls();
+  renderVipQuickFilterBar();
   lastFilteredTbaRows = rows;
   if (typeof updateSmartSearchBadge === 'function') updateSmartSearchBadge('fSearch', rows.length, baseRows.length);
   const hl = (v) => (typeof highlightMatch === 'function') ? highlightMatch(v ?? '—', qParsed || qRaw) : (v ?? '—');
 
+  const qNormSort = (qRaw || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+  const relScore = (r) => {
+    if (!qNormSort) return 0;
+    const nm = String(r.ten_dstb || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+    const mp = String(r.tba_xt || '').toLowerCase();
+    const md = String(r.ma_diem_do || '').toLowerCase();
+    if (nm === qNormSort || mp === qNormSort || md === qNormSort) return 3;
+    if (nm.includes(qNormSort)) return 2;
+    return 1;
+  };
   rows.sort((a, b) => {
+    if (qNormSort) {
+      const ra = relScore(a), rb = relScore(b);
+      if (ra !== rb) return rb - ra;
+    }
     const fallback = sortAsc ? 1e15 : -1e15;
     const va = a[sortKey] ?? fallback, vb = b[sortKey] ?? fallback;
     if (typeof va === 'number' && typeof vb === 'number') return sortAsc ? va - vb : vb - va;
