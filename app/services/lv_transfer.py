@@ -64,6 +64,8 @@ def _get_pole_feeders(so_cot: str) -> Set[str]:
         if tail in ("A", "B", "C", "D"):
             return {tail}
     core = s.lstrip("R") if (s.startswith("R") and len(s.lstrip("R")) >= 1 and s.lstrip("R")[0] in "ABCD") else s
+    if len(core) >= 3 and len(set(core[:3])) == 3 and all(c in "ABCD" for c in core[:3]):
+        return {core[0], core[1], core[2]}
     if len(core) >= 2 and core[:2] in SHARED_PREFIXES:
         return {core[0], core[1]}
     if core and core[0] in "ABCD":
@@ -79,7 +81,7 @@ def _extract_feeder_name(so_cot: str) -> str:
     fset = _get_pole_feeders(s)
     if len(fset) == 1:
         return next(iter(fset))
-    if len(fset) == 2:
+    if len(fset) >= 2:
         core = s.lstrip("R") if (s.startswith("R") and len(s.lstrip("R")) >= 1) else s
         return core[0]
     m = re.match(r"^([A-Z]+)\d", s)
