@@ -376,6 +376,35 @@
           <span data-tip="Tỷ suất hoàn vốn nội tại (%). IRR &gt; 5,26% là đạt chuẩn.">IRR: <b class="num">${_fmtNum(fin.irr_pct, 2)}%</b></span>
           <span data-tip="Số năm thu hồi vốn đầu tư (Thv ≤ 15 năm là hoàn vốn trong vòng đời dự án).">Hoàn vốn (Thv): <b class="num">${fin.payback_years != null ? _fmtNum(fin.payback_years, 2) + ' năm' : '>15 năm'}</b></span>
         </div>
+        ${(opt.reconductor_spans && opt.reconductor_spans.length) ? `<details ${isActive ? 'open' : ''} onclick="event.stopPropagation()" class="mt-2 rounded-lg border border-orange-200 bg-orange-50/40 p-2">
+          <summary class="cursor-pointer text-[11px] font-bold text-orange-800">📋 Bảng Khối lượng Thiết kế từng Khoảng cột (${opt.reconductor_spans.length} khoảng • ${_fmtNum(opt.reconductor_km, 3)} km)</summary>
+          <div class="mt-2 max-h-[210px] overflow-y-auto overflow-x-auto rounded border border-orange-200 bg-white">
+            <table class="w-full text-[10px] text-left">
+              <thead class="bg-orange-50 text-orange-900 sticky top-0 uppercase">
+                <tr>
+                  <th class="px-1.5 py-1">Lộ</th>
+                  <th class="px-1.5 py-1">Khoảng cột</th>
+                  <th class="px-1.5 py-1 text-right">Dài</th>
+                  <th class="px-1.5 py-1">Dây cũ → Mới</th>
+                  <th class="px-1.5 py-1">Biện pháp thiết kế</th>
+                  <th class="px-1.5 py-1 text-right">I (A)</th>
+                  <th class="px-1.5 py-1 text-right">ΔU (%)</th>
+                  <th class="px-1.5 py-1 text-right">TMĐT</th>
+                </tr>
+              </thead>
+              <tbody>${opt.reconductor_spans.map(sp => `<tr class="border-t border-slate-100">
+                <td class="px-1.5 py-1 font-bold text-[#164397]">${_esc(sp.feeder)}</td>
+                <td class="px-1.5 py-1 font-mono">${_esc(sp.from)} → ${_esc(sp.to)}</td>
+                <td class="px-1.5 py-1 text-right num">${_fmtNum(sp.length_m, 0)}m</td>
+                <td class="px-1.5 py-1">${_esc(sp.old_wire)} → <b class="text-orange-700">${_esc(sp.new_wire)}</b></td>
+                <td class="px-1.5 py-1">${_esc(sp.method)}</td>
+                <td class="px-1.5 py-1 text-right num">${_fmtNum(sp.i_amp, 1)}</td>
+                <td class="px-1.5 py-1 text-right num">${_fmtNum(sp.vdrop_before_pct, 2)}→<b>${_fmtNum(sp.vdrop_after_pct, 2)}</b></td>
+                <td class="px-1.5 py-1 text-right num">${_fmtNum(sp.capex_tr, 1)}</td>
+              </tr>`).join('')}</tbody>
+            </table>
+          </div>
+        </details>` : ''}
       </div>`;
     }).join('');
 
