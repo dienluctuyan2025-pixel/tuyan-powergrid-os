@@ -893,6 +893,7 @@ def _build_lv_tree_and_bfs(
     k_kcb: float = 1.0,
     vdrop_cal_kva: float = 0.0,
     station_sdm_kva: float = 0.0,
+    extra_span_overrides: Optional[Dict[Tuple[str, str], str]] = None,
 ) -> Dict[str, Any]:
     """Construct feeder radial trees, run Auto-Scale Load Calibration & iterative BFS (50°C)."""
     sdm_val = float(station_sdm_kva or 0.0)
@@ -1232,6 +1233,7 @@ def _build_lv_tree_and_bfs(
             explicit_feeder_wires=explicit_feeder_wires,
             default_trunk_wire=default_trunk_wire,
             default_branch_wire=default_branch_wire,
+            extra_span_overrides=extra_span_overrides,
         )
         span_wire_meta = resolved_cond.get("span_wire_map", {})
         for fd in all_feeders:
@@ -1516,8 +1518,8 @@ def analyze_lv_transfer(
     feeder_wires: Optional[Dict[str, str]] = None,
     start_date: str = "",
     end_date: str = "",
+    extra_span_overrides: Optional[Dict[Tuple[str, str], str]] = None,
 ) -> Dict[str, Any]:
-    """Compute topology-aware LV load relief or 100% emergency restoration plan for one TBA."""
     code = (ma_diem_do or "").strip()
     if not code:
         raise ValueError("Thiếu mã điểm đo TBA")
@@ -1832,6 +1834,7 @@ def analyze_lv_transfer(
                 conn=conn_tree, ma_diem_do=code, ttht_ma_tram=ttht_ma_tram_a,
                 explicit_feeder_wires=feeder_wires, default_trunk_wire=wire_type, default_branch_wire=branch_wire,
                 k_kcb=k_kcb_a, vdrop_cal_kva=s_a_p95,
+                extra_span_overrides=extra_span_overrides,
             )
         finally:
             conn_tree.close()
@@ -4562,6 +4565,7 @@ def evaluate_lv_scenario_detail(
     feeder_wires: Optional[Dict[str, str]] = None,
     start_date: str = "",
     end_date: str = "",
+    extra_span_overrides: Optional[Dict[Tuple[str, str], str]] = None,
 ) -> Dict[str, Any]:
     """Return full Before -> After per-span & per-customer audit detail for a selected scenario."""
     plan = analyze_lv_transfer(
@@ -4574,6 +4578,7 @@ def evaluate_lv_scenario_detail(
         feeder_wires=feeder_wires,
         start_date=start_date,
         end_date=end_date,
+        extra_span_overrides=extra_span_overrides,
     )
     scenarios = plan.get("all_scenarios") or []
     selected_sc: Optional[Dict[str, Any]] = None
@@ -4618,6 +4623,7 @@ def evaluate_lv_scenario_detail(
             explicit_feeder_wires=feeder_wires, ma_diem_do=code, ttht_ma_tram=code, conn=conn,
             vdrop_cal_kva=float(st_a.get("typical_kva") or st_a["cur_kva"]),
             k_kcb=k_kcb_a,
+            extra_span_overrides=extra_span_overrides,
         )
         bfs_ctx_a = tree_a.get("_bfs_ctx") or {}
         a_aft_kva_det = max(0.0, float(st_a["cur_kva"]) - sum(float(cx.get("transfer_kva") or 0.0) for cx in cuts_list))
