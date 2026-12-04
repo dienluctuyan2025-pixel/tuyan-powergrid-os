@@ -1,0 +1,792 @@
+"""0.4 kV Distribution Network Investment Planning & Financial Appraisal Engine (ĐTXD 2028+).
+
+Combines real Doxa2 telemetry, TTHT 0.4 kV topology, complex BFS (`lv_transfer.py`),
+and EVNCPC techno-economic appraisal (Suất đầu tư + 15-year NPV / B/C / FIRR / Thv).
+"""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict, deque
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from app.db.database import get_conn
+from app.services.capacity_planner import _lookup_spec as _mba_lookup_spec
+from app.services.lv_conductor_resolver import CONDUCTOR_SPECS
+from app.services.lv_transfer import (
+    DEFAULT_VT12_RATIOS,
+    VT12_SLOTS,
+    _build_lv_tree_and_bfs,
+    _calc_mba_vroot_pu,
+    _calc_vt12_annual_kwh,
+    _format_tba_display_name,
+    _load_station_1p_map,
+    _load_station_cosphi,
+    _load_station_cutoff_dates,
+    _load_station_imbalance,
+    _load_station_p95_peak,
+    _load_station_peaks,
+    _load_vt12_ratios,
+    _resolve_rolling_30d_window,
+    _run_radial_bfs,
+)
+from app.services.ttht_sync import haversine_km
+
+# Reference unit costs calibrated from CÔNG TRÌNH MẪU 1..5 (TAP 3.pdf) & v17.xlsx (million VND, pre-VAT/incl. indirects)
+INVESTMENT_UNIT_COSTS: Dict[str, Any] = {
+    "new_tba_base_tr": {100: 360.0, 160: 430.0, 250: 520.0, 400: 680.0, 630: 880.0},
+    "upgrade_mba_tr": {100: 185.0, 160: 245.0, 250: 315.0, 400: 440.0, 630: 590.0},
+    "mv_new_per_km_tr": 620.0,       # 22kV overhead spur to new TBA
+    "lv_new_per_km_tr": 480.0,       # 0.4kV XDM ABC
+    "lv_recond_per_km_tr": 290.0,    # 0.4kV reconductoring / 2nd circuit
+    "indirect_factor": 1.21,         # GPMB + QLDA + TV + Khác + Dự phòng (~21% per Mẫu 1..2)
+    "om_rate": 0.02,                 # Annual O&M = 2.0% of CAPEX (Mẫu 2 Phụ lục IV)
+    "discount_rate": 0.0526,         # ~5.26%/yr real discount rate (Mẫu 2 Phụ lục IV)
+    "project_life_years": 15,        # 15-year horizon (1 construction + 14 operating years)
+    "buy_price_vnd_kwh": 1684.0,     # EVNCPC wholesale purchase price (Mẫu 2)
+    "sell_price_vnd_kwh": 2206.0,    # EVNCPC retail avg price (Mẫu 2)
+    "price_esc_buy": 0.0245,         # Annual escalation of buy price
+    "price_esc_sell": 0.0495,        # Annual escalation of sell price
+    "load_growth_rate": 0.05,        # Annual load growth (~5%/yr -> 2029 horizon)
+}
+
+
+def compute_feeder_radii_and_lengths(
+    tree: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Compute exact path-along-poles electrical radius (m) per feeder and deduplicated physical LV length (km)."""
+    ctx = tree.get("_bfs_ctx") or {}
+    orders = ctx.get("orders") or {}
+    span_km_map = ctx.get("span_km_map") or {}
+    pole_map = tree.get("pole_map") or {}
+
+    feeder_radii_m: Dict[str, float] = {}
+    feeder_furthest_pole: Dict[str, str] = {}
+    seen_phys_edges: Set[Tuple[str, str]] = set()
+    total_lv_km = 0.0
+
+    for fd, order in orders.items():
+        if fd == "TBA_TU":
+            continue
+        dist_m_by_pole: Dict[str, float] = {}
+        max_r = 0.0
+        far_pole = ""
+        for cur, par, _ in order:
+            l_km = float(span_km_map.get((fd, cur), span_km_map.get(cur, 0.04)))
+            if par and par in dist_m_by_pole:
+                d_cur = dist_m_by_pole[par] + l_km * 1000.0
+            else:
+                d_cur = l_km * 1000.0
+            dist_m_by_pole[cur] = d_cur
+            if d_cur > max_r:
+                max_r = d_cur
+                far_pole = cur
+            if par and par in pole_map and cur in pole_map:
+                ek = tuple(sorted((par, cur)))
+                if ek not in seen_phys_edges:
+                    seen_phys_edges.add(ek)
+                    total_lv_km += l_km
+        if order:
+            feeder_radii_m[fd] = round(max_r, 0)
+            feeder_furthest_pole[fd] = far_pole
+
+    ordered_radii = [feeder_radii_m[k] for k in sorted(feeder_radii_m.keys())]
+    return {
+        "feeder_radii_m": feeder_radii_m,
+        "radii_list_m": ordered_radii,
+        "feeder_furthest_pole": feeder_furthest_pole,
+        "max_radius_m": max(ordered_radii, default=0.0),
+        "total_lv_km": round(total_lv_km, 3),
+    }
+
+
+def load_annual_energy_metrics(
+    conn: Any,
+    code: str,
+    sdm_kva: float,
+    start_date: str = "",
+    end_date: str = "",
+) -> Dict[str, Any]:
+    """Compute real annualized TBA metered input (kWh/yr) & customer billed kWh/yr from Doxa2."""
+    cust_kwh_period = 0.0
+    cust_count = 0
+    cust_3p_count = 0
+    eff_sd, eff_ed = start_date, end_date
+    period_days = 30
+
+    rc = conn.execute(
+        "SELECT COUNT(*) AS cnt, "
+        "SUM(CASE WHEN COALESCE(is_actual,1)=1 THEN COALESCE(kwh_period,0) ELSE 0 END) AS ck_act, "
+        "MIN(NULLIF(start_date,'')) AS c_sd, MAX(NULLIF(end_date,'')) AS c_ed "
+        "FROM lv_customer_loads WHERE ma_diem_do=?",
+        (code,),
+    ).fetchone()
+    if rc:
+        cust_count = int(rc["cnt"] or 0)
+        cust_kwh_period = float(rc["ck_act"] or 0.0)
+        if rc["c_sd"] and rc["c_ed"]:
+            eff_sd, eff_ed = str(rc["c_sd"])[:10], str(rc["c_ed"])[:10]
+            try:
+                d0 = datetime.strptime(eff_sd, "%Y-%m-%d")
+                d1 = datetime.strptime(eff_ed, "%Y-%m-%d")
+                period_days = max(1, (d1 - d0).days + 1)
+            except Exception:
+                period_days = 30
+
+    r_ttht_c = conn.execute(
+        "SELECT COUNT(*) AS cnt, SUM(CASE WHEN COALESCE(so_pha,1)=3 THEN 1 ELSE 0 END) AS c3 "
+        "FROM ttht_lv_customers WHERE ma_diem_do=?",
+        (code,),
+    ).fetchone()
+    if r_ttht_c and int(r_ttht_c["cnt"] or 0) > cust_count:
+        cust_count = int(r_ttht_c["cnt"] or 0)
+    if r_ttht_c:
+        cust_3p_count = int(r_ttht_c["c3"] or 0)
+
+    where = "WHERE ma_diem_do=?"
+    params: List[Any] = [code]
+    if eff_sd and eff_ed:
+        where += " AND stat_date>=? AND stat_date<=?"
+        params.extend([eff_sd, eff_ed])
+    rows_pg = conn.execute(
+        f"SELECT COALESCE(p_giao,0) AS pg, COALESCE(s_max,0) AS sm FROM tba_daily_stats {where}",
+        tuple(params),
+    ).fetchall()
+    days_tba = len(rows_pg)
+    tba_kwh_period = 0.0
+    if days_tba > 0:
+        pg_vals = [float(x["pg"] or 0.0) for x in rows_pg]
+        pos_vals = sorted(v for v in pg_vals if v > 0)
+        med_pg = pos_vals[len(pos_vals) // 2] if pos_vals else 0.0
+        valid_pg = []
+        for x in rows_pg:
+            pg_v = float(x["pg"] or 0.0)
+            sm_v = float(x["sm"] or 0.0)
+            phys_cap = max(sm_v, sdm_kva, 20.0) * 24.5
+            if pg_v <= 0 or pg_v > phys_cap or (med_pg > 10.0 and pg_v > med_pg * 6.0):
+                continue
+            valid_pg.append(pg_v)
+        if valid_pg:
+            tba_kwh_period = (sum(valid_pg) / len(valid_pg)) * period_days
+
+    ann_factor = 365.0 / float(max(1, period_days))
+    tba_kwh_yr = round(tba_kwh_period * ann_factor, 0)
+    cust_kwh_yr = round(cust_kwh_period * ann_factor, 0)
+    loss_kwh_yr = round(tba_kwh_yr - cust_kwh_yr, 0) if (tba_kwh_yr > 0 and cust_kwh_yr > 0) else 0.0
+    loss_pct = round((loss_kwh_yr / tba_kwh_yr) * 100.0, 2) if (tba_kwh_yr > 0 and cust_kwh_yr > 0) else 0.0
+    return {
+        "period_days": period_days,
+        "tba_kwh_yr": tba_kwh_yr,
+        "cust_kwh_yr": cust_kwh_yr,
+        "loss_kwh_yr": loss_kwh_yr,
+        "loss_pct": loss_pct,
+        "cust_count": cust_count,
+        "cust_3p_count": cust_3p_count,
+        "has_energy_closure": bool(tba_kwh_yr > 0 and cust_kwh_yr > 0 and 0.0 <= loss_pct <= 25.0),
+    }
+
+
+def calc_financial_metrics(
+    capex_tr: float,
+    saved_loss_kwh_yr: float,
+    extra_sales_kwh_yr: float = 0.0,
+    reliability_benefit_tr_yr: float = 0.0,
+    params: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Compute 15-year NPV (Tr.đ), B/C ratio, FIRR (%), and Payback period (years) per Mẫu 2 TAP 3."""
+    p = {**INVESTMENT_UNIT_COSTS, **(params or {})}
+    capex = max(0.0, float(capex_tr or 0.0))
+    if capex <= 0:
+        return {"npv_tr": 0.0, "bc_ratio": 0.0, "irr_pct": 0.0, "payback_years": 0.0, "is_feasible": False}
+
+    n_yrs = int(p.get("project_life_years", 15))
+    r_disc = float(p.get("discount_rate", 0.0526))
+    om_tr = capex * float(p.get("om_rate", 0.02))
+    p_buy0 = float(p.get("buy_price_vnd_kwh", 1684.0))
+    p_sell0 = float(p.get("sell_price_vnd_kwh", 2206.0))
+    esc_buy = float(p.get("price_esc_buy", 0.0245))
+    esc_sell = float(p.get("price_esc_sell", 0.0495))
+
+    cashflows: List[float] = [-capex]
+    pv_benefit = 0.0
+    pv_cost = capex
+    cum_cf = -capex
+    payback_yr: Optional[float] = None
+
+    for t in range(1, n_yrs):
+        p_buy_t = p_buy0 * ((1.0 + esc_buy) ** t)
+        p_sell_t = p_sell0 * ((1.0 + esc_sell) ** t)
+        # Saved grid loss directly reduces purchased wholesale energy (or frees kWh to sell at retail margin)
+        loss_ben_tr = (max(0.0, saved_loss_kwh_yr) * p_buy_t) / 1e6
+        sales_margin_tr = (max(0.0, extra_sales_kwh_yr) * max(0.0, p_sell_t - p_buy_t)) / 1e6
+        ben_t = loss_ben_tr + sales_margin_tr + float(reliability_benefit_tr_yr or 0.0)
+        cost_t = om_tr
+        net_t = ben_t - cost_t
+        cashflows.append(net_t)
+
+        disc = (1.0 + r_disc) ** t
+        pv_benefit += ben_t / disc
+        pv_cost += cost_t / disc
+
+        prev_cum = cum_cf
+        cum_cf += net_t
+        if payback_yr is None and cum_cf >= 0 and net_t > 0:
+            payback_yr = (t - 1) + abs(prev_cum) / net_t
+
+    npv_tr = pv_benefit - pv_cost
+    bc_ratio = (pv_benefit / pv_cost) if pv_cost > 0 else 0.0
+
+    # Bisection for IRR in [-0.50, 2.00]
+    def _npv_at(rate: float) -> float:
+        return sum(cf / ((1.0 + rate) ** idx) for idx, cf in enumerate(cashflows))
+
+    irr_pct = 0.0
+    if _npv_at(0.0) > 0:
+        lo, hi = 0.0, 2.0
+        for _ in range(48):
+            mid = 0.5 * (lo + hi)
+            if _npv_at(mid) > 0:
+                lo = mid
+            else:
+                hi = mid
+        irr_pct = round(0.5 * (lo + hi) * 100.0, 2)
+
+    return {
+        "npv_tr": round(npv_tr, 2),
+        "bc_ratio": round(bc_ratio, 2),
+        "irr_pct": irr_pct,
+        "payback_years": round(payback_yr, 2) if payback_yr is not None else None,
+        "pv_benefit_tr": round(pv_benefit, 2),
+        "pv_cost_tr": round(pv_cost, 2),
+        "is_feasible": bool(npv_tr > 0 and bc_ratio > 1.0),
+    }
+
+
+def _select_standard_mba_size(req_kva: float, is_1p: bool = False) -> int:
+    """Pick smallest standard EVNCPC distribution transformer keeping target <= 75% loading."""
+    sizes = (25, 50) if is_1p else (100, 160, 250, 400, 630)
+    for sz in sizes:
+        if req_kva <= 0.75 * sz:
+            return sz
+    return sizes[-1]
+
+
+def screen_all_stations_for_investment(
+    load_limit_pct: float = 80.0,
+    radius_limit_m: float = 600.0,
+    vdrop_limit_pct: float = 5.0,
+) -> Dict[str, Any]:
+    """Screen all active public substations against 2-Gui-DV engineering & TTĐN thresholds."""
+    conn = get_conn()
+    try:
+        eff_sd, eff_ed = _resolve_rolling_30d_window(conn)
+        cutoffs = _load_station_cutoff_dates(conn)
+        peaks = _load_station_peaks(conn, eff_sd, eff_ed, cutoff_dates=cutoffs)
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT m.ma_diem_do, m.ten_tba, m.xt, m.sdm, g.lat, g.lon, g.ttht_ma_tram, g.so_cot, g.ttht_ten_tram "
+                "FROM master_tba m LEFT JOIN ttht_tba_gis g ON g.ma_diem_do=m.ma_diem_do "
+                "WHERE m.status='active' AND m.tai_san='Ngành điện' AND COALESCE(m.doi_tuong,'SPUBLIC')!='SPRIVATE'"
+            ).fetchall()
+        ]
+        sdm_map = {r["ma_diem_do"]: float(r["sdm"] or 0.0) for r in rows}
+        is1p_map = _load_station_1p_map(conn, sdm_map)
+
+        poles_by_st: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for r in conn.execute("SELECT ma_diem_do, so_cot, feeder, lat, lon, lk_prev, lk_next FROM ttht_lv_poles").fetchall():
+            poles_by_st[r["ma_diem_do"]].append(dict(r))
+        loads_by_st: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
+        for r in conn.execute("SELECT * FROM ttht_lv_pole_loads").fetchall():
+            loads_by_st[r["ma_diem_do"]][r["so_cot"]] = dict(r)
+
+        items: List[Dict[str, Any]] = []
+        summary = {"total_active": len(rows), "with_lv_grid": 0, "overloaded": 0, "radius_violation": 0, "vdrop_violation": 0, "high_loss": 0, "needs_investment": 0}
+
+        for st in rows:
+            c = st["ma_diem_do"]
+            sdm = float(st["sdm"] or 0.0)
+            if sdm <= 0:
+                continue
+            s_max = float(peaks.get(c, 0.0))
+            is_1p = is1p_map.get(c, False)
+            sd_c = eff_sd
+            if cutoffs.get(c) and cutoffs[c] > sd_c:
+                sd_c = cutoffs[c]
+            cosphi = _load_station_cosphi(conn, c, sd_c, eff_ed)
+            p_max_kw = round(s_max * cosphi, 1)
+            load_pct = round((s_max / sdm) * 100.0, 1) if sdm > 0 else 0.0
+
+            k_kcb, _ = _load_station_imbalance(conn, c, sd_c, eff_ed)
+            if is_1p:
+                k_kcb = 1.0
+            energy = load_annual_energy_metrics(conn, c, sdm, sd_c, eff_ed)
+
+            poles = poles_by_st.get(c) or []
+            max_rad_m = 0.0
+            feeder_radii_m: Dict[str, float] = {}
+            total_lv_km = 0.0
+            max_vdrop = 0.0
+            loss_kw = 0.0
+            bfs_loss_yr = 0.0
+
+            if poles and s_max > 0:
+                summary["with_lv_grid"] += 1
+                p95 = _load_station_p95_peak(conn, c, sd_c, eff_ed) or s_max
+                vt12 = _load_vt12_ratios(conn, c, sd_c, eff_ed, ref_peak_kva=s_max)
+                tree = _build_lv_tree_and_bfs(
+                    poles, loads_by_st.get(c, {}), s_max, st["lat"], st["lon"],
+                    CONDUCTOR_SPECS["ABC70"], cosfi=cosphi, branch_spec=CONDUCTOR_SPECS["ABC50"],
+                    conn=conn, ma_diem_do=c, ttht_ma_tram=st["ttht_ma_tram"] or "",
+                    k_kcb=k_kcb, vdrop_cal_kva=p95, station_sdm_kva=sdm,
+                    is_single_phase_station=is_1p,
+                )
+                geom = compute_feeder_radii_and_lengths(tree)
+                max_rad_m = geom["max_radius_m"]
+                feeder_radii_m = geom["feeder_radii_m"]
+                total_lv_km = geom["total_lv_km"]
+                max_vdrop = float(tree.get("max_vdrop_before_pct") or 0.0)
+                loss_kw = float(tree.get("total_loss_before_kw") or 0.0)
+                _, dpk, _ = _mba_lookup_spec(sdm)
+                mba_cu_kw = dpk * ((s_max / sdm) ** 2)
+                bfs_loss_yr = _calc_vt12_annual_kwh(loss_kw + mba_cu_kw, vt12)
+
+            ov_flag = load_pct >= load_limit_pct
+            rad_flag = max_rad_m > radius_limit_m
+            vd_flag = max_vdrop > vdrop_limit_pct
+            l_pct = energy["loss_pct"] if energy["has_energy_closure"] else (
+                round((bfs_loss_yr / energy["tba_kwh_yr"]) * 100.0, 2) if energy["tba_kwh_yr"] > 0 else 0.0
+            )
+            l_kwh = energy["loss_kwh_yr"] if energy["has_energy_closure"] else round(bfs_loss_yr, 0)
+            hl_flag = bool(
+                (l_pct >= 5.0 and l_kwh >= 10000.0)
+                or (l_pct >= 3.5 and l_kwh >= 20000.0)
+                or (l_pct >= 3.0 and l_kwh >= 30000.0)
+            )
+            if ov_flag:
+                summary["overloaded"] += 1
+            if rad_flag:
+                summary["radius_violation"] += 1
+            if vd_flag:
+                summary["vdrop_violation"] += 1
+            if hl_flag:
+                summary["high_loss"] += 1
+
+            if ov_flag and (rad_flag or vd_flag):
+                rec = "Cấy mới TBA"
+            elif rad_flag or (vd_flag and load_pct < 75.0):
+                rec = "Cấy mới TBA" if max_rad_m > radius_limit_m * 1.1 else "Nâng tiết diện / Kéo mạch 2"
+            elif ov_flag:
+                rec = "San tải / Cấy TBA"
+            elif hl_flag:
+                rec = "Nâng tiết diện / Giảm TTĐN"
+            else:
+                rec = "Bình thường"
+
+            if ov_flag or rad_flag or vd_flag or hl_flag:
+                summary["needs_investment"] += 1
+
+            prio_score = (
+                (40.0 if load_pct >= 100.0 else (20.0 if ov_flag else 0.0))
+                + min(30.0, max(0.0, (max_rad_m - 400.0) / 25.0))
+                + min(25.0, max(0.0, (max_vdrop - 4.0) * 3.0))
+                + (20.0 if hl_flag else 0.0)
+            )
+
+            items.append({
+                "ma_diem_do": c,
+                "ten_tba": _format_tba_display_name(st["ten_tba"] or c, st),
+                "xt": st["xt"] or "",
+                "sdm_kva": sdm,
+                "is_1p": is_1p,
+                "s_max_kva": round(s_max, 1),
+                "p_max_kw": p_max_kw,
+                "cosphi": cosphi,
+                "load_pct": load_pct,
+                "pole_count": len(poles),
+                "total_lv_km": total_lv_km,
+                "max_radius_m": max_rad_m,
+                "feeder_radii_m": feeder_radii_m,
+                "max_vdrop_pct": round(max_vdrop, 2),
+                "loss_kw": round(loss_kw, 3),
+                "bfs_loss_kwh_yr": round(bfs_loss_yr, 0),
+                "cust_count": energy["cust_count"],
+                "tba_kwh_yr": energy["tba_kwh_yr"],
+                "cust_kwh_yr": energy["cust_kwh_yr"],
+                "loss_kwh_yr": l_kwh,
+                "loss_pct": l_pct,
+                "flags": {
+                    "overloaded": ov_flag,
+                    "radius": rad_flag,
+                    "vdrop": vd_flag,
+                    "high_loss": hl_flag,
+                },
+                "recommended_action": rec,
+                "priority_score": round(prio_score, 1),
+            })
+
+        items.sort(key=lambda x: (-x["priority_score"], -x["load_pct"], -x["max_radius_m"]))
+        return {"summary": summary, "stations": items}
+    finally:
+        conn.close()
+
+
+def evaluate_tba_investment(
+    ma_diem_do: str,
+    new_tba_kva: Optional[int] = None,
+    split_pole: Optional[str] = None,
+    reconductor_wire: str = "ABC95_70",
+    financial_params: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Run full Before/After BFS simulation + NPV/B/C/IRR/Thv appraisal for a target substation."""
+    code = (ma_diem_do or "").strip()
+    if not code:
+        raise ValueError("Thiếu mã điểm đo TBA")
+
+    conn = get_conn()
+    try:
+        st_row = conn.execute(
+            "SELECT m.*, g.lat, g.lon, g.ttht_ma_tram, g.so_cot, g.ttht_ten_tram "
+            "FROM master_tba m LEFT JOIN ttht_tba_gis g ON g.ma_diem_do=m.ma_diem_do "
+            "WHERE m.ma_diem_do=? AND m.status='active'",
+            (code,),
+        ).fetchone()
+        if not st_row:
+            raise ValueError(f"Không tìm thấy trạm {code}")
+        st = dict(st_row)
+        sdm = float(st.get("sdm") or 0.0)
+
+        eff_sd, eff_ed = _resolve_rolling_30d_window(conn)
+        cutoffs = _load_station_cutoff_dates(conn)
+        sd_c = eff_sd
+        if cutoffs.get(code) and cutoffs[code] > sd_c:
+            sd_c = cutoffs[code]
+        peaks = _load_station_peaks(conn, eff_sd, eff_ed, cutoff_dates=cutoffs)
+        s_max = float(peaks.get(code, 0.0))
+        cosphi = _load_station_cosphi(conn, code, sd_c, eff_ed)
+        k_kcb, kpw = _load_station_imbalance(conn, code, sd_c, eff_ed)
+        is_1p = _load_station_1p_map(conn, {code: sdm}).get(code, False)
+        if is_1p:
+            k_kcb, kpw = 1.0, 1.0
+        p95 = _load_station_p95_peak(conn, code, sd_c, eff_ed) or s_max
+        vt12 = _load_vt12_ratios(conn, code, sd_c, eff_ed, ref_peak_kva=s_max)
+        energy = load_annual_energy_metrics(conn, code, sdm, sd_c, eff_ed)
+
+        poles = [dict(r) for r in conn.execute("SELECT * FROM ttht_lv_poles WHERE ma_diem_do=?", (code,)).fetchall()]
+        loads = {r["so_cot"]: dict(r) for r in conn.execute("SELECT * FROM ttht_lv_pole_loads WHERE ma_diem_do=?", (code,)).fetchall()}
+        if not poles:
+            raise ValueError(f"Trạm {code} chưa có dữ liệu lưới cột 0.4kV để mô phỏng")
+
+        tree = _build_lv_tree_and_bfs(
+            poles, loads, s_max, st.get("lat"), st.get("lon"),
+            CONDUCTOR_SPECS["ABC70"], cosfi=cosphi, branch_spec=CONDUCTOR_SPECS["ABC50"],
+            conn=conn, ma_diem_do=code, ttht_ma_tram=st.get("ttht_ma_tram") or "",
+            k_kcb=k_kcb, vdrop_cal_kva=p95, station_sdm_kva=sdm,
+            is_single_phase_station=is_1p,
+        )
+    finally:
+        conn.close()
+
+    ctx = tree["_bfs_ctx"]
+    pmap = tree["pole_map"]
+    geom_bef = compute_feeder_radii_and_lengths(tree)
+    loss_grid_bef = float(tree["total_loss_before_kw"])
+    vdrop_bef = float(tree["max_vdrop_before_pct"])
+    dp0_bef, dpk_bef, _ = _mba_lookup_spec(sdm)
+    mba_cu_bef = dpk_bef * ((s_max / sdm) ** 2) if sdm > 0 else 0.0
+    mba_fe_kwh_yr = dp0_bef * 8760.0
+
+    options: List[Dict[str, Any]] = []
+    f_params = {**INVESTMENT_UNIT_COSTS, **(financial_params or {})}
+
+    # --- OPTION 1: Reconductoring / 2nd Circuit ABC ---
+    up_spec = CONDUCTOR_SPECS.get(reconductor_wire, CONDUCTOR_SPECS["ABC95_70"])
+    sp_map_rec = dict(ctx["span_spec_map"])
+    rec_km = 0.0
+    seen_rec_edges: Set[Tuple[str, str]] = set()
+    for e in tree.get("edges") or []:
+        if e.get("is_tie"):
+            continue
+        fd_e = e["feeder"]
+        to_p = e["to"]
+        from_p = e["from"]
+        if float(e.get("loading_pct") or 0.0) >= 55.0 or float(e.get("vdrop_to_pct") or 0.0) > 3.5:
+            sp_map_rec[(fd_e, to_p)] = up_spec
+            sp_map_rec[to_p] = up_spec
+            ek = tuple(sorted((from_p, to_p)))
+            if ek not in seen_rec_edges:
+                seen_rec_edges.add(ek)
+                rec_km += float(e.get("length_m") or 40.0) / 1000.0
+    if rec_km > 0.02:
+        bfs_rec = _run_radial_bfs(
+            pmap, ctx["children"], ctx["orders"], ctx["own_kva"], ctx["own_c3"],
+            ctx["span_km_map"], CONDUCTOR_SPECS["ABC70"], cosfi=cosphi,
+            shared_poles_map=ctx.get("shared_poles_map"), span_spec_map=sp_map_rec,
+            k_kcb=k_kcb, v_root_pu=ctx["v_root_pu"], is_single_phase_station=is_1p,
+        )
+        loss_rec_kw = float(bfs_rec["total_loss_kw"])
+        vdrop_rec = float(bfs_rec["max_vdrop_pct"])
+        saved_kw_rec = max(0.0, loss_grid_bef - loss_rec_kw)
+        saved_kwh_rec = _calc_vt12_annual_kwh(saved_kw_rec, vt12)
+        capex_rec = round(rec_km * float(f_params["lv_recond_per_km_tr"]) * float(f_params["indirect_factor"]), 2)
+        fin_rec = calc_financial_metrics(capex_rec, saved_kwh_rec, params=f_params)
+        options.append({
+            "type": "RECONDUCTOR",
+            "title": f"Nâng tiết diện / Kéo mạch 2 ĐZHA ({reconductor_wire}, {rec_km:.3f} km)",
+            "reconductor_km": round(rec_km, 3),
+            "wire_type": reconductor_wire,
+            "capex_tr": capex_rec,
+            "before": {
+                "sdm_kva": sdm, "s_max_kva": round(s_max, 1), "p_max_kw": round(s_max * cosphi, 1),
+                "load_pct": round(s_max / sdm * 100.0, 1) if sdm > 0 else 0.0,
+                "max_radius_m": geom_bef["max_radius_m"], "vdrop_pct": vdrop_bef, "grid_loss_kw": loss_grid_bef,
+            },
+            "after": {
+                "sdm_kva": sdm, "s_max_kva": round(s_max, 1), "p_max_kw": round(s_max * cosphi, 1),
+                "load_pct": round(s_max / sdm * 100.0, 1) if sdm > 0 else 0.0,
+                "max_radius_m": geom_bef["max_radius_m"], "vdrop_pct": round(vdrop_rec, 2), "grid_loss_kw": round(loss_rec_kw, 3),
+            },
+            "saved_loss_kw": round(saved_kw_rec, 3),
+            "saved_loss_kwh_yr": round(saved_kwh_rec, 0),
+            "financial": fin_rec,
+        })
+
+    # --- OPTION 2: New Substation Splitting (Cấy mới TBA vào tâm phụ tải) ---
+    cand_splits: List[Tuple[float, str, List[str], float]] = []
+    sub_list_map = tree.get("pole_subtree_list") or {}
+    sub_kva_map = tree.get("pole_subtree_kva") or {}
+    sh_map = ctx.get("shared_poles_map") or {}
+
+    if split_pole and split_pole in pmap:
+        ds_p = sub_list_map.get(split_pole, [split_pole])
+        cand_splits = [(0.0, split_pole, ds_p, float(sub_kva_map.get(split_pole, 0.0)))]
+    else:
+        for sc_p, ds_p in sub_list_map.items():
+            if tree.get("pole_feeder", {}).get(sc_p) == "TBA_TU" or len(ds_p) < 3:
+                continue
+            sk_v = float(sub_kva_map.get(sc_p, 0.0))
+            if sk_v < max(15.0, 0.18 * s_max) or sk_v > 0.72 * s_max:
+                continue
+            # Prefer poles that remove the longest feeder bottleneck without slicing too small
+            score_c = abs(sk_v - 0.45 * s_max) + (15.0 if sc_p in sh_map else 0.0)
+            cand_splits.append((score_c, sc_p, ds_p, sk_v))
+        cand_splits.sort(key=lambda x: x[0])
+
+    best_new_tba: Optional[Dict[str, Any]] = None
+    for _, sp_pole, ds_p, sk_new in cand_splits[:8]:
+        ds_set = set(ds_p)
+        rem_s_old = max(0.0, s_max - sk_new)
+        new_sdm = int(new_tba_kva) if new_tba_kva else _select_standard_mba_size(sk_new, is_1p=is_1p)
+
+        # Compute load-weighted GPS centroid of split subtree -> pick closest pole as New TBA hub
+        w_sum, w_lat, w_lon = 0.0, 0.0, 0.0
+        gps_ds = []
+        for p_n in ds_p:
+            po = pmap.get(p_n) or {}
+            if po.get("lat") and po.get("lon"):
+                w_n = max(0.5, float(ctx["own_kva"].get(p_n, 0.0)))
+                w_sum += w_n
+                w_lat += w_n * float(po["lat"])
+                w_lon += w_n * float(po["lon"])
+                gps_ds.append((p_n, float(po["lat"]), float(po["lon"])))
+        if not gps_ds or w_sum <= 0:
+            continue
+        cent_lat, cent_lon = w_lat / w_sum, w_lon / w_sum
+        hub_pole = min(gps_ds, key=lambda g: haversine_km(cent_lat, cent_lon, g[1], g[2]))[0]
+
+        # 1) Remaining Old TBA grid after split
+        v_root_old_aft = _calc_mba_vroot_pu(rem_s_old, sdm, cosphi)
+        bfs_old_aft = _run_radial_bfs(
+            pmap, ctx["children"], ctx["orders"], ctx["own_kva"], ctx["own_c3"],
+            ctx["span_km_map"], CONDUCTOR_SPECS["ABC70"], cosfi=cosphi,
+            excluded_nodes=ds_set, shared_poles_map=sh_map, span_spec_map=ctx["span_spec_map"],
+            k_kcb=k_kcb, v_root_pu=v_root_old_aft, is_single_phase_station=is_1p,
+        )
+        # Remaining radius on Old TBA
+        rem_max_rad = 0.0
+        for fd_o, ord_o in ctx["orders"].items():
+            if fd_o == "TBA_TU":
+                continue
+            d_m_map: Dict[str, float] = {}
+            for cur_o, par_o, _ in ord_o:
+                if cur_o in ds_set:
+                    continue
+                l_km = float(ctx["span_km_map"].get((fd_o, cur_o), ctx["span_km_map"].get(cur_o, 0.04)))
+                d_o = (d_m_map[par_o] + l_km * 1000.0) if (par_o and par_o in d_m_map) else (l_km * 1000.0)
+                d_m_map[cur_o] = d_o
+                if d_o > rem_max_rad:
+                    rem_max_rad = d_o
+
+        # 2) New TBA grid re-rooted at hub_pole
+        ds_adj: Dict[str, List[Tuple[str, float, Dict[str, Any]]]] = defaultdict(list)
+        seen_ds_e: Set[Tuple[str, str]] = set()
+        for fd_s, ord_s in ctx["orders"].items():
+            for cur_s, par_s, _ in ord_s:
+                if cur_s in ds_set and par_s in ds_set:
+                    ek = tuple(sorted((cur_s, par_s)))
+                    if ek in seen_ds_e:
+                        continue
+                    seen_ds_e.add(ek)
+                    l_s = float(ctx["span_km_map"].get((fd_s, cur_s), ctx["span_km_map"].get(cur_s, 0.04)))
+                    sp_s = ctx["span_spec_map"].get((fd_s, cur_s), ctx["span_spec_map"].get(cur_s, CONDUCTOR_SPECS["ABC70"]))
+                    ds_adj[cur_s].append((par_s, l_s, sp_s))
+                    ds_adj[par_s].append((cur_s, l_s, sp_s))
+
+        new_orders: Dict[str, List[Tuple[str, Optional[str], int]]] = {"A": []}
+        new_children: Dict[str, List[str]] = defaultdict(list)
+        new_own_kva: Dict[str, float] = {}
+        new_own_c3: Dict[str, int] = {}
+        new_span_km: Dict[Any, float] = {}
+        new_span_spec: Dict[Any, Dict[str, Any]] = {}
+        new_dist_m: Dict[str, float] = {}
+        q_new: deque[Tuple[str, Optional[str], int, float, Dict[str, Any]]] = deque([(hub_pole, None, 1, 0.02, CONDUCTOR_SPECS["ABC70"])])
+        vis_new: Set[str] = set()
+        while q_new:
+            u_n, p_n, dpt_n, l_n, sp_n = q_new.popleft()
+            if u_n in vis_new:
+                continue
+            vis_new.add(u_n)
+            new_orders["A"].append((u_n, p_n, dpt_n))
+            if p_n:
+                new_children[p_n].append(u_n)
+            new_own_kva[u_n] = float(ctx["own_kva"].get(u_n, 0.0))
+            new_own_c3[u_n] = int(ctx["own_c3"].get(u_n, 0))
+            new_span_km[u_n] = l_n
+            new_span_spec[u_n] = sp_n
+            new_dist_m[u_n] = (new_dist_m[p_n] + l_n * 1000.0) if (p_n and p_n in new_dist_m) else (l_n * 1000.0)
+            for nb_n, l_edge, sp_edge in ds_adj.get(u_n, []):
+                if nb_n not in vis_new:
+                    q_new.append((nb_n, u_n, dpt_n + 1, l_edge, sp_edge))
+
+        new_max_rad = max(new_dist_m.values(), default=0.0)
+        v_root_new = _calc_mba_vroot_pu(sk_new, new_sdm, cosphi)
+        bfs_new = _run_radial_bfs(
+            pmap, new_children, new_orders, new_own_kva, new_own_c3,
+            new_span_km, CONDUCTOR_SPECS["ABC70"], cosfi=cosphi,
+            span_spec_map=new_span_spec, k_kcb=k_kcb, v_root_pu=v_root_new,
+            is_single_phase_station=is_1p,
+        )
+
+        # Total loss delta (LV grids + MBA Cu + New MBA Fe core)
+        dp0_new, dpk_new, _ = _mba_lookup_spec(new_sdm)
+        mba_cu_old_aft = dpk_bef * ((rem_s_old / sdm) ** 2) if sdm > 0 else 0.0
+        mba_cu_new_aft = dpk_new * ((sk_new / new_sdm) ** 2) if new_sdm > 0 else 0.0
+        tot_var_bef = loss_grid_bef + mba_cu_bef
+        tot_var_aft = float(bfs_old_aft["total_loss_kw"]) + float(bfs_new["total_loss_kw"]) + mba_cu_old_aft + mba_cu_new_aft
+        saved_var_kw = tot_var_bef - tot_var_aft
+        saved_kwh_net = _calc_vt12_annual_kwh(saved_var_kw, vt12) - (dp0_new * 8760.0)
+
+        max_rad_aft = round(max(rem_max_rad, new_max_rad), 0)
+        max_vd_aft = round(max(float(bfs_old_aft["max_vdrop_pct"]), float(bfs_new["max_vdrop_pct"])), 2)
+
+        mv_est_km = 0.25
+        lv_est_km = 0.15
+        base_tba_tr = float(f_params["new_tba_base_tr"].get(new_sdm, 430.0))
+        capex_new = round(
+            (base_tba_tr + mv_est_km * float(f_params["mv_new_per_km_tr"]) + lv_est_km * float(f_params["lv_new_per_km_tr"]))
+            * float(f_params["indirect_factor"]),
+            2,
+        )
+        # Incremental sales unlocked by relieving overload/voltage drop
+        extra_sales = max(0.0, (s_max * 0.05) * cosphi * 4000.0) if (s_max / sdm >= 0.8 or vdrop_bef > 5.0) else 0.0
+        fin_new = calc_financial_metrics(capex_new, max(0.0, saved_kwh_net), extra_sales_kwh_yr=extra_sales, params=f_params)
+
+        cand_obj = {
+            "type": "NEW_TBA",
+            "title": f"Cấy mới TBA {new_sdm} kVA tại cột {hub_pole} (cắt tách tại {sp_pole}, {len(ds_p)} cột)",
+            "split_pole": sp_pole,
+            "hub_pole": hub_pole,
+            "hub_lat": round(cent_lat, 6),
+            "hub_lon": round(cent_lon, 6),
+            "new_tba_sdm_kva": new_sdm,
+            "split_poles_list": ds_p,
+            "capex_tr": capex_new,
+            "before": {
+                "sdm_kva": sdm, "s_max_kva": round(s_max, 1), "p_max_kw": round(s_max * cosphi, 1),
+                "load_pct": round(s_max / sdm * 100.0, 1) if sdm > 0 else 0.0,
+                "max_radius_m": geom_bef["max_radius_m"], "vdrop_pct": vdrop_bef, "grid_loss_kw": loss_grid_bef,
+            },
+            "after": {
+                "old_sdm_kva": sdm, "old_s_max_kva": round(rem_s_old, 1), "old_p_max_kw": round(rem_s_old * cosphi, 1),
+                "old_load_pct": round(rem_s_old / sdm * 100.0, 1) if sdm > 0 else 0.0,
+                "new_sdm_kva": new_sdm, "new_s_max_kva": round(sk_new, 1), "new_p_max_kw": round(sk_new * cosphi, 1),
+                "new_load_pct": round(sk_new / new_sdm * 100.0, 1) if new_sdm > 0 else 0.0,
+                "max_radius_m": max_rad_aft, "vdrop_pct": max_vd_aft,
+                "grid_loss_kw": round(float(bfs_old_aft["total_loss_kw"]) + float(bfs_new["total_loss_kw"]), 3),
+            },
+            "saved_loss_kw": round(saved_var_kw, 3),
+            "saved_loss_kwh_yr": round(saved_kwh_net, 0),
+            "financial": fin_new,
+            "_rank_key": (0 if max_rad_aft <= 600.0 and max_vd_aft <= 5.0 else 1, -saved_kwh_net, max_rad_aft),
+        }
+        if best_new_tba is None or cand_obj["_rank_key"] < best_new_tba["_rank_key"]:
+            best_new_tba = cand_obj
+
+    if best_new_tba:
+        best_new_tba.pop("_rank_key", None)
+        options.append(best_new_tba)
+
+    # --- OPTION 3: MBA Capacity Upgrade (NCS) ---
+    sizes_list = (25, 50) if is_1p else (100, 160, 250, 400, 630)
+    next_sizes = [sz for sz in sizes_list if sz > sdm]
+    if next_sizes:
+        up_sdm = next_sizes[0]
+        dp0_up, dpk_up, _ = _mba_lookup_spec(up_sdm)
+        mba_cu_up = dpk_up * ((s_max / up_sdm) ** 2) if up_sdm > 0 else 0.0
+        v_root_up = _calc_mba_vroot_pu(s_max, up_sdm, cosphi)
+        bfs_up = _run_radial_bfs(
+            pmap, ctx["children"], ctx["orders"], ctx["own_kva"], ctx["own_c3"],
+            ctx["span_km_map"], CONDUCTOR_SPECS["ABC70"], cosfi=cosphi,
+            shared_poles_map=sh_map, span_spec_map=ctx["span_spec_map"],
+            k_kcb=k_kcb, v_root_pu=v_root_up, is_single_phase_station=is_1p,
+        )
+        saved_kw_up = (loss_grid_bef + mba_cu_bef) - (float(bfs_up["total_loss_kw"]) + mba_cu_up)
+        saved_kwh_up = _calc_vt12_annual_kwh(saved_kw_up, vt12) - ((dp0_up - dp0_bef) * 8760.0)
+        capex_up = round(float(f_params["upgrade_mba_tr"].get(up_sdm, 250.0)) * float(f_params["indirect_factor"]), 2)
+        extra_sales_up = max(0.0, (s_max * 0.05) * cosphi * 4000.0) if s_max / sdm >= 0.8 else 0.0
+        fin_up = calc_financial_metrics(capex_up, max(0.0, saved_kwh_up), extra_sales_kwh_yr=extra_sales_up, params=f_params)
+        options.append({
+            "type": "UPGRADE_MBA",
+            "title": f"Nâng công suất MBA {int(sdm)} → {up_sdm} kVA (lưu ý kiểm tra bán kính {geom_bef['max_radius_m']:.0f}m)",
+            "new_sdm_kva": up_sdm,
+            "capex_tr": capex_up,
+            "before": {
+                "sdm_kva": sdm, "s_max_kva": round(s_max, 1), "p_max_kw": round(s_max * cosphi, 1),
+                "load_pct": round(s_max / sdm * 100.0, 1) if sdm > 0 else 0.0,
+                "max_radius_m": geom_bef["max_radius_m"], "vdrop_pct": vdrop_bef, "grid_loss_kw": loss_grid_bef,
+            },
+            "after": {
+                "sdm_kva": up_sdm, "s_max_kva": round(s_max, 1), "p_max_kw": round(s_max * cosphi, 1),
+                "load_pct": round(s_max / up_sdm * 100.0, 1) if up_sdm > 0 else 0.0,
+                "max_radius_m": geom_bef["max_radius_m"], "vdrop_pct": round(float(bfs_up["max_vdrop_pct"]), 2),
+                "grid_loss_kw": round(float(bfs_up["total_loss_kw"]), 3),
+            },
+            "saved_loss_kw": round(saved_kw_up, 3),
+            "saved_loss_kwh_yr": round(saved_kwh_up, 0),
+            "financial": fin_up,
+        })
+
+    return {
+        "station": {
+            "ma_diem_do": code,
+            "ten_tba": _format_tba_display_name(st.get("ten_tba") or code, st),
+            "xt": st.get("xt") or "",
+            "sdm_kva": sdm,
+            "is_1p": is_1p,
+            "s_max_kva": round(s_max, 1),
+            "p_max_kw": round(s_max * cosphi, 1),
+            "cosphi": cosphi,
+            "load_pct": round(s_max / sdm * 100.0, 1) if sdm > 0 else 0.0,
+            "max_radius_m": geom_bef["max_radius_m"],
+            "feeder_radii_m": geom_bef["feeder_radii_m"],
+            "total_lv_km": geom_bef["total_lv_km"],
+            "max_vdrop_pct": vdrop_bef,
+            "grid_loss_kw": loss_grid_bef,
+            "mba_fe_kwh_yr": round(mba_fe_kwh_yr, 0),
+            **energy,
+        },
+        "options": options,
+        "edges": tree.get("edges") or [],
+        "poles_detail": tree.get("poles_detail") or [],
+    }
