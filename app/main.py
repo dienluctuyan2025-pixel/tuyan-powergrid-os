@@ -111,6 +111,8 @@ _READONLY_POST_ALLOW = {
     "/api/capacity/lv-transfer-plan",
     "/api/capacity/lv-scenario-detail",
     "/api/capacity/lv-export-docx",
+    "/api/investment/evaluate",
+    "/api/investment/export-excel",
 }
 
 
@@ -2359,6 +2361,97 @@ def api_capacity_lv_scenario_detail(body: LvScenarioDetailRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+_INV_SCREEN_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
+
+
+@app.get("/api/investment/screen")
+def api_investment_screen(
+    load_limit_pct: float = Query(80.0),
+    radius_limit_m: float = Query(600.0),
+    vdrop_limit_pct: float = Query(5.0),
+    refresh: bool = Query(False),
+):
+    import time as _t
+    from app.services.lv_investment_planner import screen_all_stations_for_investment
+
+    now_t = _t.time()
+    if (
+        not refresh
+        and _INV_SCREEN_CACHE.get("data") is not None
+        and (now_t - float(_INV_SCREEN_CACHE.get("ts") or 0.0)) < 300.0
+        and load_limit_pct == 80.0
+        and radius_limit_m == 600.0
+        and vdrop_limit_pct == 5.0
+    ):
+        return _INV_SCREEN_CACHE["data"]
+    data = screen_all_stations_for_investment(
+        load_limit_pct=load_limit_pct,
+        radius_limit_m=radius_limit_m,
+        vdrop_limit_pct=vdrop_limit_pct,
+    )
+    if load_limit_pct == 80.0 and radius_limit_m == 600.0 and vdrop_limit_pct == 5.0:
+        _INV_SCREEN_CACHE["ts"] = now_t
+        _INV_SCREEN_CACHE["data"] = data
+    return data
+
+
+class LvInvestmentEvalRequest(BaseModel):
+    ma_diem_do: str
+    new_tba_kva: Optional[int] = None
+    split_pole: Optional[str] = None
+    reconductor_wire: str = "ABC95_70"
+    financial_params: Optional[Dict[str, Any]] = None
+
+
+@app.post("/api/investment/evaluate")
+def api_investment_evaluate(body: LvInvestmentEvalRequest):
+    from app.services.lv_investment_planner import evaluate_tba_investment
+    try:
+        return evaluate_tba_investment(
+            ma_diem_do=body.ma_diem_do,
+            new_tba_kva=body.new_tba_kva,
+            split_pole=body.split_pole,
+            reconductor_wire=body.reconductor_wire,
+            financial_params=body.financial_params,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/investment/export-excel")
+def api_investment_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+
+    scr = api_investment_screen(load_limit_pct=80.0, radius_limit_m=600.0, vdrop_limit_pct=5.0, refresh=False)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "SangLoc_DTXD_04kV"
+    ws.append([
+        "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Loại", "Smax (kVA)", "Pmax (kW)",
+        "Tải (%)", "Bán kính max (m)", "Sụt áp max (%)", "Chiều dài ĐZHA (km)",
+        "Số KH", "Đầu nguồn năm (kWh)", "Thương phẩm năm (kWh)", "TTĐN lưới BFS (kWh/năm)",
+        "Đề xuất xử lý", "Điểm ưu tiên",
+    ])
+    for st in scr.get("stations") or []:
+        ws.append([
+            st["ma_diem_do"], st["ten_tba"], st["xt"], st["sdm_kva"],
+            "1P" if st["is_1p"] else "3P", st["s_max_kva"], st["p_max_kw"],
+            st["load_pct"], st["max_radius_m"], st["max_vdrop_pct"], st["total_lv_km"],
+            st["cust_count"], st["tba_kwh_yr"], st["cust_kwh_yr"], st["bfs_loss_kwh_yr"],
+            st["recommended_action"], st["priority_score"],
+        ])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Quy_Hoach_DTXD_04kV_TuyAn.xlsx"'},
+    )
 
 
 @app.post("/api/capacity/lv-export-docx")
