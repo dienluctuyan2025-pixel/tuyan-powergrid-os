@@ -2317,30 +2317,36 @@
       <!-- VIEW 11: QUY HOACH & THAM DINH DTXD 0.4kV -->
       <section id="view-lv-investment" class="view-panel hidden space-y-4">
         <div class="grid grid-cols-2 md:grid-cols-6 gap-3">
-          <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+          <button type="button" onclick="setInvFilter('all')" data-tip="Tổng số TBA công cộng đã có đầy đủ bản đồ cột 0.4kV và dữ liệu đo xa Doxa2 (cửa sổ 30 ngày gần nhất)."
+            class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-[#164397] p-3 shadow-sm hover:shadow cursor-pointer">
             <div class="text-[11px] text-slate-500 font-semibold">TBA có lưới 0.4kV</div>
             <div id="invKpiTotal" class="text-xl font-extrabold text-[#164397] num mt-0.5">—</div>
-          </div>
-          <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+          </button>
+          <button type="button" onclick="setInvFilter('needs')" data-tip="Số TBA vi phạm ít nhất 1 ngưỡng kỹ thuật (Tải ≥80%, Bán kính &gt;600m, Sụt áp &gt;5% hoặc TTĐN cao)."
+            class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-[#ED1C24] p-3 shadow-sm hover:shadow cursor-pointer">
             <div class="text-[11px] text-slate-500 font-semibold">Cần xử lý ĐTXD</div>
             <div id="invKpiNeeds" class="text-xl font-extrabold text-[#ED1C24] num mt-0.5">—</div>
-          </div>
-          <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+          </button>
+          <button type="button" onclick="setInvFilter('overload')" data-tip="Số TBA mang tải đỉnh ≥80% Sđm — ưu tiên kiểm tra san tải Tab 9 trước khi nâng CS hoặc cấy mới."
+            class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-amber-500 p-3 shadow-sm hover:shadow cursor-pointer">
             <div class="text-[11px] text-slate-500 font-semibold">Quá tải (≥80%)</div>
             <div id="invKpiOverload" class="text-xl font-extrabold text-amber-600 num mt-0.5">—</div>
-          </div>
-          <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+          </button>
+          <button type="button" onclick="setInvFilter('radius')" data-tip="Số TBA có nhánh 0.4kV vượt 600m theo quy định lưới nông thôn (2-Gui-DV)."
+            class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-rose-500 p-3 shadow-sm hover:shadow cursor-pointer">
             <div class="text-[11px] text-slate-500 font-semibold">Bán kính &gt;600m</div>
             <div id="invKpiRadius" class="text-xl font-extrabold text-rose-600 num mt-0.5">—</div>
-          </div>
-          <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+          </button>
+          <button type="button" onclick="setInvFilter('vdrop')" data-tip="Số TBA có sụt áp cuối nguồn tính theo BFS vượt 5% (điện áp cuối nhánh yếu)."
+            class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-rose-600 p-3 shadow-sm hover:shadow cursor-pointer">
             <div class="text-[11px] text-slate-500 font-semibold">Sụt áp &gt;5%</div>
             <div id="invKpiVdrop" class="text-xl font-extrabold text-rose-600 num mt-0.5">—</div>
-          </div>
-          <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+          </button>
+          <button type="button" onclick="setInvFilter('loss')" data-tip="Số TBA có tỷ lệ &amp; sản lượng tổn thất vượt ngưỡng đăng ký ĐTXD 2028."
+            class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-purple-600 p-3 shadow-sm hover:shadow cursor-pointer">
             <div class="text-[11px] text-slate-500 font-semibold">TTĐN cao (2-Gui-DV)</div>
             <div id="invKpiHighLoss" class="text-xl font-extrabold text-purple-700 num mt-0.5">—</div>
-          </div>
+          </button>
         </div>
 
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -2351,17 +2357,19 @@
               <button type="button" onclick="setInvFilter('overload')" data-invfilter="overload" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border bg-white text-slate-700 border-slate-200">Quá tải</button>
               <button type="button" onclick="setInvFilter('radius')" data-invfilter="radius" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border bg-white text-slate-700 border-slate-200">Bán kính &gt;600m</button>
               <button type="button" onclick="setInvFilter('vdrop')" data-invfilter="vdrop" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border bg-white text-slate-700 border-slate-200">Sụt áp &gt;5%</button>
+              <button type="button" onclick="setInvFilter('loss')" data-invfilter="loss" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border bg-white text-slate-700 border-slate-200">TTĐN cao</button>
               <button type="button" onclick="setInvFilter('all')" data-invfilter="all" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border bg-white text-slate-700 border-slate-200">Tất cả</button>
               <span id="invFilterCount" class="ml-2 text-xs font-bold text-slate-500 num"></span>
             </div>
             <div class="flex items-center gap-2">
+              <span class="hidden xl:inline-block px-2 py-1 rounded-md bg-blue-50 text-[#164397] text-[11px] font-semibold border border-blue-200">Cửa sổ chuẩn: 30 ngày gần nhất</span>
               <input type="text" oninput="onInvSearchInput(this.value)" placeholder="🔍 Tìm mã / tên TBA / XT..."
-                class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs w-56">
+                class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs w-52">
               <button id="btnInvExport" type="button" onclick="exportLvInvestmentExcel()"
-                class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer">📥 Xuất Excel Quy hoạch ĐTXD</button>
+                class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer">📥 Xuất Excel Quy hoạch</button>
             </div>
           </div>
-          <div class="max-h-[300px] overflow-y-auto overflow-x-auto">
+          <div class="max-h-[280px] overflow-y-auto overflow-x-auto">
             <table class="w-full text-xs text-left">
               <thead class="bg-slate-100 text-slate-600 sticky top-0 text-[11px] uppercase">
                 <tr>
@@ -2382,14 +2390,21 @@
           </div>
         </div>
 
+        <div id="invFeederBanner" class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm text-xs text-slate-500">
+          Chọn một TBA ở bảng trên để xem chẩn đoán từng lộ hạ áp (A, B, C...) và so sánh 3 phương án đầu tư.
+        </div>
+
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div class="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Phân tích Kỹ thuật &amp; Hiệu quả Tài chính (NPV / B/C / IRR / Thv)</h3>
-            <div id="invEvalDetail" class="text-xs text-slate-500">Chọn một TBA ở bảng trên để mô phỏng 3 phương án đầu tư.</div>
+          <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">So sánh Phương án, Chiết tính TMĐT &amp; Hiệu quả Tài chính 15 năm</h3>
+              <span class="text-[11px] text-slate-400">Bấm vào từng thẻ phương án để xem trên bản đồ</span>
+            </div>
+            <div id="invEvalDetail" class="text-xs text-slate-500">Đang chờ chọn TBA...</div>
           </div>
-          <div class="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Bản đồ Vị trí Cấy TBA mới &amp; Vùng tách lưới</h3>
-            <div id="invMapContainer" class="w-full h-[420px] rounded-xl border border-slate-200 bg-slate-100"></div>
+          <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Bản đồ Topo 0.4kV, Điểm cắt tách &amp; Vị trí TBA mới</h3>
+            <div id="invMapContainer" class="w-full h-[540px] rounded-xl border border-slate-200 bg-slate-100"></div>
           </div>
         </div>
       </section>
