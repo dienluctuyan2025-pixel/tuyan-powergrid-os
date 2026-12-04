@@ -608,6 +608,7 @@ def evaluate_tba_investment(
     rec_km = 0.0
     seen_rec_edges: Set[Tuple[str, str]] = set()
     rec_edges_list: List[List[str]] = []
+    rec_spans_raw: List[Dict[str, Any]] = []
     for fd_e, to_p in upgrade_keys:
         e = edge_lookup.get((fd_e, to_p))
         if not e:
@@ -622,7 +623,20 @@ def evaluate_tba_investment(
         ek = tuple(sorted((from_p, to_p)))
         if ek not in seen_rec_edges:
             seen_rec_edges.add(ek)
-            rec_km += float(e.get("length_m") or 40.0) / 1000.0
+            l_m_r = float(e.get("length_m") or 40.0)
+            rec_km += l_m_r / 1000.0
+            rec_spans_raw.append({
+                "feeder": fd_e,
+                "from": from_p,
+                "to": to_p,
+                "length_m": round(l_m_r, 0),
+                "old_wire": e.get("wire_type") or "ABC70",
+                "new_wire": reconductor_wire,
+                "method": "Kéo mạch 2 song song" if "_" in reconductor_wire else f"Thay dây {reconductor_wire}",
+                "i_amp": round(float(e.get("i_amp") or 0.0), 1),
+                "vdrop_before_pct": round(float(e.get("vdrop_to_pct") or 0.0), 2),
+                "capex_tr": round((l_m_r / 1000.0) * float(f_params["lv_recond_per_km_tr"]) * float(f_params["indirect_factor"]), 2),
+            })
     if rec_km > 0.02:
         bfs_rec = _run_radial_bfs(
             pmap, ctx["children"], ctx["orders"], ctx["own_kva"], ctx["own_c3"],
@@ -630,6 +644,10 @@ def evaluate_tba_investment(
             shared_poles_map=ctx.get("shared_poles_map"), span_spec_map=sp_map_rec,
             k_kcb=k_kcb, v_root_pu=ctx["v_root_pu"], is_single_phase_station=is_1p,
         )
+        aft_vd_map = bfs_rec.get("pole_vdrop_pct") or {}
+        for sp_r in rec_spans_raw:
+            sp_r["vdrop_after_pct"] = round(float(aft_vd_map.get(sp_r["to"], sp_r["vdrop_before_pct"])), 2)
+        rec_spans_raw.sort(key=lambda x: (x["feeder"], x["vdrop_before_pct"]))
         loss_rec_kw = float(bfs_rec["total_loss_kw"])
         vdrop_rec = float(bfs_rec["max_vdrop_pct"])
         saved_kw_rec = max(0.0, loss_grid_bef - loss_rec_kw)
@@ -644,6 +662,7 @@ def evaluate_tba_investment(
             "title": f"Nâng tiết diện / Kéo mạch 2 trục chính ĐZHA ({reconductor_wire}, {rec_km:.3f} km)",
             "reconductor_km": round(rec_km, 3),
             "reconductor_edges": rec_edges_list,
+            "reconductor_spans": rec_spans_raw,
             "wire_type": reconductor_wire,
             "capex_tr": capex_rec,
             "capex_breakdown": {
@@ -1201,6 +1220,25 @@ def build_lv_investment_docx_bytes(eval_data: Dict[str, Any]) -> bytes:
             row[5].text = str(fin.get("npv_tr", 0))
             row[6].text = str(fin.get("bc_ratio", 0))
             row[7].text = f"{fin.get('irr_pct', 0)}%"
+
+    rec_opt = next((o for o in opts if o.get("reconductor_spans")), None)
+    if rec_opt and rec_opt.get("reconductor_spans"):
+        doc.add_heading("3. Bảng Khối lượng Thiết kế Chi tiết từng Khoảng cột (Nâng tiết diện / Kéo mạch 2)", level=2)
+        tbl_s = doc.add_table(rows=1, cols=8)
+        tbl_s.style = "Table Grid"
+        hdr_s = ["Lộ", "Khoảng cột", "Dài (m)", "Dây cũ", "Dây mới", "Biện pháp", "I (A)", "ΔU trước→sau (%)"]
+        for idx, h in enumerate(hdr_s):
+            tbl_s.rows[0].cells[idx].text = h
+        for sp in rec_opt["reconductor_spans"][:80]:
+            row = tbl_s.add_row().cells
+            row[0].text = str(sp.get("feeder", ""))
+            row[1].text = f"{sp.get('from', '')} → {sp.get('to', '')}"
+            row[2].text = str(sp.get("length_m", 0))
+            row[3].text = str(sp.get("old_wire", ""))
+            row[4].text = str(sp.get("new_wire", ""))
+            row[5].text = str(sp.get("method", ""))
+            row[6].text = str(sp.get("i_amp", 0))
+            row[7].text = f"{sp.get('vdrop_before_pct', 0)} → {sp.get('vdrop_after_pct', 0)}"
 
     buf = io.BytesIO()
     doc.save(buf)
