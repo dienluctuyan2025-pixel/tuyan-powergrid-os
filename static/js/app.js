@@ -2285,3 +2285,108 @@ function renderOpsLedger() {
       <td class="p-2 text-center">${escapeHtml(r.updated_at)}</td>
     </tr>`).join('')}</tbody></table>`;
 }
+
+// ---------- PUBLIC READ-ONLY GUARD & ADMIN PIN UNLOCK ----------
+let _adminReadonlyState = { readonly_public: false, unlocked: true };
+
+async function refreshAdminGuardUI() {
+  try {
+    const res = await fetch('/api/admin/status');
+    if (!res.ok) return;
+    _adminReadonlyState = await res.json();
+    const btn = document.getElementById('adminLockBtn');
+    const icon = document.getElementById('adminLockIcon');
+    const txt = document.getElementById('adminLockText');
+    if (!btn) return;
+    if (!_adminReadonlyState.readonly_public) {
+      btn.classList.add('hidden');
+      return;
+    }
+    btn.classList.remove('hidden');
+    if (_adminReadonlyState.unlocked) {
+      btn.className = 'px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800';
+      if (icon) icon.textContent = '🔓';
+      if (txt) txt.textContent = 'Quản trị (Khóa lại)';
+    } else {
+      btn.className = 'px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900';
+      if (icon) icon.textContent = '🔒';
+      if (txt) txt.textContent = 'Chế độ Xem';
+    }
+  } catch (e) { /* ignore */ }
+}
+
+function openAdminPinModal(msg = '') {
+  const modal = document.getElementById('adminPinModal');
+  const inp = document.getElementById('adminPinInput');
+  const err = document.getElementById('adminPinErr');
+  if (err) {
+    err.textContent = msg || '';
+    err.classList.toggle('hidden', !msg);
+  }
+  if (inp) inp.value = '';
+  if (modal) modal.classList.remove('hidden');
+  setTimeout(() => inp?.focus(), 60);
+}
+
+function closeAdminPinModal() {
+  document.getElementById('adminPinModal')?.classList.add('hidden');
+}
+
+async function handleAdminLockClick() {
+  if (_adminReadonlyState.unlocked) {
+    await fetch('/api/admin/lock', { method: 'POST' });
+    await refreshAdminGuardUI();
+  } else {
+    openAdminPinModal();
+  }
+}
+
+async function submitAdminPin() {
+  const inp = document.getElementById('adminPinInput');
+  const err = document.getElementById('adminPinErr');
+  const pin = (inp?.value || '').trim();
+  if (!pin) return;
+  try {
+    const res = await fetch('/api/admin/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin }),
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      if (err) {
+        err.textContent = d.detail || 'Mã PIN không đúng!';
+        err.classList.remove('hidden');
+      }
+      return;
+    }
+    closeAdminPinModal();
+    await refreshAdminGuardUI();
+  } catch (e) {
+    if (err) {
+      err.textContent = 'Lỗi kết nối máy chủ.';
+      err.classList.remove('hidden');
+    }
+  }
+}
+
+(function wrapFetchForReadonlyGuard() {
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async function (...args) {
+    const resp = await origFetch(...args);
+    if (resp.status === 403) {
+      try {
+        const clone = resp.clone();
+        const body = await clone.json();
+        if (body && body.readonly_locked) {
+          openAdminPinModal(body.detail || 'Chế độ Khách Chỉ Xem: Nhập Mã PIN Quản trị để mở khóa.');
+        }
+      } catch (e) { /* ignore non-json 403 */ }
+    }
+    return resp;
+  };
+})();
+
+document.addEventListener('DOMContentLoaded', () => {
+  refreshAdminGuardUI();
+});
