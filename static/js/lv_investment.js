@@ -10,6 +10,8 @@
     map: null,
     mapLayers: null,
     legendCtrl: null,
+    chartVdrop: null,
+    chartCf: null,
   };
   window.lvInvState = invState;
 
@@ -149,6 +151,7 @@
       }
       renderInvEvaluation(whatIfOpts || {});
       renderInvMap();
+      renderInvCharts();
     } catch (e) {
       if (box) box.innerHTML = `<div class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">Không mô phỏng được trạm ${_esc(code)}: ${_esc(e.message)}</div>`;
     }
@@ -220,8 +223,21 @@
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" onclick="window.openInvTba360('${_esc(st.ma_diem_do)}')" class="px-3 py-1.5 rounded-lg bg-white border border-blue-300 text-[#164397] text-[11px] font-bold hover:bg-blue-50 cursor-pointer">🔍 Xem 360° TBA</button>
           <button type="button" onclick="if (typeof jumpToLvTransfer === 'function') jumpToLvTransfer('${_esc(st.ma_diem_do)}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer">⚡ Kiểm tra san tải (Tab 9)</button>
+          <button id="btnInvDocx" type="button" onclick="window.exportLvInvestmentDocx()" class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">📄 Xuất Word Thẩm định</button>
         </div>
       </div>
+      ${(() => {
+        const recOpt = opts.find(o => o.type === recType);
+        const worstFd = fds.slice().sort((a, b) => (b.max_vdrop_pct - a.max_vdrop_pct) || (b.max_radius_m - a.max_radius_m))[0];
+        const diagTxt = [];
+        if (st.load_pct >= 80) diagTxt.push(`MBA mang tải cao <b>${_fmtNum(st.load_pct, 1)}%</b>`);
+        if (worstFd && worstFd.max_radius_m > 600) diagTxt.push(`Lộ <b>${_esc(worstFd.feeder)}</b> bán kính dài <b>${_fmtNum(worstFd.max_radius_m, 0)}m</b> (&gt;600m)`);
+        if (worstFd && worstFd.max_vdrop_pct > 5) diagTxt.push(`Sụt áp cuối Lộ <b>${_esc(worstFd.feeder)}</b> đạt <b>${_fmtNum(worstFd.max_vdrop_pct, 2)}%</b> (&gt;5%)`);
+        const recSummary = recOpt ? `Đề xuất tối ưu: <b class="text-[#164397]">${_esc(recOpt.title)}</b> — TMĐT <b>${_fmtNum(recOpt.capex_tr, 1)} Tr.đ</b>, NPV <b>${_fmtNum(recOpt.financial?.npv_tr, 1)} Tr.đ</b>, B/C <b>${_fmtNum(recOpt.financial?.bc_ratio, 2)}</b>.` : '';
+        return `<div class="mb-3 rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-2 text-[11px] text-slate-800">
+          <b>🩺 Kết luận Kỹ sư trưởng:</b> ${diagTxt.length ? diagTxt.join(' • ') + '.' : 'Lưới vận hành sát ngưỡng.'} ${recSummary}
+        </div>`;
+      })()}
       <div class="overflow-x-auto rounded-xl border border-slate-200">
         <table class="w-full text-[11px] text-left">
           <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
@@ -400,12 +416,19 @@
       bounds.push([p.lat, p.lon]);
       const inSplit = splitSet.has(p.so_cot);
       const isCutPole = !showRecond && newOpt && p.so_cot === newOpt.split_pole;
-      L.circleMarker([p.lat, p.lon], {
+      const m = L.circleMarker([p.lat, p.lon], {
         radius: isCutPole ? 7 : (inSplit ? 5 : 3.5),
-        color: isCutPole ? '#f59e0b' : (inSplit ? '#b91c1c' : '#1e293b'),
-        fillColor: inSplit ? '#ef4444' : '#ffffff',
+        color: isCutPole ? '#f59e0b' : (inSplit ? '#b91c1c' : (p.vdrop_pct > 5 ? '#e11d48' : '#1e293b')),
+        fillColor: inSplit ? '#ef4444' : (p.vdrop_pct > 5 ? '#fecdd3' : '#ffffff'),
         fillOpacity: 1, weight: isCutPole ? 3 : 1.5,
-      }).bindTooltip(`${p.so_cot} (${_fmtNum(p.own_kva, 1)} kVA • ΔU=${_fmtNum(p.vdrop_pct, 2)}%)${isCutPole ? ' — ✂️ Điểm cắt tách' : ''}`).addTo(invState.mapLayers);
+      }).bindTooltip(`${p.so_cot} (${_fmtNum(p.own_kva, 1)} kVA • ΔU=${_fmtNum(p.vdrop_pct, 2)}%)${isCutPole ? ' — ✂️ Điểm cắt tách' : ' — Bấm để thử cắt tách tại đây'}`);
+      m.on('click', () => {
+        if (st.ma_diem_do) {
+          invState.activeOptType = 'NEW_TBA';
+          selectInvStation(st.ma_diem_do, { ...(window._lastInvWhatIf || {}), split_pole: p.so_cot });
+        }
+      });
+      m.addTo(invState.mapLayers);
     });
 
     if (st.lat && st.lon) {
@@ -431,6 +454,83 @@
       }, 80);
     }
   }
+
+  function renderInvCharts() {
+    const data = invState.evalData;
+    if (!data || typeof Chart === 'undefined') return;
+    const vp = data.voltage_profile || {};
+    const pts = vp.points || [];
+    const c1 = document.getElementById('invChartVdrop');
+    if (c1 && pts.length) {
+      if (invState.chartVdrop) invState.chartVdrop.destroy();
+      invState.chartVdrop = new Chart(c1.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: pts.map(x => `${x.pole} (${x.dist_m}m)`),
+          datasets: [
+            { label: `Sụt áp Lộ ${vp.feeder} (%)`, data: pts.map(x => x.vdrop_pct), borderColor: '#dc2626', backgroundColor: 'rgba(220,38,38,0.12)', fill: true, tension: 0.25, pointRadius: 2.5 },
+            { label: 'Ngưỡng 5%', data: pts.map(() => 5.0), borderColor: '#f59e0b', borderDash: [5, 5], pointRadius: 0, fill: false },
+          ],
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { font: { size: 10 } } } }, scales: { x: { ticks: { maxTicksLimit: 8, font: { size: 9 } } }, y: { beginAtZero: true, ticks: { font: { size: 10 } } } } },
+      });
+    }
+
+    const c2 = document.getElementById('invChartCashflow');
+    const opts = data.options || [];
+    const colors = { RECONDUCTOR: '#ea580c', NEW_TBA: '#164397', UPGRADE_MBA: '#059669' };
+    const names = { RECONDUCTOR: 'Nâng dây', NEW_TBA: 'Cấy TBA mới', UPGRADE_MBA: 'Nâng CS MBA' };
+    if (c2 && opts.length) {
+      if (invState.chartCf) invState.chartCf.destroy();
+      const yrs = (opts[0].financial?.cashflow_series || []).map(x => `Năm ${x.year}`);
+      const datasets = opts.map(o => ({
+        label: names[o.type] || o.type,
+        data: (o.financial?.cashflow_series || []).map(x => x.cum_tr),
+        borderColor: colors[o.type] || '#475569',
+        tension: 0.2,
+        pointRadius: 2,
+        fill: false,
+      }));
+      datasets.push({ label: 'Điểm hòa vốn (0)', data: yrs.map(() => 0), borderColor: '#94a3b8', borderDash: [4, 4], pointRadius: 0, fill: false });
+      invState.chartCf = new Chart(c2.getContext('2d'), {
+        type: 'line',
+        data: { labels: yrs, datasets },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { font: { size: 10 } } } }, scales: { x: { ticks: { font: { size: 9 } } }, y: { ticks: { font: { size: 10 } } } } },
+      });
+    }
+  }
+
+  window.exportLvInvestmentDocx = async function () {
+    if (!invState.selectedCode) return;
+    const btn = document.getElementById('btnInvDocx');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang xuất Word...'; }
+    try {
+      const wi = window._lastInvWhatIf || {};
+      const payload = { ma_diem_do: invState.selectedCode };
+      if (wi.split_pole) payload.split_pole = wi.split_pole;
+      if (wi.new_tba_kva) payload.new_tba_kva = Number(wi.new_tba_kva);
+      if (wi.reconductor_wire) payload.reconductor_wire = wi.reconductor_wire;
+      const resp = await fetch('/api/investment/export-docx', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ThamDinh_DTXD_04kV_${invState.selectedCode}.docx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      alert('Lỗi xuất Word Thẩm định ĐTXD: ' + e.message);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '📄 Xuất Word Thẩm định'; }
+    }
+  };
 
   window.openInvTba360 = function (code) {
     if (typeof openDrawer !== 'function') return;
