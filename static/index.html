@@ -333,7 +333,13 @@
           <span>⚠️ TTHT hết hạn</span>
         </button>
 
-        <button onclick="startQuickSync()"
+        <span id="cloudModeBadge"
+          title="Đang chạy phiên bản Cloud 24/7 (dữ liệu được đẩy định kỳ từ máy chủ ĐL Tuy An)"
+          class="hidden px-3 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-[#164397] text-xs font-bold flex items-center gap-1.5">
+          <span>☁️ Cloud 24/7</span>
+        </span>
+
+        <button id="quickSyncBtn" onclick="startQuickSync()"
           title="Tự động kiểm tra ngày cuối đang có trong kho và kéo bù đủ toàn bộ các ngày còn thiếu cho tới hôm nay (kể cả nghỉ 1 tuần hoặc 1 tháng chưa bấm!)"
           class="px-3.5 py-1.5 rounded-lg bg-[#F58220] hover:bg-[#E07112] text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
@@ -2138,7 +2144,7 @@
   <script src="/static/js/capacity.js?v=20261202_31"></script>
   <script src="/static/js/lifecycle.js?v=20261203_01"></script>
   <script src="/static/js/lv_transfer.js?v=20261203_01"></script>
-  <script src="/static/js/app.js?v=20261203_01"></script>
+  <script src="/static/js/app.js?v=20261204_01"></script>
 </body>
 
 </html>

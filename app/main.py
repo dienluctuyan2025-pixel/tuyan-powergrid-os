@@ -212,6 +212,7 @@ def health():
         "pending_failures": pending_fail,
         "remote_db_configured": bool(os.getenv("REMOTE_DB_URL", "").strip()),
         "firebase_rtdb_configured": bool(os.getenv("FIREBASE_RTDB_URL", "").strip()),
+        "cloud_mode": bool(os.getenv("VERCEL") or os.getenv("DISABLE_SCHEDULER")),
         "latest_run": dict(latest_run) if latest_run else None,
         "latest_attempt": dict(latest_attempt) if latest_attempt else None,
     }
@@ -539,6 +540,8 @@ def _run_pipeline_bg(
 
 @app.post("/api/sync/start")
 def start_sync(req: SyncRequest):
+    if os.getenv("VERCEL") or os.getenv("DISABLE_SCHEDULER"):
+        raise HTTPException(status_code=400, detail="Chế độ Cloud (Vercel) không có VPN nội bộ Doxa2/TTHT — việc đồng bộ mới chạy tự động trên máy đơn vị.")
     with _sync_lock:
         if sync_state["running"]:
             raise HTTPException(status_code=409, detail="Đang có tiến trình đồng bộ chạy")
@@ -554,6 +557,8 @@ def start_sync(req: SyncRequest):
 @app.post("/api/sync/smart-quick")
 def start_smart_quick_sync():
     """Zero-gap quick sync bridging any missing days (up to 90d, auto-chunked in 15d slices) from warehouse max_d up to today."""
+    if os.getenv("VERCEL") or os.getenv("DISABLE_SCHEDULER"):
+        raise HTTPException(status_code=400, detail="Chế độ Cloud (Vercel) không có VPN nội bộ Doxa2/TTHT — việc đồng bộ mới chạy tự động trên máy đơn vị.")
     start_date, end_date = compute_smart_quick_range(max_gap_days=90)
     with _sync_lock:
         if sync_state["running"]:
