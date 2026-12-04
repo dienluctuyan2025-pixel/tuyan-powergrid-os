@@ -191,6 +191,10 @@
         </div>
         <div class="text-slate-700">Hiện trạng: Tải <b>${_fmtNum(st.load_pct, 1)}%</b> (${_fmtNum(st.p_max_kw, 1)} kW) • Sụt áp max <b>${_fmtNum(st.max_vdrop_pct, 2)}%</b> • Tổn thất lưới <b>${_fmtNum(st.grid_loss_kw, 3)} kW</b> • Chiều dài ĐZHA <b>${_fmtNum(st.total_lv_km, 2)} km</b></div>
         <div class="text-[11px] text-slate-600">Bán kính các lộ: ${radStr}</div>
+        <div class="flex flex-wrap items-center gap-2 pt-1.5">
+          <button type="button" onclick="window.openInvTba360('${_esc(st.ma_diem_do)}')" class="px-2.5 py-1 rounded-lg bg-white border border-blue-300 text-[#164397] text-[11px] font-bold hover:bg-blue-50 cursor-pointer">🔍 Xem 360° TBA</button>
+          <button type="button" onclick="if (typeof jumpToLvTransfer === 'function') jumpToLvTransfer('${_esc(st.ma_diem_do)}')" class="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-700 text-[11px] font-bold hover:bg-emerald-50 cursor-pointer">⚡ Kiểm tra san tải (Tab 9)</button>
+        </div>
       </div>
       <div class="space-y-2.5">${cards || '<div class="text-xs text-slate-500">Không có phương án khả dụng.</div>'}</div>
     </div>`;
@@ -248,6 +252,14 @@
       }, 80);
     }
   }
+
+  window.openInvTba360 = function (code) {
+    if (typeof openDrawer !== 'function') return;
+    const found = (typeof allTba !== 'undefined' && Array.isArray(allTba))
+      ? allTba.find(x => x.ma_diem_do === code)
+      : null;
+    openDrawer(found?.he_thong || 'DSPM', code);
+  };
 
   window.exportLvInvestmentExcel = async function () {
     const btn = document.getElementById('btnInvExport');
