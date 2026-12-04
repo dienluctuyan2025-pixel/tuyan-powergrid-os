@@ -636,7 +636,8 @@ def evaluate_tba_investment(
         saved_kwh_rec = _calc_vt12_annual_kwh(saved_kw_rec, vt12)
         direct_rec = round(rec_km * float(f_params["lv_recond_per_km_tr"]), 2)
         capex_rec = round(direct_rec * float(f_params["indirect_factor"]), 2)
-        extra_sales_rec = max(0.0, (s_max * 0.04) * cosphi * 3500.0) if (vdrop_bef > 5.0 or (sdm > 0 and s_max / sdm >= 0.8)) else 0.0
+        vd_rel_rec = max(0.0, min(1.0, (vdrop_bef - vdrop_rec) / max(0.5, vdrop_bef - 4.5))) if vdrop_bef > 5.0 else 0.0
+        extra_sales_rec = (max(0.0, (s_max * 0.04) * cosphi * 3500.0) * vd_rel_rec) if vd_rel_rec > 0.05 else 0.0
         fin_rec = calc_financial_metrics(capex_rec, saved_kwh_rec, extra_sales_kwh_yr=extra_sales_rec, params=f_params)
         options.append({
             "type": "RECONDUCTOR",
@@ -674,27 +675,37 @@ def evaluate_tba_investment(
         ds_p = sub_list_map.get(split_pole, [split_pole])
         cand_splits = [(0.0, split_pole, ds_p, float(sub_kva_map.get(split_pole, 0.0)))]
     else:
-        longest_fd = max(geom_bef["feeder_radii_m"].items(), key=lambda x: x[1])[0] if geom_bef.get("feeder_radii_m") else ""
+        bad_fds = {
+            e["feeder"]
+            for e in (tree.get("edges") or [])
+            if not e.get("is_tie") and (float(e.get("vdrop_to_pct") or 0.0) > 5.0 or float(e.get("loading_pct") or 0.0) >= 55.0)
+        }
+        for fk, frad in (geom_bef.get("feeder_radii_m") or {}).items():
+            if frad > 600.0:
+                bad_fds.add(fk)
         p_fd_map = tree.get("pole_feeder") or {}
+        by_fd_cands: Dict[str, List[Tuple[float, str, List[str], float]]] = defaultdict(list)
         for sc_p, ds_p in sub_list_map.items():
-            if p_fd_map.get(sc_p) == "TBA_TU" or len(ds_p) < 3:
+            fd_p = p_fd_map.get(sc_p) or ""
+            if fd_p == "TBA_TU" or len(ds_p) < 3:
                 continue
             sk_v = float(sub_kva_map.get(sc_p, 0.0))
             if sk_v < max(10.0, 0.08 * s_max) or sk_v > 0.75 * s_max:
                 continue
-            # Strongly prioritize poles on the longest/bottleneck feeder
-            fd_bonus = 0.0 if p_fd_map.get(sc_p) == longest_fd else 40.0
-            score_c = abs(sk_v - 0.40 * s_max) + fd_bonus + (15.0 if sc_p in sh_map else 0.0)
-            cand_splits.append((score_c, sc_p, ds_p, sk_v))
-        cand_splits.sort(key=lambda x: x[0])
+            score_c = abs(sk_v - 0.35 * s_max) + (15.0 if sc_p in sh_map else 0.0)
+            by_fd_cands[fd_p].append((score_c, sc_p, ds_p, sk_v))
+        # Take top 6 balanced cuts from every violating feeder first, then others
+        for fd_k in sorted(by_fd_cands.keys(), key=lambda x: (0 if x in bad_fds else 1, -float((geom_bef.get("feeder_radii_m") or {}).get(x, 0.0)))):
+            by_fd_cands[fd_k].sort(key=lambda x: x[0])
+            cand_splits.extend(by_fd_cands[fd_k][:6])
 
     split_cands_meta: List[Dict[str, Any]] = [
         {"pole": sc_p, "feeder": (tree.get("pole_feeder") or {}).get(sc_p, ""), "load_kva": round(sk_v, 1), "poles_count": len(ds_p)}
-        for _, sc_p, ds_p, sk_v in cand_splits[:12]
+        for _, sc_p, ds_p, sk_v in cand_splits[:15]
     ]
 
     best_new_tba: Optional[Dict[str, Any]] = None
-    for _, sp_pole, ds_p, sk_new in cand_splits[:20]:
+    for _, sp_pole, ds_p, sk_new in cand_splits[:24]:
         ds_set = set(ds_p)
         rem_s_old = max(0.0, s_max - sk_new)
         new_sdm = int(new_tba_kva) if new_tba_kva else _select_standard_mba_size(sk_new, is_1p=is_1p)
@@ -813,8 +824,12 @@ def evaluate_tba_investment(
         lv_cost_tr = round(lv_est_km * float(f_params["lv_new_per_km_tr"]), 2)
         direct_new = base_tba_tr + mv_cost_tr + lv_cost_tr
         capex_new = round(direct_new * float(f_params["indirect_factor"]), 2)
-        # Incremental sales unlocked by relieving overload/voltage drop
-        extra_sales = max(0.0, (s_max * 0.05) * cosphi * 4000.0) if (s_max / sdm >= 0.8 or vdrop_bef > 5.0) else 0.0
+        # Incremental sales unlocked proportionally to actual bottleneck relief
+        vd_rel_n = max(0.0, min(1.0, (vdrop_bef - max_vd_aft) / max(0.5, vdrop_bef - 4.5))) if vdrop_bef > 5.0 else 0.0
+        ld_bef_pct = (s_max / sdm * 100.0) if sdm > 0 else 0.0
+        ld_rel_n = max(0.0, min(1.0, (ld_bef_pct - (rem_s_old / sdm * 100.0)) / max(5.0, ld_bef_pct - 75.0))) if ld_bef_pct >= 80.0 else 0.0
+        rel_n = max(vd_rel_n, ld_rel_n)
+        extra_sales = max(0.0, (s_max * 0.05) * cosphi * 4000.0) * rel_n
         fin_new = calc_financial_metrics(capex_new, max(0.0, saved_kwh_net), extra_sales_kwh_yr=extra_sales, params=f_params)
 
         cand_obj = {
@@ -847,6 +862,8 @@ def evaluate_tba_investment(
             "saved_loss_kw": round(saved_var_kw, 3),
             "saved_loss_kwh_yr": round(saved_kwh_net, 0),
             "financial": fin_new,
+            "_new_loss_kw": float(bfs_new["total_loss_kw"]),
+            "_new_vd_pct": float(bfs_new["max_vdrop_pct"]),
             "_rank_key": (
                 0 if (max_rad_aft <= 600.0 and max_vd_aft <= 5.0) else 1,
                 round(max_rad_aft / 50.0),
@@ -858,6 +875,8 @@ def evaluate_tba_investment(
             best_new_tba = cand_obj
 
     if best_new_tba:
+        new_grid_loss_h = float(best_new_tba.pop("_new_loss_kw", 0.0))
+        new_grid_vd_h = float(best_new_tba.pop("_new_vd_pct", 0.0))
         best_new_tba.pop("_rank_key", None)
         options.append(best_new_tba)
 
@@ -891,24 +910,22 @@ def evaluate_tba_investment(
                     excluded_nodes=ds_best_set, shared_poles_map=sh_map, span_spec_map=sp_map_hyb,
                     k_kcb=k_kcb, v_root_pu=v_root_hyb, is_single_phase_station=is_1p,
                 )
-                # Compute new grid vdrop/loss from best_new_tba
                 new_sdm_h = int(best_new_tba["new_tba_sdm_kva"])
                 dp0_h, dpk_h, _ = _mba_lookup_spec(new_sdm_h)
                 sk_new_h = float(best_new_tba["after"]["new_s_max_kva"])
                 mba_cu_old_h = dpk_bef * ((rem_s_h / sdm) ** 2) if sdm > 0 else 0.0
                 mba_cu_new_h = dpk_h * ((sk_new_h / new_sdm_h) ** 2) if new_sdm_h > 0 else 0.0
-                new_grid_loss_h = float(best_new_tba["after"]["grid_loss_kw"]) - (float(bfs_old_aft["total_loss_kw"]) if False else 0.0)
-                # Re-use best_new_tba net savings + incremental savings on old grid
-                inc_saved_kw = max(0.0, float(best_new_tba["after"]["grid_loss_kw"]) - (float(bfs_hyb_old["total_loss_kw"]) + float(best_new_tba["after"]["grid_loss_kw"]) - float(bfs_hyb_old["total_loss_kw"])))
-                # Exact total variable loss reduction vs before:
-                saved_kwh_hyb = float(best_new_tba["saved_loss_kwh_yr"]) + _calc_vt12_annual_kwh(max(0.0, loss_grid_bef * 0.15), vt12)
+                tot_var_hyb_aft = float(bfs_hyb_old["total_loss_kw"]) + new_grid_loss_h + mba_cu_old_h + mba_cu_new_h
+                saved_var_hyb_kw = (loss_grid_bef + mba_cu_bef) - tot_var_hyb_aft
+                saved_kwh_hyb = _calc_vt12_annual_kwh(saved_var_hyb_kw, vt12) - (dp0_h * 8760.0)
+                hyb_vd = round(max(new_grid_vd_h, float(bfs_hyb_old["max_vdrop_pct"])), 2)
                 direct_rec_h = round(rem_rec_km * float(f_params["lv_recond_per_km_tr"]), 2)
                 ind_rec_h = round(direct_rec_h * (float(f_params["indirect_factor"]) - 1.0), 2)
                 capex_hyb = round(float(best_new_tba["capex_tr"]) + direct_rec_h * float(f_params["indirect_factor"]), 2)
-                extra_sales_h = max(0.0, (s_max * 0.06) * cosphi * 4000.0)
+                vd_rel_h = max(0.0, min(1.0, (vdrop_bef - hyb_vd) / max(0.5, vdrop_bef - 4.5))) if vdrop_bef > 5.0 else 0.0
+                extra_sales_h = max(0.0, (s_max * 0.05) * cosphi * 4000.0) * vd_rel_h
                 fin_hyb = calc_financial_metrics(capex_hyb, max(0.0, saved_kwh_hyb), extra_sales_kwh_yr=extra_sales_h, params=f_params)
                 cb_b = best_new_tba["capex_breakdown"]
-                hyb_vd = round(min(float(best_new_tba["after"]["vdrop_pct"]), float(bfs_hyb_old["max_vdrop_pct"])), 2)
                 options.append({
                     "type": "HYBRID",
                     "title": f"Kết hợp: Cấy TBA {new_sdm_h} kVA ({best_new_tba['hub_pole']}) + Nâng trục lộ còn lại ({rem_rec_km:.2f} km)",
@@ -930,8 +947,9 @@ def evaluate_tba_investment(
                     "after": {
                         **best_new_tba["after"],
                         "vdrop_pct": hyb_vd,
+                        "grid_loss_kw": round(float(bfs_hyb_old["total_loss_kw"]) + new_grid_loss_h, 3),
                     },
-                    "saved_loss_kw": best_new_tba["saved_loss_kw"],
+                    "saved_loss_kw": round(saved_var_hyb_kw, 3),
                     "saved_loss_kwh_yr": round(saved_kwh_hyb, 0),
                     "financial": fin_hyb,
                 })
