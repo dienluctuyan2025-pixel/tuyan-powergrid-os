@@ -1952,10 +1952,10 @@ async function _checkTthtExpiryBanner() {
       _showDataAlertPopup(
         'Phiên TTHT đã hết hạn (24h)',
         isCloud
-          ? 'Phiên <b>ttht.cpc.vn</b> hiện đã hết hạn — chưa quét được thay đổi lưới/cột mới nhất. Vui lòng mở máy có VPN để gia hạn 2FA và đồng bộ lại dữ liệu!'
+          ? 'Phiên <b>ttht.cpc.vn</b> hiện đã hết hạn — chưa quét được thay đổi lưới/cột mới nhất. Bạn có thể bấm gia hạn TTHT (dán Cookie từ trình duyệt đang bật VPN) ngay tại đây!'
           : 'Hệ thống phát hiện phiên <b>ttht.cpc.vn</b> đã hết hạn hoặc bị ngắt — không thể tự động quét thay đổi lưới mới. Dữ liệu cũ trong kho vẫn dùng bình thường, nhưng Admin cần gia hạn lại phiên 2FA.',
-        isCloud ? '✓ Đã hiểu' : '🔑 Gia hạn TTHT ngay',
-        () => { if (!isCloud && typeof openTthtSyncModal === 'function') openTthtSyncModal(); },
+        '🔑 Gia hạn TTHT ngay',
+        () => { if (typeof openTthtSyncModal === 'function') openTthtSyncModal(); },
         'ttht_alert_dismissed',
         '1'
       );

@@ -131,4 +131,13 @@ def fb_hydrate_sqlite(conn: Any) -> None:
                     c.get("action_date", ""), c.get("updated_at", ""),
                 ),
             )
+
+    ttht_sess = (state.get("ttht_session") or {}).get("current")
+    if isinstance(ttht_sess, dict) and ttht_sess.get("ttht_cookie"):
+        for k in ("ttht_cookie", "ttht_user_info"):
+            if ttht_sess.get(k):
+                conn.execute(
+                    "INSERT INTO app_settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                    (k, ttht_sess[k]),
+                )
     conn.commit()

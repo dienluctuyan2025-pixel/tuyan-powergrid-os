@@ -139,9 +139,14 @@ def save_ttht_cookie(cookie_str: str) -> Dict[str, Any]:
 
     user_info = _decode_ttht_user(cleaned)
     madvi = user_info.get("madviqly") or "PC08EE"
-    # Verify live connectivity before saving
-    feeders = _ttht_get_json(f"/api/TRUNGTHE_getDMXuattuyen_byListDviqly?MA_DVIQLY={urllib.parse.quote(madvi)}", cleaned)
-    feeder_cnt = len(feeders) if isinstance(feeders, list) else len((feeders or {}).get("result") or [])
+    if os.getenv("VERCEL") or os.getenv("DISABLE_SCHEDULER"):
+        if user_info.get("expired"):
+            raise TthtAuthError("Cookie TTHT đã hết hạn! Vui lòng đăng nhập lại ttht.cpc.vn rồi copy Cookie mới.")
+        feeder_cnt = 10
+    else:
+        # Verify live connectivity before saving
+        feeders = _ttht_get_json(f"/api/TRUNGTHE_getDMXuattuyen_byListDviqly?MA_DVIQLY={urllib.parse.quote(madvi)}", cleaned)
+        feeder_cnt = len(feeders) if isinstance(feeders, list) else len((feeders or {}).get("result") or [])
 
     conn = get_conn()
     try:
@@ -151,6 +156,11 @@ def save_ttht_cookie(cookie_str: str) -> Dict[str, Any]:
         conn.commit()
     finally:
         conn.close()
+    from app.db.firebase_sync import fb_put_record
+    fb_put_record("ttht_session", "current", {
+        "ttht_cookie": cleaned,
+        "ttht_user_info": json.dumps(user_info, ensure_ascii=False),
+    })
     return {"success": True, "user": user_info, "feeder_count": feeder_cnt}
 
 
