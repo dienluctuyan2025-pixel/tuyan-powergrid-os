@@ -57,7 +57,7 @@ def _r1_at_50c(spec: Dict[str, Any]) -> float:
 def _get_pole_feeders(so_cot: str) -> Set[str]:
     """Return candidate feeder letters for a pole, handling boundary 'R' and SHARED_PREFIXES."""
     s = (so_cot or "").strip().upper().lstrip("'")
-    if not s or s.startswith("CB"):
+    if not s:
         return set()
     if "_" in s:
         tail = s.rsplit("_", 1)[-1]
@@ -74,9 +74,9 @@ def _get_pole_feeders(so_cot: str) -> Set[str]:
 
 
 def _extract_feeder_name(so_cot: str) -> str:
-    """Extract LV feeder letter from pole name: 'A12'->'A', 'RB2/11'->'B', 'CA3'->'C', 'T524'/'CB1'->'TBA_TU'."""
+    """Extract LV feeder letter from pole name: 'A12'->'A', 'RB2/11'->'B', 'CA3'->'C', 'T524'->'TBA_TU'."""
     s = (so_cot or "").strip().upper().lstrip("'")
-    if not s or s.startswith("CB") or re.match(r"^T\d+", s):
+    if not s or re.match(r"^T\d+", s):
         return "TBA_TU"
     fset = _get_pole_feeders(s)
     if len(fset) == 1:
