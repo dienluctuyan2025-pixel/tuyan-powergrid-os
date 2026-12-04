@@ -1351,10 +1351,14 @@ def _build_lv_tree_and_bfs(
                 e_wire = sw.get("wire_type", default_trunk_wire)
                 e_ampacity = float((sw.get("spec") or CONDUCTOR_SPECS.get(e_wire, spec)).get("ampacity") or 210.0)
                 e_i_amp = float(bfs_final.get("branch_currents_a", {}).get(cur, 0.0))
+                sh_par = shared_poles_map.get(par, set()) or (_get_pole_feeders(par) if len(_get_pole_feeders(par)) >= 2 else set())
+                sh_cur = shared_poles_map.get(cur, set()) or (_get_pole_feeders(cur) if len(_get_pole_feeders(cur)) >= 2 else set())
+                sh_both = sorted(sh_par & sh_cur) if (sh_par and sh_cur) else sorted(sh_cur if len(sh_cur) >= 2 and pole_feeder.get(par) == "TBA_TU" else set())
                 edges.append({
                     "from": par,
                     "to": cur,
                     "feeder": fd,
+                    "shared_feeders": sh_both if len(sh_both) >= 2 else [],
                     "is_tie": False,
                     "wire_type": e_wire,
                     "wire_source": sw.get("source", "Mặc định"),
