@@ -2193,6 +2193,24 @@ function _renderLvLeafletMap(d) {
 
   // Draw network edges from backend BFS tree + Tie-Switches
   const labeledFdMid = new Set();
+  const sharedOffsetPolylines = [];
+  const _calcOffsetLatLngs = (p1, p2, offsetPx) => {
+    if (!offsetPx) return [[p1.lat, p1.lon], [p2.lat, p2.lon]];
+    const pt1 = map.latLngToLayerPoint([p1.lat, p1.lon]);
+    const pt2 = map.latLngToLayerPoint([p2.lat, p2.lon]);
+    const dx = pt2.x - pt1.x, dy = pt2.y - pt1.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = (-dy / len) * offsetPx, ny = (dx / len) * offsetPx;
+    const o1 = map.layerPointToLatLng([pt1.x + nx, pt1.y + ny]);
+    const o2 = map.layerPointToLatLng([pt2.x + nx, pt2.y + ny]);
+    return [[o1.lat, o1.lng], [o2.lat, o2.lng]];
+  };
+  map.on('zoomend', () => {
+    sharedOffsetPolylines.forEach(item => item.pl.setLatLngs(_calcOffsetLatLngs(item.p1, item.p2, item.offsetPx)));
+  });
+
+  // Group spans by undirected pole pair so shared 2-feeder/3-feeder spans draw parallel colored lines instead of overlapping
+  const spanGroups = new Map();
   (d.edges || []).forEach(e => {
     const p1 = pmap[e.from];
     const p2 = pmap[e.to];
@@ -2200,12 +2218,28 @@ function _renderLvLeafletMap(d) {
     if (e.is_tie) {
       L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], { color: '#06b6d4', weight: 2.5, dashArray: '4, 6', opacity: 0.9 })
         .addTo(map).bindTooltip(`🔗 Tie-Switch: ${e.from} ↔ ${e.to}`);
-    } else {
-      const isCutDs = dsSet.has(e.from) && dsSet.has(e.to);
-      const isAfter = lvTabState.mapPhase === 'after';
-      const curW = e.wire_type || d.wire_type || 'ABC70';
-      const curSrc = e.wire_source || 'Mặc định';
-      let col = colors[e.feeder] || '#475569';
+      return;
+    }
+    const gKey = [e.from, e.to].sort().join('||');
+    if (!spanGroups.has(gKey)) spanGroups.set(gKey, { e, p1, p2, feeders: [] });
+    const grp = spanGroups.get(gKey);
+    const fds = (Array.isArray(e.shared_feeders) && e.shared_feeders.length >= 2) ? e.shared_feeders : [e.feeder];
+    fds.forEach(f => {
+      if (f && !grp.feeders.includes(f)) grp.feeders.push(f);
+    });
+  });
+
+  spanGroups.forEach(({ e, p1, p2, feeders }) => {
+    const isCutDs = dsSet.has(e.from) && dsSet.has(e.to);
+    const isAfter = lvTabState.mapPhase === 'after';
+    const curW = e.wire_type || d.wire_type || 'ABC70';
+    const curSrc = e.wire_source || 'Mặc định';
+    const fdList = feeders.length ? feeders : [e.feeder];
+    const isShared = fdList.length >= 2;
+    const lenM = Math.round(e.length_m || map.distance([p1.lat, p1.lon], [p2.lat, p2.lon]));
+
+    fdList.forEach((fdName, idx) => {
+      let col = colors[fdName] || '#475569';
       if (lvTabState.mapLayer === 'loading') {
         const lpct = Number(e.loading_pct || 0) * (isAfter && !isCutDs ? 0.85 : 1.0);
         col = _lvHeatColor(lpct, 50, 80, 100);
@@ -2215,16 +2249,19 @@ function _renderLvLeafletMap(d) {
       } else if (isCutDs) {
         col = isAfter ? '#10b981' : '#f97316';
       }
-      const wPx = isCutDs ? 4.2 : _lvWireWidth(curW);
-      const pl = L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], {
+      const wPx = isCutDs ? 4.2 : (isShared ? Math.max(2.6, _lvWireWidth(curW) * 0.85) : _lvWireWidth(curW));
+      const offsetPx = isShared ? (idx - (fdList.length - 1) / 2) * 4.5 : 0;
+      const pl = L.polyline(_calcOffsetLatLngs(p1, p2, offsetPx), {
         color: col,
         weight: wPx,
         dashArray: (isAfter && isCutDs) ? '6, 4' : null,
-        opacity: 0.9,
+        opacity: 0.92,
       }).addTo(map);
-      const lenM = Math.round(e.length_m || map.distance([p1.lat, p1.lon], [p2.lat, p2.lon]));
-      if (lvTabState.showSpanLabels) {
-        pl.bindTooltip(`${_lvEsc(curW)} · ${lenM}m`, {
+      if (offsetPx !== 0) sharedOffsetPolylines.push({ pl, p1, p2, offsetPx });
+
+      const sharedBadge = isShared ? ` | 🔀 Đi chung ${fdList.length} lộ (${fdList.join(' + ')})` : '';
+      if (lvTabState.showSpanLabels && idx === 0) {
+        pl.bindTooltip(`${isShared ? `[${fdList.join('+')}] ` : ''}${_lvEsc(curW)} · ${lenM}m`, {
           permanent: true,
           direction: 'center',
           className: e.wire_tier === 1
@@ -2232,14 +2269,14 @@ function _renderLvLeafletMap(d) {
             : 'text-[9px] font-bold text-slate-800 bg-white/90 border border-slate-300 px-1 py-0 rounded shadow-sm',
         });
       } else {
-        pl.bindTooltip(`${_lvEsc(e.from)} → ${_lvEsc(e.to)} | <b>${_lvEsc(curW)}</b> · ${lenM}m | I=${e.i_amp ?? 0}A (${e.loading_pct ?? 0}%) | ΔU=${e.vdrop_to_pct ?? 0}%`, { sticky: true });
+        pl.bindTooltip(`${_lvEsc(e.from)} → ${_lvEsc(e.to)} (Lộ ${_lvEsc(fdName)}${sharedBadge}) | <b>${_lvEsc(curW)}</b> · ${lenM}m | I=${e.i_amp ?? 0}A (${e.loading_pct ?? 0}%) | ΔU=${e.vdrop_to_pct ?? 0}%`, { sticky: true });
       }
       if (!lvTabState.rulerActive) {
         pl.bindPopup(() => {
           const opts = ['ABC95_95', 'ABC95_70', 'ABC95_50', 'ABC120', 'ABC95', 'ABC70', 'ABC50', 'AV-120', 'AV-95', 'AV-70', 'AV-50', 'CV-95', 'CV-70', 'AUTO'];
           const dsSpans = _getLvSubtreeSpans(d.edges, e.from, e.to);
           return `<div class="text-xs space-y-1.5 min-w-[240px]">
-            <div class="font-bold text-[#164397]">Khoảng cột ${_lvEsc(e.from)} → ${_lvEsc(e.to)} (Lộ ${_lvEsc(e.feeder)})</div>
+            <div class="font-bold text-[#164397]">Khoảng cột ${_lvEsc(e.from)} → ${_lvEsc(e.to)} (${isShared ? `Đi chung Lộ ${_lvEsc(fdList.join(' + '))}` : `Lộ ${_lvEsc(fdName)}`})</div>
             <div>Dài: <b>${e.length_m ?? 40} m</b> • Dòng tải: <b>${e.i_amp ?? 0} A / ${e.ampacity ?? 210} A</b> (${e.loading_pct ?? 0}%) • ΔU nút: <b>${e.vdrop_to_pct ?? 0}%</b></div>
             <div>Dây hiện tại: <b>${_lvEsc(curW)}</b> <span class="text-slate-500">(${_lvEsc(curSrc)})</span></div>
             <div>
@@ -2251,11 +2288,11 @@ function _renderLvLeafletMap(d) {
               <button type="button" onclick="saveLvSpanWireOverride('${_lvEsc(e.from)}','${_lvEsc(e.to)}', document.getElementById('lvSpanWirePopSel').value)" class="px-2 py-1 rounded bg-[#164397] text-white font-bold cursor-pointer text-[11px]" data-tip="Thực hiện thao tác: Lưu 1 khoảng.">Lưu 1 khoảng</button>
               ${dsSpans.length > 1 ? `<button type="button" onclick="saveLvSpanWireSubtree('${_lvEsc(e.from)}','${_lvEsc(e.to)}', document.getElementById('lvSpanWirePopSel').value)" class="px-2 py-1 rounded bg-emerald-600 text-white font-bold cursor-pointer text-[11px]" data-tip="Thực hiện thao tác: Áp cả nhánh ( khoảng).">Áp cả nhánh (${dsSpans.length} khoảng)</button>` : ''}
             </div>
-            <div class="pt-0.5"><button type="button" onclick="openLvWireEditorModal('${_lvEsc(e.feeder || 'ALL')}', '${_lvEsc(st.ma_diem_do)}')" class="text-[10px] text-[#164397] font-semibold underline cursor-pointer" data-tip="Mở bảng chỉnh sửa tiết diện dây dẫn theo lộ hoặc từng khoảng cột cho trạm này.">🛠️ Mở bảng sửa dây ${_lvEsc(st.ten_tba)}...</button></div>
+            <div class="pt-0.5"><button type="button" onclick="openLvWireEditorModal('${_lvEsc(fdName || 'ALL')}', '${_lvEsc(st.ma_diem_do)}')" class="text-[10px] text-[#164397] font-semibold underline cursor-pointer" data-tip="Mở bảng chỉnh sửa tiết diện dây dẫn theo lộ hoặc từng khoảng cột cho trạm này.">🛠️ Mở bảng sửa dây ${_lvEsc(st.ten_tba)}...</button></div>
           </div>`;
         });
       }
-    }
+    });
   });
 
   // Draw TBA A -> root poles connectors ONLY when the feeder root does not already connect via a shared/TBA_TU pole in edges
