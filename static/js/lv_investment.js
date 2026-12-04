@@ -3,10 +3,12 @@
   const invState = {
     screening: null,
     filterType: 'needs',
+    xtFilter: '',
     searchText: '',
     selectedCode: null,
     evalData: null,
     activeOptType: null,
+    mapMode: 'option',
     map: null,
     mapLayers: null,
     legendCtrl: null,
@@ -41,6 +43,11 @@
       const resp = await fetch('/api/investment/screen');
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       invState.screening = await resp.json();
+      const xtSel = document.getElementById('invXtFilter');
+      if (xtSel) {
+        const xts = [...new Set((invState.screening.stations || []).map(s => s.xt).filter(Boolean))].sort();
+        xtSel.innerHTML = '<option value="">Tất cả Xuất tuyến 22kV</option>' + xts.map(x => `<option value="${_esc(x)}">${_esc(x)}</option>`).join('');
+      }
       renderInvSummary();
       renderInvScreening();
       const firstNeed = (invState.screening.stations || []).find(s => s.recommended_action !== 'Bình thường') || (invState.screening.stations || [])[0];
@@ -66,6 +73,20 @@
     renderInvScreening();
   };
 
+  window.onInvXtFilter = function (val) {
+    invState.xtFilter = String(val || '').trim();
+    renderInvScreening();
+  };
+
+  window.setInvMapMode = function (mode) {
+    invState.mapMode = mode === 'heatmap' ? 'heatmap' : 'option';
+    document.querySelectorAll('[data-invmapmode]').forEach(btn => {
+      const act = btn.dataset.invmapmode === invState.mapMode;
+      btn.className = `px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer ${act ? 'bg-[#164397] text-white' : 'bg-slate-100 text-slate-700'}`;
+    });
+    renderInvMap();
+  };
+
   function renderInvSummary() {
     const s = invState.screening?.summary;
     if (!s) return;
@@ -84,6 +105,7 @@
     const q = invState.searchText;
     const f = invState.filterType;
     const list = (invState.screening.stations || []).filter(st => {
+      if (invState.xtFilter && st.xt !== invState.xtFilter) return false;
       if (f === 'needs' && st.recommended_action === 'Bình thường') return false;
       if (f === 'new_tba' && st.recommended_action !== 'Cấy mới TBA') return false;
       if (f === 'overload' && !st.flags?.overloaded) return false;
@@ -139,6 +161,7 @@
       if (whatIfOpts?.split_pole) payload.split_pole = whatIfOpts.split_pole;
       if (whatIfOpts?.new_tba_kva) payload.new_tba_kva = Number(whatIfOpts.new_tba_kva);
       if (whatIfOpts?.reconductor_wire) payload.reconductor_wire = whatIfOpts.reconductor_wire;
+      if (whatIfOpts?.load_growth_pct) payload.load_growth_pct = Number(whatIfOpts.load_growth_pct);
       const resp = await fetch('/api/investment/evaluate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -152,6 +175,7 @@
       renderInvEvaluation(whatIfOpts || {});
       renderInvMap();
       renderInvCharts();
+      renderInvCashflowAndTopo();
     } catch (e) {
       if (box) box.innerHTML = `<div class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">Không mô phỏng được trạm ${_esc(code)}: ${_esc(e.message)}</div>`;
     }
@@ -161,6 +185,7 @@
     invState.activeOptType = optType;
     renderInvEvaluation(window._lastInvWhatIf || {});
     renderInvMap();
+    renderInvCashflowAndTopo();
   };
 
   window.rerunInvWhatIf = function () {
@@ -169,6 +194,7 @@
       split_pole: document.getElementById('invWiSplitPole')?.value || '',
       new_tba_kva: document.getElementById('invWiNewSdm')?.value || '',
       reconductor_wire: document.getElementById('invWiWire')?.value || 'ABC95_70',
+      load_growth_pct: document.getElementById('invWiGrowth')?.value || '5',
     };
     window._lastInvWhatIf = opts;
     selectInvStation(invState.selectedCode, opts);
@@ -229,13 +255,21 @@
       ${(() => {
         const recOpt = opts.find(o => o.type === recType);
         const worstFd = fds.slice().sort((a, b) => (b.max_vdrop_pct - a.max_vdrop_pct) || (b.max_radius_m - a.max_radius_m))[0];
+        const tf = data.transfer_feasibility || {};
+        const fc = data.forecast_2029 || {};
         const diagTxt = [];
         if (st.load_pct >= 80) diagTxt.push(`MBA mang tải cao <b>${_fmtNum(st.load_pct, 1)}%</b>`);
         if (worstFd && worstFd.max_radius_m > 600) diagTxt.push(`Lộ <b>${_esc(worstFd.feeder)}</b> bán kính dài <b>${_fmtNum(worstFd.max_radius_m, 0)}m</b> (&gt;600m)`);
         if (worstFd && worstFd.max_vdrop_pct > 5) diagTxt.push(`Sụt áp cuối Lộ <b>${_esc(worstFd.feeder)}</b> đạt <b>${_fmtNum(worstFd.max_vdrop_pct, 2)}%</b> (&gt;5%)`);
         const recSummary = recOpt ? `Đề xuất tối ưu: <b class="text-[#164397]">${_esc(recOpt.title)}</b> — TMĐT <b>${_fmtNum(recOpt.capex_tr, 1)} Tr.đ</b>, NPV <b>${_fmtNum(recOpt.financial?.npv_tr, 1)} Tr.đ</b>, B/C <b>${_fmtNum(recOpt.financial?.bc_ratio, 2)}</b>.` : '';
-        return `<div class="mb-3 rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-2 text-[11px] text-slate-800">
-          <b>🩺 Kết luận Kỹ sư trưởng:</b> ${diagTxt.length ? diagTxt.join(' • ') + '.' : 'Lưới vận hành sát ngưỡng.'} ${recSummary}
+        const nbTop = (tf.neighbors || [])[0];
+        const tfBadge = tf.can_transfer && nbTop
+          ? `<span class="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">✅ Có thể san tải Tab 9 sang ${_esc(nbTop.ten_tba)} (${_fmtNum(nbTop.dist_m, 0)}m, dư ${_fmtNum(nbTop.spare_kva, 0)} kVA)</span>`
+          : `<span class="inline-block px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">⚠️ Không có TBA lân cận đủ dự phòng san tải (bắt buộc ĐTXD)</span>`;
+        const fcBadge = `<span class="inline-block px-2 py-0.5 rounded ${fc.will_overload_2029 ? 'bg-rose-100 text-rose-700 font-bold' : 'bg-blue-100 text-[#164397] font-semibold'}">📈 Dự báo năm 2029 (+${_fmtNum(fc.growth_pct, 0)}%/năm): Tải ${_fmtNum(fc.load_pct_2029, 1)}% (${_fmtNum(fc.s_max_2029_kva, 1)} kVA)</span>`;
+        return `<div class="mb-3 rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-2 text-[11px] text-slate-800 space-y-1.5">
+          <div><b>🩺 Kết luận Kỹ sư trưởng:</b> ${diagTxt.length ? diagTxt.join(' • ') + '.' : 'Lưới vận hành sát ngưỡng.'} ${recSummary}</div>
+          <div class="flex flex-wrap items-center gap-2 text-[10px]">${tfBadge}${fcBadge}</div>
         </div>`;
       })()}
       <div class="overflow-x-auto rounded-xl border border-slate-200">
@@ -244,15 +278,31 @@
             <tr>
               <th class="px-2 py-1.5">Lộ xuất tuyến</th>
               <th class="px-2 py-1.5 text-right">Số cột</th>
-              <th class="px-2 py-1.5 text-right">Chiều dài ĐZHA</th>
-              <th class="px-2 py-1.5 text-right">Bán kính max</th>
+              <th class="px-2 py-1.5 text-right" data-tip="Đoạn đi chung + Đoạn đi riêng = Tổng chiều dài dọc theo lộ">Chiều dài (Chung+Riêng)</th>
+              <th class="px-2 py-1.5 text-right" data-tip="Chiều dài đường dây từ TBA gốc tới cột xa nhất của lộ">Bán kính max</th>
               <th class="px-2 py-1.5 text-right">Phụ tải định mức</th>
               <th class="px-2 py-1.5 text-right">Sụt áp max</th>
               <th class="px-2 py-1.5 text-right">Tổn thất (kW)</th>
               <th class="px-2 py-1.5 text-center">Đánh giá lộ</th>
             </tr>
           </thead>
-          <tbody>${fdRows || '<tr><td colspan="8" class="p-3 text-center text-slate-400">Chưa tách lộ chi tiết</td></tr>'}</tbody>
+          <tbody>${fds.map(f => {
+            const radBad = f.max_radius_m > 600;
+            const vdBad = f.max_vdrop_pct > 5;
+            const badge = (radBad || vdBad)
+              ? '<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">Vi phạm</span>'
+              : '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">Đạt chuẩn</span>';
+            return `<tr class="border-t border-slate-100">
+              <td class="px-2 py-1.5 font-bold text-[#164397]">Lộ ${_esc(f.feeder)}</td>
+              <td class="px-2 py-1.5 text-right num">${f.poles_count}</td>
+              <td class="px-2 py-1.5 text-right num">${_fmtNum(f.length_km, 2)} km <span class="text-[10px] text-slate-400">(${_fmtNum(f.shared_km, 2)}+${_fmtNum(f.own_km, 2)})</span></td>
+              <td class="px-2 py-1.5 text-right num ${radBad ? 'text-rose-600 font-bold' : ''}">${_fmtNum(f.max_radius_m, 0)} m</td>
+              <td class="px-2 py-1.5 text-right num">${_fmtNum(f.load_kva, 1)} kVA</td>
+              <td class="px-2 py-1.5 text-right num ${vdBad ? 'text-rose-600 font-bold' : ''}">${_fmtNum(f.max_vdrop_pct, 2)}%</td>
+              <td class="px-2 py-1.5 text-right num">${_fmtNum(f.loss_kw, 2)} kW</td>
+              <td class="px-2 py-1.5 text-center">${badge}</td>
+            </tr>`;
+          }).join('') || '<tr><td colspan="8" class="p-3 text-center text-slate-400">Chưa tách lộ chi tiết</td></tr>'}</tbody>
         </table>
       </div>`;
     }
@@ -260,17 +310,21 @@
     const curSplit = whatIfOpts.split_pole || (opts.find(o => o.type === 'NEW_TBA')?.split_pole || '');
     const curSdm = String(whatIfOpts.new_tba_kva || '');
     const curWire = whatIfOpts.reconductor_wire || 'ABC95_70';
+    const curGrowth = String(whatIfOpts.load_growth_pct || '5');
 
     const splitOptsHtml = ['<option value="">Tự động tối ưu</option>'].concat(
       cands.map(c => `<option value="${_esc(c.pole)}" ${curSplit === c.pole ? 'selected' : ''}>Cột ${_esc(c.pole)} (Lộ ${_esc(c.feeder)} • ${_fmtNum(c.load_kva, 1)} kVA • ${c.poles_count} cột)</option>`)
     ).join('');
 
-    const optShortLabel = { RECONDUCTOR: 'Nâng tiết diện / Mạch 2', NEW_TBA: 'Cấy mới TBA', UPGRADE_MBA: 'Nâng công suất MBA' };
+    const optShortLabel = { RECONDUCTOR: 'Nâng tiết diện / Mạch 2', NEW_TBA: 'Cấy mới TBA', HYBRID: 'Kết hợp (Cấy TBA + Nâng dây)', UPGRADE_MBA: 'Nâng công suất MBA' };
+    const cmMap = Object.fromEntries((data.criteria_matrix || []).map(x => [x.type, x]));
     const compRows = opts.map(o => {
       const f = o.financial || {};
       const a = o.after || {};
-      const ldAft = o.type === 'NEW_TBA' ? `${_fmtNum(a.old_load_pct, 0)}% / ${_fmtNum(a.new_load_pct, 0)}%` : `${_fmtNum(a.load_pct, 1)}%`;
+      const cm = cmMap[o.type] || {};
+      const ldAft = (o.type === 'NEW_TBA' || o.type === 'HYBRID') ? `${_fmtNum(a.old_load_pct, 0)}% / ${_fmtNum(a.new_load_pct, 0)}%` : `${_fmtNum(a.load_pct, 1)}%`;
       const isRec = o.type === recType;
+      const chk = `${cm.load_ok ? '✅' : '❌'}${cm.rad_ok ? '✅' : '❌'}${cm.vdrop_ok ? '✅' : '❌'}${cm.fin_ok ? '✅' : '⚠️'}`;
       return `<tr class="border-t border-slate-100 cursor-pointer hover:bg-blue-50/40 ${o.type === invState.activeOptType ? 'bg-blue-50/70' : ''}" onclick="window.selectInvOptionType('${_esc(o.type)}')">
         <td class="px-2 py-1.5 font-bold text-[#164397]">${_esc(optShortLabel[o.type] || o.type)} ${isRec ? '<span class="ml-1 text-[10px] text-amber-600">★</span>' : ''}</td>
         <td class="px-2 py-1.5 text-right num font-bold">${_fmtNum(o.capex_tr, 1)}</td>
@@ -279,6 +333,7 @@
         <td class="px-2 py-1.5 text-right num ${a.vdrop_pct <= 5 ? 'text-emerald-700 font-bold' : 'text-rose-600'}">${_fmtNum(a.vdrop_pct, 2)}%</td>
         <td class="px-2 py-1.5 text-right num ${f.npv_tr > 0 ? 'text-emerald-700 font-bold' : ''}">${_fmtNum(f.npv_tr, 1)}</td>
         <td class="px-2 py-1.5 text-right num">${_fmtNum(f.bc_ratio, 2)}</td>
+        <td class="px-2 py-1.5 text-center text-[10px]" data-tip="4 tiêu chí: Tải&lt;80% • Bán kính≤600m • Sụt áp≤5% • KTTC NPV&gt;0">${chk}</td>
       </tr>`;
     }).join('');
 
@@ -336,13 +391,14 @@
               <th class="px-2 py-1.5 text-right">Sụt áp</th>
               <th class="px-2 py-1.5 text-right">NPV (Tr.đ)</th>
               <th class="px-2 py-1.5 text-right">B/C</th>
+              <th class="px-2 py-1.5 text-center">4 Tiêu chí</th>
             </tr>
           </thead>
           <tbody>${compRows}</tbody>
         </table>
       </div>
       <div class="rounded-xl border border-slate-200 bg-slate-50/80 p-2.5 flex flex-wrap items-end gap-2 text-[11px]">
-        <div class="flex-1 min-w-[170px]">
+        <div class="flex-1 min-w-[160px]">
           <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Cột cắt tách (Cấy TBA)</label>
           <select id="invWiSplitPole" class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]">${splitOptsHtml}</select>
         </div>
@@ -362,6 +418,14 @@
             <option value="ABC95" ${curWire === 'ABC95' ? 'selected' : ''}>ABC95</option>
             <option value="ABC95_70" ${curWire === 'ABC95_70' ? 'selected' : ''}>Mạch 2 ABC95+70</option>
             <option value="ABC95_95" ${curWire === 'ABC95_95' ? 'selected' : ''}>Mạch 2 ABC95+95</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-[10px] font-bold text-slate-500 mb-0.5">Tăng trưởng tải</label>
+          <select id="invWiGrowth" class="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]">
+            <option value="5" ${curGrowth === '5' ? 'selected' : ''}>5%/năm</option>
+            <option value="7" ${curGrowth === '7' ? 'selected' : ''}>7%/năm</option>
+            <option value="10" ${curGrowth === '10' ? 'selected' : ''}>10%/năm</option>
           </select>
         </div>
         <button type="button" onclick="window.rerunInvWhatIf()" class="px-3 py-1.5 rounded-lg bg-[#164397] text-white font-bold hover:bg-[#103274] cursor-pointer">↻ Mô phỏng lại</button>
@@ -394,11 +458,12 @@
     const st = data.station || {};
     const pmap = {};
     (data.poles_detail || []).forEach(p => { if (p.lat && p.lon) pmap[p.so_cot] = p; });
-    const newOpt = (data.options || []).find(o => o.type === 'NEW_TBA');
+    const isHeat = invState.mapMode === 'heatmap';
+    const newOpt = (data.options || []).find(o => o.type === 'NEW_TBA' || o.type === 'HYBRID');
     const recOpt = (data.options || []).find(o => o.type === 'RECONDUCTOR');
-    const showRecond = invState.activeOptType === 'RECONDUCTOR' && recOpt;
-    const splitSet = new Set((!showRecond && newOpt?.split_poles_list) ? newOpt.split_poles_list : []);
-    const recEdgeSet = new Set((showRecond && recOpt?.reconductor_edges) ? recOpt.reconductor_edges.map(x => `${x[0]}::${x[1]}`) : []);
+    const showRecond = !isHeat && invState.activeOptType === 'RECONDUCTOR' && recOpt;
+    const splitSet = new Set((!isHeat && !showRecond && newOpt?.split_poles_list) ? newOpt.split_poles_list : []);
+    const recEdgeSet = new Set((!isHeat && showRecond && recOpt?.reconductor_edges) ? recOpt.reconductor_edges.map(x => `${x[0]}::${x[1]}`) : []);
     const bounds = [];
 
     const fdColors = { A: '#2563eb', B: '#059669', C: '#d97706', D: '#9333ea', E: '#0891b2' };
@@ -407,8 +472,16 @@
       if (!pf || !pt) return;
       const isRecSpan = recEdgeSet.has(`${e.from}::${e.to}`);
       const inSplit = splitSet.has(e.to);
-      const col = isRecSpan ? '#ea580c' : (inSplit ? '#dc2626' : (fdColors[e.feeder] || '#475569'));
-      const wt = isRecSpan ? 5 : (inSplit ? 4 : 2.5);
+      let col = fdColors[e.feeder] || '#475569';
+      let wt = 2.5;
+      if (isHeat) {
+        const vd = Number(e.vdrop_to_pct || 0);
+        col = vd > 5.0 ? '#dc2626' : (vd > 3.0 ? '#f59e0b' : '#10b981');
+        wt = vd > 5.0 ? 4.5 : 3;
+      } else {
+        col = isRecSpan ? '#ea580c' : (inSplit ? '#dc2626' : col);
+        wt = isRecSpan ? 5 : (inSplit ? 4 : 2.5);
+      }
       L.polyline([[pf.lat, pf.lon], [pt.lat, pt.lon]], { color: col, weight: wt, opacity: 0.9 }).addTo(invState.mapLayers);
     });
 
@@ -497,6 +570,53 @@
         data: { labels: yrs, datasets },
         options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { font: { size: 10 } } } }, scales: { x: { ticks: { font: { size: 9 } } }, y: { ticks: { font: { size: 10 } } } } },
       });
+    }
+  }
+
+  function renderInvCashflowAndTopo() {
+    const data = invState.evalData;
+    if (!data) return;
+    const cfBox = document.getElementById('invCashflowTableBox');
+    if (cfBox) {
+      const actOpt = (data.options || []).find(o => o.type === invState.activeOptType) || (data.options || [])[0];
+      const series = actOpt?.financial?.cashflow_series || [];
+      if (!series.length) {
+        cfBox.innerHTML = '<div class="text-slate-400">Không có dữ liệu dòng tiền.</div>';
+      } else {
+        const rows = series.map(r => `<tr class="border-t border-slate-100">
+          <td class="px-2 py-1 font-bold">Năm ${r.year}</td>
+          <td class="px-2 py-1 text-right num ${r.net_tr >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${_fmtNum(r.net_tr, 2)}</td>
+          <td class="px-2 py-1 text-right num font-bold ${r.cum_tr >= 0 ? 'text-emerald-700' : 'text-slate-700'}">${_fmtNum(r.cum_tr, 2)}</td>
+        </tr>`).join('');
+        cfBox.innerHTML = `<div class="text-[11px] font-bold text-[#164397] mb-1.5">${_esc(actOpt.title)}</div>
+          <table class="w-full text-[11px] text-left">
+            <thead class="bg-slate-50 text-slate-600 sticky top-0 text-[10px] uppercase">
+              <tr><th class="px-2 py-1">Năm</th><th class="px-2 py-1 text-right">Dòng tiền ròng (Tr.đ)</th><th class="px-2 py-1 text-right">Lũy kế (Tr.đ)</th></tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>`;
+      }
+    }
+
+    const topoBox = document.getElementById('invTopoTreeBox');
+    if (topoBox) {
+      const byFd = {};
+      (data.poles_detail || []).forEach(p => {
+        if (!p.feeder || p.feeder === 'TBA_TU') return;
+        (byFd[p.feeder] = byFd[p.feeder] || []).push(p);
+      });
+      const fdBlocks = Object.entries(byFd).sort((a, b) => a[0].localeCompare(b[0])).map(([fd, arr]) => {
+        const pills = arr.map(p => {
+          const bad = p.vdrop_pct > 5;
+          return `<button type="button" onclick="window.selectInvStation('${_esc(data.station.ma_diem_do)}', { ...(window._lastInvWhatIf || {}), split_pole: '${_esc(p.so_cot)}' })"
+            class="px-2 py-0.5 rounded border text-[10px] cursor-pointer ${bad ? 'bg-rose-50 border-rose-300 text-rose-700 font-bold' : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-blue-50'}"
+            title="Bấm để thử cắt tách cấy TBA từ cột ${ _esc(p.so_cot) }">
+            ${_esc(p.so_cot)} <span class="text-slate-400">(${_fmtNum(p.own_kva, 1)}kVA•${_fmtNum(p.vdrop_pct, 1)}%)</span>
+          </button>`;
+        }).join(' <span class="text-slate-300">→</span> ');
+        return `<div class="mb-2.5"><div class="text-[11px] font-bold text-[#164397] mb-1">Lộ ${_esc(fd)} (${arr.length} cột)</div><div class="flex flex-wrap items-center gap-1">${pills}</div></div>`;
+      }).join('');
+      topoBox.innerHTML = fdBlocks || '<div class="text-slate-400">Không có cây topo.</div>';
     }
   }
 
