@@ -438,6 +438,23 @@
             </div>
           </details>
         </details>` : ''}
+        ${(!opt.reconductor_segments?.length && opt.design_bom?.length) ? `<details ${isActive ? 'open' : ''} onclick="event.stopPropagation()" class="mt-2 rounded-lg border border-blue-200 bg-blue-50/40 p-2.5 space-y-2">
+          <summary class="cursor-pointer text-[11px] font-bold text-[#164397]">📐 Hồ sơ Thiết kế &amp; Bảng Vật tư dự kiến (${opt.design_bom.length} hạng mục)</summary>
+          ${opt.construction_note ? `<div class="rounded bg-white border border-blue-200 px-2 py-1 text-[10px] text-slate-700"><b>🛠️ Phạm vi thi công:</b> ${_esc(opt.construction_note)}</div>` : ''}
+          <div class="overflow-x-auto rounded border border-slate-200 bg-white">
+            <table class="w-full text-[10px] text-left">
+              <thead class="bg-slate-50 text-slate-700 uppercase">
+                <tr><th class="px-1.5 py-1">Vật tư / Thiết bị (BOM)</th><th class="px-1.5 py-1 text-center">ĐVT</th><th class="px-1.5 py-1 text-right">KL</th><th class="px-1.5 py-1">Ghi chú thiết kế</th></tr>
+              </thead>
+              <tbody>${opt.design_bom.map(b => `<tr class="border-t border-slate-100">
+                <td class="px-1.5 py-1 font-semibold">${_esc(b.item)}</td>
+                <td class="px-1.5 py-1 text-center">${_esc(b.unit)}</td>
+                <td class="px-1.5 py-1 text-right num font-bold text-[#164397]">${_fmtNum(b.qty, 0)}</td>
+                <td class="px-1.5 py-1 text-slate-500">${_esc(b.note)}</td>
+              </tr>`).join('')}</tbody>
+            </table>
+          </div>
+        </details>` : ''}
       </div>`;
     }).join('');
 
