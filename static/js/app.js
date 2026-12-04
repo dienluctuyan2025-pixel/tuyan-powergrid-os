@@ -26,12 +26,47 @@ function onCustomDateChange() {
 }
 
 async function loadSystemStatus() {
-  const [h, cov] = await Promise.all([fetch('/api/health').then(r => r.json()), fetch('/api/warehouse/coverage').then(r => r.json())]);
+  const [h, cov, tt] = await Promise.all([
+    fetch('/api/health').then(r => r.json()),
+    fetch('/api/warehouse/coverage').then(r => r.json()),
+    fetch('/api/ttht/status').then(r => r.json()).catch(() => ({})),
+  ]);
   document.getElementById('healthBadge').textContent = `${h.ma_don_vi} • ${h.master_tba_count} ĐĐ Master • ${h.master_xt_count} XT${h.pending_failures ? ` • ${h.pending_failures} lỗi chờ bù` : ''}`;
   document.getElementById('whCoverageBadge').textContent = cov.days > 0 ? `${cov.days} ngày (${fmtDt(cov.min_d).slice(0, 5)} → ${fmtDt(cov.max_d).slice(0, 5)})` : 'Chưa có dữ liệu kho';
   const pct = Math.min(100, Math.round(((cov.days || 0) / 365) * 100));
   document.getElementById('whCoverageBar').style.width = `${Math.max(cov.days ? 6 : 0, pct)}%`;
   document.getElementById('whRowsMini').textContent = cov.total_rows ? `${fmt(cov.total_rows, 0)} dòng` : '0 dòng';
+
+  const linesEl = document.getElementById('whFreshnessLines');
+  const cardEl = document.getElementById('whCoverageCard');
+  if (linesEl) {
+    let lagDays = 99;
+    if (cov.max_d) {
+      const todayMs = new Date(new Date().toISOString().slice(0, 10)).getTime();
+      const maxMs = new Date(cov.max_d.slice(0, 10)).getTime();
+      lagDays = Math.max(0, Math.round((todayMs - maxMs) / 86400000));
+    }
+    const doxaDot = (lagDays <= 1 && !h.pending_failures) ? '🟢' : (lagDays <= 2 ? '🟡' : '🔴');
+    const doxaTxt = cov.max_d
+      ? (lagDays === 0 ? `${fmtDt(cov.max_d).slice(0, 5)} (Hôm nay)` : `${fmtDt(cov.max_d).slice(0, 5)} (Trễ ${lagDays}n${h.pending_failures ? `, ${h.pending_failures} lỗi` : ''})`)
+      : 'Chưa đồng bộ';
+    const ttOk = Boolean(tt.has_cookie && !tt.expired);
+    const ttDot = ttOk ? '🟢' : '🔴';
+    const ttDate = cov.ttht_last_sync ? fmtDt(cov.ttht_last_sync).slice(0, 5) : '—';
+    const ttTxt = `${ttDate} • ${cov.ttht_gis_count || 0} GPS • ${ttOk ? 'Cookie OK' : 'Hết hạn'}`;
+    linesEl.innerHTML = `
+      <div class="flex justify-between items-center"><span class="font-semibold">Doxa2:</span><span class="num">${doxaDot} ${doxaTxt}</span></div>
+      <div onclick="if(typeof openTthtSyncModal==='function')openTthtSyncModal()" class="flex justify-between items-center cursor-pointer hover:text-[#164397]"><span class="font-semibold">TTHT:</span><span class="num">${ttDot} ${ttTxt}</span></div>
+      <div class="flex justify-between items-center"><span class="font-semibold">0.4kV:</span><span class="num">${cov.lv_pole_tbas || 0} cột • ${cov.lv_doxa_tbas || 0} KH</span></div>
+    `;
+    if (cardEl) {
+      if (lagDays >= 2 || h.pending_failures > 0 || !ttOk) {
+        cardEl.className = 'rounded-xl bg-amber-50 border border-amber-300 p-3 text-[11px]';
+      } else {
+        cardEl.className = 'rounded-xl bg-[#EFF5FF] border border-blue-200 p-3 text-[11px]';
+      }
+    }
+  }
 }
 
 function estimateSnapshotHealth(r) {

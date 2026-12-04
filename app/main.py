@@ -1370,7 +1370,26 @@ def _run_retry_failures_bg() -> None:
 
 @app.get("/api/warehouse/coverage")
 def warehouse_coverage():
-    return get_warehouse_coverage()
+    cov = get_warehouse_coverage()
+    conn = get_conn()
+    try:
+        gis_cnt = conn.execute("SELECT COUNT(*) FROM ttht_tba_gis").fetchone()[0]
+        pole_tbas = conn.execute("SELECT COUNT(DISTINCT ttht_ma_tram) FROM ttht_lv_poles").fetchone()[0]
+        doxa_tbas = conn.execute("SELECT COUNT(DISTINCT ma_diem_do) FROM lv_doxa_loads WHERE is_actual=1").fetchone()[0]
+        row_ls = conn.execute("SELECT v FROM app_settings WHERE k='ttht_last_sync'").fetchone()
+        ttht_last = row_ls[0] if row_ls else None
+    except Exception:
+        gis_cnt = pole_tbas = doxa_tbas = 0
+        ttht_last = None
+    finally:
+        conn.close()
+    cov.update({
+        "ttht_gis_count": int(gis_cnt or 0),
+        "ttht_last_sync": ttht_last,
+        "lv_pole_tbas": int(pole_tbas or 0),
+        "lv_doxa_tbas": int(doxa_tbas or 0),
+    })
+    return cov
 
 
 @app.get("/api/warehouse/bronze-stats")

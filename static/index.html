@@ -103,7 +103,8 @@
         </div>
         <div class="min-w-0">
           <div class="text-[10px] uppercase tracking-[0.12em] text-sky-200 font-bold">PC Đắk Lắk • ĐL Tuy An</div>
-          <div class="text-[12.5px] font-extrabold tracking-tight text-white leading-snug">PowerGrid Operating System</div>
+          <div class="text-[12.5px] font-extrabold tracking-tight text-white leading-snug">PowerGrid Operating System
+          </div>
         </div>
       </div>
       <div
@@ -138,14 +139,17 @@
         class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg transition" data-tab="ops-ledger">
         <span class="flex items-center gap-2.5 min-w-0">
           <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+            <path stroke-linecap="round" stroke-linejoin="round"
+              d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
           </svg>
           <span class="truncate">Sổ Biến động &amp; Điều độ</span>
         </span>
-        <span id="navOpsLedgerBadge" class="hidden px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold num">0</span>
+        <span id="navOpsLedgerBadge"
+          class="hidden px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold num">0</span>
       </button>
 
-      <div class="px-3 pt-3.5 pb-1 text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Giám sát Vận hành TBA</div>
+      <div class="px-3 pt-3.5 pb-1 text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Giám sát Vận hành
+        TBA</div>
       <button onclick="switchTab('overview')"
         class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="overview">
         <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -182,7 +186,8 @@
         <span class="truncate">Cân bằng Pha (Io%)</span>
       </button>
 
-      <div class="px-3 pt-3.5 pb-1 text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Quy hoạch &amp; Xử lý Lưới</div>
+      <div class="px-3 pt-3.5 pb-1 text-[10px] font-bold uppercase tracking-[0.1em] text-slate-400">Quy hoạch &amp; Xử
+        lý Lưới</div>
       <button onclick="switchTab('capacity')"
         class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="capacity">
         <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -256,20 +261,21 @@
 
     <!-- Bottom Docked Warehouse Card & Export -->
     <div class="p-3.5 border-t border-slate-200 bg-slate-50/80 space-y-2.5">
-      <div class="rounded-xl bg-[#EFF5FF] border border-blue-200 p-3 text-[11px]">
+      <div id="whCoverageCard" class="rounded-xl bg-[#EFF5FF] border border-blue-200 p-3 text-[11px]">
         <div class="flex items-center justify-between">
-          <span class="uppercase tracking-wider text-[#164397] font-bold text-[9px]">Kho Chuỗi Thời Gian</span>
-          <button onclick="switchTab('sync')" class="text-[10px] text-[#F58220] hover:underline font-bold" data-tip="Trung tâm điều hành kéo dữ liệu Doxa2, tải bù lịch sử 30–365 ngày, kho Bronze Parquet và lập lịch 06:00.">+
-            Backfill</button>
+          <span class="uppercase tracking-wider text-[#164397] font-bold text-[9px]">Sức Khỏe Dữ Liệu Kho</span>
+          <button onclick="switchTab('sync')" class="text-[10px] text-[#F58220] hover:underline font-bold"
+            data-tip="Trung tâm điều hành kéo dữ liệu Doxa2, tải bù lịch sử 30–365 ngày, kho Bronze Parquet và lập lịch 06:00.">Chi tiết</button>
         </div>
         <div id="whCoverageBadge" class="font-bold text-slate-900 mt-1 truncate">Đang kiểm tra kho...</div>
-        <div class="w-full h-2 bg-blue-100 rounded-full overflow-hidden mt-2">
+        <div class="w-full h-2 bg-blue-100 rounded-full overflow-hidden mt-1.5">
           <div id="whCoverageBar"
             class="h-full bg-gradient-to-r from-[#164397] to-[#F58220] rounded-full transition-all duration-500"
             style="width:0%"></div>
         </div>
-        <div id="whRowCountSub" class="text-[10px] text-slate-500 mt-1.5 flex justify-between"><span>Mục tiêu 365
+        <div id="whRowCountSub" class="text-[10px] text-slate-500 mt-1 flex justify-between"><span>Mục tiêu 365
             ngày</span><span id="whRowsMini" class="num font-bold text-[#164397]"></span></div>
+        <div id="whFreshnessLines" class="mt-2 pt-2 border-t border-blue-200/70 space-y-1 text-[10px] text-slate-700"></div>
       </div>
 
       <a id="exportLink" href="/api/export/excel"
@@ -307,15 +313,20 @@
 
         <!-- Global Timeframe Preset Buttons -->
         <div class="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-semibold">
-          <button onclick="setPeriod('1d')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1d" data-tip="Xem dữ liệu của 1 ngày gần nhất có số liệu trong kho.">1
+          <button onclick="setPeriod('1d')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1d"
+            data-tip="Xem dữ liệu của 1 ngày gần nhất có số liệu trong kho.">1
             Ngày</button>
-          <button onclick="setPeriod('1w')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1w" data-tip="Xem dữ liệu tổng hợp 7 ngày gần nhất (rolling 7 ngày).">1
+          <button onclick="setPeriod('1w')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1w"
+            data-tip="Xem dữ liệu tổng hợp 7 ngày gần nhất (rolling 7 ngày).">1
             Tuần</button>
-          <button onclick="setPeriod('1m')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1m" data-tip="Xem dữ liệu tổng hợp 30 ngày gần nhất (rolling 30 ngày — chuẩn đánh giá mang tải &amp; san tải).">1
+          <button onclick="setPeriod('1m')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1m"
+            data-tip="Xem dữ liệu tổng hợp 30 ngày gần nhất (rolling 30 ngày — chuẩn đánh giá mang tải &amp; san tải).">1
             Tháng</button>
-          <button onclick="setPeriod('1q')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1q" data-tip="Xem dữ liệu tổng hợp 90 ngày gần nhất (1 Quý).">1
+          <button onclick="setPeriod('1q')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1q"
+            data-tip="Xem dữ liệu tổng hợp 90 ngày gần nhất (1 Quý).">1
             Quý</button>
-          <button onclick="setPeriod('1y')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1y" data-tip="Xem dữ liệu tổng hợp 365 ngày gần nhất (1 Năm).">1
+          <button onclick="setPeriod('1y')" class="per-btn px-2.5 py-1 rounded-md transition" data-per="1y"
+            data-tip="Xem dữ liệu tổng hợp 365 ngày gần nhất (1 Năm).">1
             Năm</button>
         </div>
 
@@ -327,14 +338,14 @@
             class="bg-transparent font-semibold text-slate-700 focus:outline-none" />
         </div>
 
-        <button id="tthtExpiryAlertBtn" type="button" onclick="if (typeof openTthtSyncModal === 'function') openTthtSyncModal()"
+        <button id="tthtExpiryAlertBtn" type="button"
+          onclick="if (typeof openTthtSyncModal === 'function') openTthtSyncModal()"
           title="Phiên Cookie TTHT đã hết hạn 24h — Bấm để Quản trị viên gia hạn lại (dữ liệu cũ trong kho vẫn hoạt động bình thường)"
           class="hidden px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 text-xs font-bold shadow-sm transition flex items-center gap-1 cursor-pointer">
           <span>⚠️ TTHT hết hạn</span>
         </button>
 
-        <span id="cloudModeBadge"
-          title="Đang chạy phiên bản Cloud 24/7 (dữ liệu được đẩy định kỳ từ máy chủ ĐL Tuy An)"
+        <span id="cloudModeBadge" title="Đang chạy phiên bản Cloud 24/7 (dữ liệu được đẩy định kỳ từ máy chủ ĐL Tuy An)"
           class="hidden px-3 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-[#164397] text-xs font-bold flex items-center gap-1.5">
           <span>☁️ Cloud 24/7</span>
         </span>
@@ -376,7 +387,9 @@
         class="hidden bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
         <div id="whBannerText"></div>
         <button onclick="switchTab('sync')"
-          class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0" data-tip="Trung tâm điều hành kéo dữ liệu Doxa2, tải bù lịch sử 30–365 ngày, kho Bronze Parquet và lập lịch 06:00.">Mở Backfill
+          class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0"
+          data-tip="Trung tâm điều hành kéo dữ liệu Doxa2, tải bù lịch sử 30–365 ngày, kho Bronze Parquet và lập lịch 06:00.">Mở
+          Backfill
           Lịch sử →</button>
       </div>
 
@@ -386,9 +399,11 @@
         <div class="flex flex-wrap items-center gap-2">
           <div class="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 font-semibold text-[11px]">
             <button type="button" onclick="setViewMode('active')" id="vmActiveBtn"
-              class="px-2.5 py-1 rounded-md bg-[#164397] text-white cursor-pointer" data-tip="Thực hiện thao tác: 🎯 Điều hành (Sau xử lý).">🎯 Điều hành (Sau xử lý)</button>
+              class="px-2.5 py-1 rounded-md bg-[#164397] text-white cursor-pointer"
+              data-tip="Thực hiện thao tác: 🎯 Điều hành (Sau xử lý).">🎯 Điều hành (Sau xử lý)</button>
             <button type="button" onclick="setViewMode('history')" id="vmHistoryBtn"
-              class="px-2.5 py-1 rounded-md text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 📚 Toàn kỳ lịch sử.">📚 Toàn kỳ lịch sử</button>
+              class="px-2.5 py-1 rounded-md text-slate-600 cursor-pointer"
+              data-tip="Thực hiện thao tác: 📚 Toàn kỳ lịch sử.">📚 Toàn kỳ lịch sử</button>
           </div>
           <div id="remSummaryBadges" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
         </div>
@@ -398,7 +413,8 @@
       <section id="view-exec" class="view-panel space-y-5">
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <button onclick="onTopKpiClick('all')"
-            class="text-left bg-white rounded-xl border border-slate-200 border-t-4 border-t-[#164397] p-4 shadow-sm hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: TBA Phân tích trong Kỳ — DSPM: — • RF SPIDER: — Xem →.">
+            class="text-left bg-white rounded-xl border border-slate-200 border-t-4 border-t-[#164397] p-4 shadow-sm hover:shadow-md transition cursor-pointer"
+            data-tip="Thực hiện thao tác: TBA Phân tích trong Kỳ — DSPM: — • RF SPIDER: — Xem →.">
             <div class="flex justify-between items-start gap-2">
               <div>
                 <div class="text-xs font-semibold text-slate-500">TBA Phân tích trong Kỳ</div>
@@ -419,7 +435,8 @@
           </button>
 
           <button id="topKpiAlerts" onclick="onTopKpiClick('alerts')"
-            class="text-left bg-white rounded-xl border border-slate-200 border-t-4 border-t-[#ED1C24] p-4 shadow-sm hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Trạm Nguy cấp / Cảnh báo — Điểm Sức khỏe &amp;lt; 65 / 100 Lọc ↓.">
+            class="text-left bg-white rounded-xl border border-slate-200 border-t-4 border-t-[#ED1C24] p-4 shadow-sm hover:shadow-md transition cursor-pointer"
+            data-tip="Thực hiện thao tác: Trạm Nguy cấp / Cảnh báo — Điểm Sức khỏe &amp;lt; 65 / 100 Lọc ↓.">
             <div class="flex justify-between items-start gap-2">
               <div>
                 <div class="text-xs font-semibold text-slate-500">Trạm Nguy cấp / Cảnh báo</div>
@@ -440,7 +457,8 @@
           </button>
 
           <button onclick="onTopKpiClick('health')"
-            class="text-left bg-white rounded-xl border border-slate-200 border-t-4 border-t-emerald-600 p-4 shadow-sm hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Điểm Sức khỏe TB Toàn lưới — Thang 100 điểm (TBA Ngành điện) Bảng ↓.">
+            class="text-left bg-white rounded-xl border border-slate-200 border-t-4 border-t-emerald-600 p-4 shadow-sm hover:shadow-md transition cursor-pointer"
+            data-tip="Thực hiện thao tác: Điểm Sức khỏe TB Toàn lưới — Thang 100 điểm (TBA Ngành điện) Bảng ↓.">
             <div class="flex justify-between items-start gap-2">
               <div>
                 <div class="text-xs font-semibold text-slate-500">Điểm Sức khỏe TB Toàn lưới</div>
@@ -489,7 +507,9 @@
               <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">MBA Mượn tạm</div>
               <div id="ex-ops-loaned" class="text-lg font-extrabold text-amber-600 num mt-0.5">—</div>
             </div>
-            <span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">Sổ ĐĐ →</span>
+            <span
+              class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">Sổ
+              ĐĐ →</span>
           </button>
           <button onclick="switchTab('lv-transfer')"
             class="text-left bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm hover:border-sky-400 hover:shadow transition cursor-pointer flex items-center justify-between gap-2">
@@ -497,7 +517,9 @@
               <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">San tải 0.4kV đã lưu</div>
               <div id="ex-ops-lv" class="text-lg font-extrabold text-sky-700 num mt-0.5">—</div>
             </div>
-            <span class="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">0.4kV →</span>
+            <span
+              class="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">0.4kV
+              →</span>
           </button>
           <button onclick="switchTab('capacity')"
             class="text-left bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm hover:border-indigo-400 hover:shadow transition cursor-pointer flex items-center justify-between gap-2">
@@ -505,7 +527,9 @@
               <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Biến động Hoán đổi MBA</div>
               <div id="ex-ops-changes" class="text-lg font-extrabold text-indigo-700 num mt-0.5">—</div>
             </div>
-            <span class="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">Tab 7 →</span>
+            <span
+              class="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">Tab
+              7 →</span>
           </button>
           <button onclick="switchTab('lifecycle')"
             class="text-left bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm hover:border-emerald-400 hover:shadow transition cursor-pointer flex items-center justify-between gap-2">
@@ -513,7 +537,9 @@
               <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">MBA Dự phòng trong kho</div>
               <div id="ex-ops-spare" class="text-lg font-extrabold text-emerald-700 num mt-0.5">—</div>
             </div>
-            <span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">Hồ sơ →</span>
+            <span
+              class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">Hồ
+              sơ →</span>
           </button>
           <button onclick="switchTab('master')"
             class="text-left bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm hover:border-rose-400 hover:shadow transition cursor-pointer flex items-center justify-between gap-2">
@@ -521,7 +547,9 @@
               <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Cảnh báo Master TBA</div>
               <div id="ex-ops-master" class="text-lg font-extrabold text-rose-600 num mt-0.5">—</div>
             </div>
-            <span class="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md">Master →</span>
+            <span
+              class="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md">Master
+              →</span>
           </button>
         </div>
 
@@ -529,14 +557,16 @@
           <div class="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
             <div class="flex justify-between items-center mb-3">
               <h3 class="text-sm font-bold text-[#164397]">Phân bố Sức khỏe TBA Ngành điện (Health Score)</h3>
-              <button onclick="switchTab('overview')" class="text-xs font-bold text-[#164397] hover:underline">Chi tiết Mang tải →</button>
+              <button onclick="switchTab('overview')" class="text-xs font-bold text-[#164397] hover:underline">Chi tiết
+                Mang tải →</button>
             </div>
             <canvas id="execHealthChart" height="145"></canvas>
           </div>
           <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
             <div class="flex justify-between items-center mb-3">
               <h3 class="text-sm font-bold text-[#164397]">Tỷ lệ % Thiếu / % Dư Q Xuất tuyến trong Kỳ</h3>
-              <button onclick="switchTab('cspk-xt')" class="text-xs font-bold text-[#164397] hover:underline">Soi XT &amp; Trạm con →</button>
+              <button onclick="switchTab('cspk-xt')" class="text-xs font-bold text-[#164397] hover:underline">Soi XT
+                &amp; Trạm con →</button>
             </div>
             <canvas id="execCspkChart" height="105"></canvas>
           </div>
@@ -547,7 +577,8 @@
           <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
             <div>
               <h3 class="text-sm font-bold text-[#164397]">Ma trận Sức khỏe &amp; Phụ tải theo Xuất tuyến Trung thế</h3>
-              <p class="text-[11px] text-slate-500">Nhấp vào thẻ Xuất tuyến để lọc nhanh bảng ưu tiên bên dưới • Bấm <b>360°</b> để mở hồ sơ Xuất tuyến</p>
+              <p class="text-[11px] text-slate-500">Nhấp vào thẻ Xuất tuyến để lọc nhanh bảng ưu tiên bên dưới • Bấm
+                <b>360°</b> để mở hồ sơ Xuất tuyến</p>
             </div>
             <span id="execFeederMatrixMeta" class="text-[11px] font-semibold text-slate-500"></span>
           </div>
@@ -568,7 +599,8 @@
             </button>
             <button onclick="setExecActionFilter('unbalance')"
               class="act-card text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-[#F58220] p-3.5 shadow-sm hover:border-[#F58220] hover:shadow transition cursor-pointer"
-              data-act="unbalance" data-tip="Thực hiện thao tác: 2. Đảo pha San tải 0 Quá tải 1 pha dù Smax &amp;lt;80% / Io% &amp;gt;30%.">
+              data-act="unbalance"
+              data-tip="Thực hiện thao tác: 2. Đảo pha San tải 0 Quá tải 1 pha dù Smax &amp;lt;80% / Io% &amp;gt;30%.">
               <div class="flex justify-between items-center">
                 <span class="text-[11px] font-bold uppercase tracking-wide text-[#F58220]">2. Đảo pha San tải</span>
                 <span id="aq-unbalance" class="text-lg font-extrabold text-[#F58220] num">0</span>
@@ -577,7 +609,8 @@
             </button>
             <button onclick="setExecActionFilter('meter')"
               class="act-card text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-[#164397] p-3.5 shadow-sm hover:border-[#164397] hover:shadow transition cursor-pointer"
-              data-act="meter" data-tip="Thực hiện thao tác: 3. Đo đếm / Mất pha TI 0 Pha dòng ≈ 0A khi mang tải hoặc Spike/Lỗi P.">
+              data-act="meter"
+              data-tip="Thực hiện thao tác: 3. Đo đếm / Mất pha TI 0 Pha dòng ≈ 0A khi mang tải hoặc Spike/Lỗi P.">
               <div class="flex justify-between items-center">
                 <span class="text-[11px] font-bold uppercase tracking-wide text-[#164397]">3. Đo đếm / Mất pha TI</span>
                 <span id="aq-meter" class="text-lg font-extrabold text-[#164397] num">0</span>
@@ -586,7 +619,8 @@
             </button>
             <button onclick="setExecActionFilter('voltage_cspk')"
               class="act-card text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-sky-500 p-3.5 shadow-sm hover:border-sky-500 hover:shadow transition cursor-pointer"
-              data-act="voltage_cspk" data-tip="Thực hiện thao tác: 4. Điện áp &amp; Tụ bù 0 Quá áp &amp;gt;15%, Thấp áp, Dư/Thiếu Q.">
+              data-act="voltage_cspk"
+              data-tip="Thực hiện thao tác: 4. Điện áp &amp; Tụ bù 0 Quá áp &amp;gt;15%, Thấp áp, Dư/Thiếu Q.">
               <div class="flex justify-between items-center">
                 <span class="text-[11px] font-bold uppercase tracking-wide text-sky-600">4. Điện áp & Tụ bù</span>
                 <span id="aq-vc" class="text-lg font-extrabold text-sky-600 num">0</span>
@@ -636,7 +670,8 @@
                   class="hidden px-2.5 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 font-semibold text-slate-700">Bỏ
                   lọc</button>
                 <button id="execShowAllBtn" onclick="toggleExecShowAll()"
-                  class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 font-semibold text-slate-700">Hiện tất cả</button>
+                  class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 font-semibold text-slate-700">Hiện
+                  tất cả</button>
                 <span id="execPriorityCnt" class="font-bold bg-rose-100 text-rose-700 px-2.5 py-1 rounded-full num">0
                   trạm</span>
               </div>
@@ -679,11 +714,14 @@
         <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2.5">
             <div class="inline-flex bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs font-semibold gap-0.5">
-              <button onclick="setSysSeg('')" class="seg-btn px-3 py-1 rounded-md transition" data-seg="" data-tip="Thực hiện thao tác: Tất cả.">Tất
+              <button onclick="setSysSeg('')" class="seg-btn px-3 py-1 rounded-md transition" data-seg=""
+                data-tip="Thực hiện thao tác: Tất cả.">Tất
                 cả</button>
-              <button onclick="setSysSeg('DSPM')" class="seg-btn px-3 py-1 rounded-md transition" data-seg="DSPM" data-tip="Thực hiện thao tác: MBA DSPM.">MBA
+              <button onclick="setSysSeg('DSPM')" class="seg-btn px-3 py-1 rounded-md transition" data-seg="DSPM"
+                data-tip="Thực hiện thao tác: MBA DSPM.">MBA
                 DSPM</button>
-              <button onclick="setSysSeg('RF')" class="seg-btn px-3 py-1 rounded-md transition" data-seg="RF" data-tip="Thực hiện thao tác: MBA RF SPIDER.">MBA RF
+              <button onclick="setSysSeg('RF')" class="seg-btn px-3 py-1 rounded-md transition" data-seg="RF"
+                data-tip="Thực hiện thao tác: MBA RF SPIDER.">MBA RF
                 SPIDER</button>
             </div>
 
@@ -711,7 +749,8 @@
               <input id="fSearch" oninput="resetPageAndRender()" type="text" placeholder="Tìm mã / tên / T.xxx..."
                 class="bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 w-44" />
               <button onclick="toggleSuperFilter()" id="superFilterToggleBtn"
-                class="px-3 py-1.5 rounded-lg bg-[#EFF5FF] hover:bg-blue-100 text-[#164397] border border-blue-300 font-bold flex items-center gap-1.5" data-tip="Thực hiện thao tác: Siêu bộ lọc 0.">
+                class="px-3 py-1.5 rounded-lg bg-[#EFF5FF] hover:bg-blue-100 text-[#164397] border border-blue-300 font-bold flex items-center gap-1.5"
+                data-tip="Thực hiện thao tác: Siêu bộ lọc 0.">
                 <span>Siêu bộ lọc</span>
                 <span id="sfActiveBadge"
                   class="hidden px-1.5 py-0.2 rounded-full bg-[#F58220] text-white text-[10px] num">0</span>
@@ -737,7 +776,8 @@
             <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
               <div id="sfSavedViewsBar" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
               <button type="button" onclick="saveCurrentSuperFilter()"
-                class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-semibold text-[11px] cursor-pointer shrink-0" data-tip="Thực hiện thao tác: ⭐ Lưu bộ lọc hiện tại.">⭐
+                class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-semibold text-[11px] cursor-pointer shrink-0"
+                data-tip="Thực hiện thao tác: ⭐ Lưu bộ lọc hiện tại.">⭐
                 Lưu bộ lọc hiện tại</button>
             </div>
 
@@ -911,7 +951,9 @@
             <!-- Tier 2: Collapsible Cross-Tab, Multi-XT, Master Hygiene & Excel Paste -->
             <div>
               <button type="button" onclick="document.getElementById('sfAdvancedCrossWrap').classList.toggle('hidden')"
-                class="text-[11px] font-bold text-[#164397] hover:underline cursor-pointer" data-tip="Thực hiện thao tác: ▸ Mở rộng: Lọc chéo, Nhiều Xuất tuyến, Dải Sđm, Hồ sơ Master &amp;amp; Dán mã Excel.">▸ Mở rộng: Lọc chéo, Nhiều
+                class="text-[11px] font-bold text-[#164397] hover:underline cursor-pointer"
+                data-tip="Thực hiện thao tác: ▸ Mở rộng: Lọc chéo, Nhiều Xuất tuyến, Dải Sđm, Hồ sơ Master &amp;amp; Dán mã Excel.">▸
+                Mở rộng: Lọc chéo, Nhiều
                 Xuất tuyến, Dải Sđm, Hồ sơ Master &amp; Dán mã Excel</button>
               <div id="sfAdvancedCrossWrap"
                 class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 mt-2 pt-2 border-t border-slate-200/70">
@@ -980,8 +1022,10 @@
                 Ngưỡng 80% &amp; 100%)</div>
               <div class="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[11px] font-semibold">
                 <button onclick="setTbaBarMode('pct')" id="barModePct"
-                  class="px-2 py-0.5 rounded bg-[#164397] text-white" data-tip="Thực hiện thao tác: % Mang tải.">% Mang tải</button>
-                <button onclick="setTbaBarMode('kva')" id="barModeKva" class="px-2 py-0.5 rounded text-slate-600" data-tip="Thực hiện thao tác: Sđm vs Smax (kVA).">Sđm vs
+                  class="px-2 py-0.5 rounded bg-[#164397] text-white" data-tip="Thực hiện thao tác: % Mang tải.">% Mang
+                  tải</button>
+                <button onclick="setTbaBarMode('kva')" id="barModeKva" class="px-2 py-0.5 rounded text-slate-600"
+                  data-tip="Thực hiện thao tác: Sđm vs Smax (kVA).">Sđm vs
                   Smax (kVA)</button>
               </div>
             </div>
@@ -1091,10 +1135,12 @@
             <span id="pageInfo" class="text-slate-500">Trang 1 / 1</span>
             <div class="flex gap-1.5">
               <button onclick="changePage(-1)"
-                class="px-3 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 font-medium" data-tip="Thực hiện thao tác: ← Trước.">←
+                class="px-3 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 font-medium"
+                data-tip="Thực hiện thao tác: ← Trước.">←
                 Trước</button>
               <button onclick="changePage(1)"
-                class="px-3 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 font-medium" data-tip="Thực hiện thao tác: Sau →.">Sau →</button>
+                class="px-3 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 font-medium"
+                data-tip="Thực hiện thao tác: Sau →.">Sau →</button>
             </div>
           </div>
         </div>
@@ -1104,7 +1150,8 @@
       <section id="view-cspk-xt" class="view-panel hidden space-y-5">
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
           <button onclick="setXtFilter('')"
-            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-purple-600 hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Phát ngược Q lên lưới Hiện tất cả —.">
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-purple-600 hover:shadow-md transition cursor-pointer"
+            data-tip="Thực hiện thao tác: Phát ngược Q lên lưới Hiện tất cả —.">
             <div class="flex justify-between"><span class="text-xs text-slate-500 font-medium">Phát ngược Q lên
                 lưới</span><span class="text-[10px] text-purple-700 font-semibold">Hiện tất cả</span></div>
             <div id="kpi-qn-cut" class="text-xl font-extrabold text-purple-700 mt-1 num">—</div>
@@ -1124,7 +1171,8 @@
             <div id="kpi-thieu-xt" class="text-xl font-extrabold text-amber-600 mt-1 num">—</div>
           </button>
           <button onclick="switchCspkQueue('dead')"
-            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-[#164397] hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Tụ sự cố / TBA thiếu+tải cao Xem DS ▾ —.">
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-[#164397] hover:shadow-md transition cursor-pointer"
+            data-tip="Thực hiện thao tác: Tụ sự cố / TBA thiếu+tải cao Xem DS ▾ —.">
             <div class="flex justify-between"><span class="text-xs text-slate-500 font-medium">Tụ sự cố / TBA thiếu+tải
                 cao</span><span class="text-[10px] text-[#164397] font-semibold">Xem DS ▾</span></div>
             <div id="kpi-add-dead" class="text-xl font-extrabold text-[#164397] mt-1 num">—</div>
@@ -1152,7 +1200,8 @@
             <div class="flex items-center gap-2">
               <span id="xtPeriodLabel" class="text-slate-500 font-medium"></span>
               <button onclick="exportCspkDispatchExcel()"
-                class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm cursor-pointer" data-tip="Thực hiện thao tác: Xuất Phiếu Điều độ CSPK (.xlsx).">Xuất
+                class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm cursor-pointer"
+                data-tip="Thực hiện thao tác: Xuất Phiếu Điều độ CSPK (.xlsx).">Xuất
                 Phiếu Điều độ CSPK (.xlsx)</button>
             </div>
           </div>
@@ -1195,19 +1244,24 @@
             class="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div class="flex flex-wrap items-center gap-1.5">
               <button onclick="switchCspkQueue('overcomp')" data-cq="overcomp"
-                class="cq-tab px-3 py-1 rounded-lg font-bold bg-[#164397] text-white cursor-pointer" data-tip="Thực hiện thao tác: 1. Nguồn phát ngược Q gây Quá áp ( 0 ).">1. Nguồn phát ngược
+                class="cq-tab px-3 py-1 rounded-lg font-bold bg-[#164397] text-white cursor-pointer"
+                data-tip="Thực hiện thao tác: 1. Nguồn phát ngược Q gây Quá áp ( 0 ).">1. Nguồn phát ngược
                 Q gây Quá áp (<span id="cqCntOver">0</span>)</button>
               <button onclick="switchCspkQueue('dead')" data-cq="dead"
-                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 2. Tụ bù nghi sự cố / Mất tác dụng ( 0 ).">2.
+                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer"
+                data-tip="Thực hiện thao tác: 2. Tụ bù nghi sự cố / Mất tác dụng ( 0 ).">2.
                 Tụ bù nghi sự cố / Mất tác dụng (<span id="cqCntDead">0</span>)</button>
               <button onclick="switchCspkQueue('under')" data-cq="under"
-                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 3. TBA Thiếu bù + Tải cao / Sụt áp ( 0 ).">3.
+                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer"
+                data-tip="Thực hiện thao tác: 3. TBA Thiếu bù + Tải cao / Sụt áp ( 0 ).">3.
                 TBA Thiếu bù + Tải cao / Sụt áp (<span id="cqCntUnder">0</span>)</button>
               <button onclick="switchCspkQueue('unrep')" data-cq="unrep"
-                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 4. Tụ đóng ngầm / Chưa khai báo Master ( 0 ).">4.
+                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer"
+                data-tip="Thực hiện thao tác: 4. Tụ đóng ngầm / Chưa khai báo Master ( 0 ).">4.
                 Tụ đóng ngầm / Chưa khai báo Master (<span id="cqCntUnrep">0</span>)</button>
               <button onclick="switchCspkQueue('anom')" data-cq="anom"
-                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 5. Biến động nóng 3 ngày ( 0 ).">5.
+                class="cq-tab px-3 py-1 rounded-lg font-semibold bg-white border border-slate-300 text-slate-600 cursor-pointer"
+                data-tip="Thực hiện thao tác: 5. Biến động nóng 3 ngày ( 0 ).">5.
                 Biến động nóng 3 ngày (<span id="cqCntAnom">0</span>)</button>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -1240,31 +1294,36 @@
       <section id="view-master" class="view-panel hidden space-y-5">
         <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
           <button onclick="filterMasterQuick('all')"
-            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Tổng dòng DU LIEU TBA Hiện tất cả —.">
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm hover:shadow-md transition cursor-pointer"
+            data-tip="Thực hiện thao tác: Tổng dòng DU LIEU TBA Hiện tất cả —.">
             <div class="flex justify-between"><span class="text-xs text-slate-500">Tổng dòng DU LIEU TBA</span><span
                 class="text-[10px] text-blue-600 font-semibold">Hiện tất cả</span></div>
             <div id="m-total" class="text-2xl font-extrabold mt-1 num">—</div>
           </button>
           <button onclick="filterMasterQuick('auto_new')"
-            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-blue-500 hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Mới tự phát hiện Lọc ▾ —.">
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-blue-500 hover:shadow-md transition cursor-pointer"
+            data-tip="Thực hiện thao tác: Mới tự phát hiện Lọc ▾ —.">
             <div class="flex justify-between"><span class="text-xs text-slate-500">Mới tự phát hiện</span><span
                 class="text-[10px] text-blue-600 font-semibold">Lọc ▾</span></div>
             <div id="m-new" class="text-2xl font-extrabold text-blue-700 mt-1 num">—</div>
           </button>
           <button onclick="filterMasterQuick('missing')"
-            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-amber-500 hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Thiếu XT hoặc Sđm Lọc ▾ —.">
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-amber-500 hover:shadow-md transition cursor-pointer"
+            data-tip="Thực hiện thao tác: Thiếu XT hoặc Sđm Lọc ▾ —.">
             <div class="flex justify-between"><span class="text-xs text-slate-500">Thiếu XT hoặc Sđm</span><span
                 class="text-[10px] text-amber-700 font-semibold">Lọc ▾</span></div>
             <div id="m-miss" class="text-2xl font-extrabold text-amber-600 mt-1 num">—</div>
           </button>
           <button onclick="filterMasterQuick('empty_code')"
-            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-orange-500 hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Trống Mã điểm đo Điền mã ▾ —.">
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-orange-500 hover:shadow-md transition cursor-pointer"
+            data-tip="Thực hiện thao tác: Trống Mã điểm đo Điền mã ▾ —.">
             <div class="flex justify-between"><span class="text-xs text-slate-500">Trống Mã điểm đo</span><span
                 class="text-[10px] text-orange-700 font-semibold">Điền mã ▾</span></div>
             <div id="m-empty" class="text-2xl font-extrabold text-orange-600 mt-1 num">—</div>
           </button>
           <button onclick="filterMasterQuick('inactive')"
-            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-rose-500 hover:shadow-md transition cursor-pointer" data-tip="Thực hiện thao tác: Ngừng trên Doxa2 Lọc ▾ —.">
+            class="text-left bg-white border border-slate-200 rounded-xl p-4 shadow-sm border-l-4 border-l-rose-500 hover:shadow-md transition cursor-pointer"
+            data-tip="Thực hiện thao tác: Ngừng trên Doxa2 Lọc ▾ —.">
             <div class="flex justify-between"><span class="text-xs text-slate-500">Ngừng trên Doxa2</span><span
                 class="text-[10px] text-rose-600 font-semibold">Lọc ▾</span></div>
             <div id="m-inact" class="text-2xl font-extrabold text-rose-600 mt-1 num">—</div>
@@ -1308,10 +1367,12 @@
           </div>
           <div class="flex flex-wrap items-center gap-2 text-xs">
             <button onclick="openMasterModal(null)"
-              class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#0F2F52] text-white font-bold shadow-sm" data-tip="Mở hộp thoại chỉnh sửa thông số kỹ thuật (Tên, XT, Sđm, HSN, Tài sản) cho TBA này.">+ Thêm TBA
+              class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#0F2F52] text-white font-bold shadow-sm"
+              data-tip="Mở hộp thoại chỉnh sửa thông số kỹ thuật (Tên, XT, Sđm, HSN, Tài sản) cho TBA này.">+ Thêm TBA
               thủ công</button>
             <button onclick="syncMasterFromEvn(this)"
-              class="px-3 py-1.5 rounded-lg bg-[#0f2f52] hover:bg-[#003E78] text-white font-semibold shadow-sm" data-tip="Thực hiện thao tác: Quét Doxa2 &amp;amp; Tự cập nhật.">Quét
+              class="px-3 py-1.5 rounded-lg bg-[#0f2f52] hover:bg-[#003E78] text-white font-semibold shadow-sm"
+              data-tip="Thực hiện thao tác: Quét Doxa2 &amp;amp; Tự cập nhật.">Quét
               Doxa2 &amp; Tự cập nhật</button>
             <a href="/api/master/export-tba"
               class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-sm">Xuất
@@ -1344,14 +1405,16 @@
             <input id="bulkEffDate" type="date" title="Ngày hiệu lực áp dụng (SCD Type 2)"
               class="bg-white border border-slate-300 rounded-lg px-2 py-1" />
             <button onclick="applyBulkMasterUpdate()"
-              class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold" data-tip="Thực hiện thao tác: Áp dụng hàng loạt.">Áp dụng hàng
+              class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+              data-tip="Thực hiện thao tác: Áp dụng hàng loạt.">Áp dụng hàng
               loạt</button>
             <button onclick="applyBulkEvnNames()"
               class="px-3 py-1 rounded-lg bg-[#164397] hover:bg-blue-800 text-white font-bold"
               title="Cập nhật Tên TBA & Mã phụ theo danh mục Doxa2 cho các dòng đã chọn">Lấy tên Doxa2 hàng
               loạt</button>
             <button onclick="clearMasterSelection()"
-              class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-600 font-semibold" data-tip="Thực hiện thao tác: Bỏ chọn.">Bỏ
+              class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-600 font-semibold"
+              data-tip="Thực hiện thao tác: Bỏ chọn.">Bỏ
               chọn</button>
           </div>
         </div>
@@ -1410,8 +1473,9 @@
           <div class="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex justify-between items-center text-xs"><span
               id="mPageInfo" class="text-slate-500">Trang 1/1</span>
             <div class="flex gap-1.5"><button onclick="mPage--; renderMasterTable()"
-                class="px-3 py-1 rounded border border-slate-300 bg-white" data-tip="Thực hiện thao tác: ← Trước.">← Trước</button><button
-                onclick="mPage++; renderMasterTable()" class="px-3 py-1 rounded border border-slate-300 bg-white" data-tip="Thực hiện thao tác: Sau →.">Sau
+                class="px-3 py-1 rounded border border-slate-300 bg-white" data-tip="Thực hiện thao tác: ← Trước.">←
+                Trước</button><button onclick="mPage++; renderMasterTable()"
+                class="px-3 py-1 rounded border border-slate-300 bg-white" data-tip="Thực hiện thao tác: Sau →.">Sau
                 →</button></div>
           </div>
         </div>
@@ -1427,13 +1491,16 @@
               <div class="flex items-center gap-2 shrink-0">
                 <div id="mmNavGroup" class="hidden items-center gap-1 bg-white/10 rounded-lg p-1 text-xs">
                   <button id="mmPrevBtn" onclick="stepMasterModal(-1)"
-                    class="px-2 py-0.5 rounded hover:bg-white/20 disabled:opacity-35 cursor-pointer" data-tip="Thực hiện thao tác: ‹ Trước.">‹ Trước</button>
+                    class="px-2 py-0.5 rounded hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+                    data-tip="Thực hiện thao tác: ‹ Trước.">‹ Trước</button>
                   <span id="mmNavPos" class="px-1.5 font-mono text-[11px] text-sky-100 num"></span>
                   <button id="mmNextBtn" onclick="stepMasterModal(1)"
-                    class="px-2 py-0.5 rounded hover:bg-white/20 disabled:opacity-35 cursor-pointer" data-tip="Thực hiện thao tác: Sau ›.">Sau ›</button>
+                    class="px-2 py-0.5 rounded hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+                    data-tip="Thực hiện thao tác: Sau ›.">Sau ›</button>
                 </div>
                 <button onclick="closeMasterModal()"
-                  class="text-white/80 hover:text-white text-lg leading-none px-1 cursor-pointer" data-tip="Thực hiện thao tác: ✕.">✕</button>
+                  class="text-white/80 hover:text-white text-lg leading-none px-1 cursor-pointer"
+                  data-tip="Thực hiện thao tác: ✕.">✕</button>
               </div>
             </div>
             <div class="p-5 overflow-y-auto space-y-4 text-xs flex-1">
@@ -1447,7 +1514,8 @@
                     <div class="flex justify-between items-center">
                       <span class="font-bold text-purple-800 text-[11px]">1. Doxa2 (Đo xa)</span>
                       <button id="mmCopyEvnBtn" onclick="copyEvnToModal()"
-                        class="px-2 py-0.5 rounded bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 font-semibold text-[10px] cursor-pointer" data-tip="Thực hiện thao tác: Chép Tên Doxa2 ↓.">Chép
+                        class="px-2 py-0.5 rounded bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 font-semibold text-[10px] cursor-pointer"
+                        data-tip="Thực hiện thao tác: Chép Tên Doxa2 ↓.">Chép
                         Tên Doxa2 ↓</button>
                     </div>
                     <div id="mmEvnInfo" class="text-slate-700 leading-snug">—</div>
@@ -1456,7 +1524,8 @@
                     <div class="flex justify-between items-center">
                       <span class="font-bold text-[#164397] text-[11px]">2. Sơ đồ nguyên lý PDF (10/2026)</span>
                       <button id="mmCopySdnlBtn" onclick="copySdnlToModal()"
-                        class="px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-[#164397] border border-blue-200 font-semibold text-[10px] cursor-pointer" data-tip="Thực hiện thao tác: Chép Sđm &amp;amp; XT ↓.">Chép
+                        class="px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-[#164397] border border-blue-200 font-semibold text-[10px] cursor-pointer"
+                        data-tip="Thực hiện thao tác: Chép Sđm &amp;amp; XT ↓.">Chép
                         Sđm &amp; XT ↓</button>
                     </div>
                     <div id="mmSdnlInfo" class="text-slate-700 leading-snug">—</div>
@@ -1547,20 +1616,25 @@
               class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap justify-between items-center gap-2 text-xs shrink-0">
               <div class="flex items-center gap-2">
                 <button id="mmHistBtn" onclick="openHistoryFromModal()"
-                  class="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#164397] border border-sky-200 font-semibold cursor-pointer" data-tip="Thực hiện thao tác: 📜 Lịch sử SCD2.">📜
+                  class="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#164397] border border-sky-200 font-semibold cursor-pointer"
+                  data-tip="Thực hiện thao tác: 📜 Lịch sử SCD2.">📜
                   Lịch sử SCD2</button>
                 <button id="mmDeleteBtn" onclick="deleteFromModal()"
-                  class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold cursor-pointer" data-tip="Thực hiện thao tác: ✕ Xóa trạm.">✕
+                  class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold cursor-pointer"
+                  data-tip="Thực hiện thao tác: ✕ Xóa trạm.">✕
                   Xóa trạm</button>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <button onclick="closeMasterModal()"
-                  class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white font-semibold cursor-pointer" data-tip="Thực hiện thao tác: Đóng.">Đóng</button>
+                  class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white font-semibold cursor-pointer"
+                  data-tip="Thực hiện thao tác: Đóng.">Đóng</button>
                 <button id="mmVerifyBtn" onclick="verifyFromModal()"
-                  class="hidden px-3.5 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold cursor-pointer" data-tip="Thực hiện thao tác: ✓ Giữ hiện tại &amp;amp; Tắt cảnh báo.">✓
+                  class="hidden px-3.5 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold cursor-pointer"
+                  data-tip="Thực hiện thao tác: ✓ Giữ hiện tại &amp;amp; Tắt cảnh báo.">✓
                   Giữ hiện tại &amp; Tắt cảnh báo</button>
                 <button onclick="submitMasterModal()"
-                  class="px-4 py-2 rounded-lg bg-[#164397] hover:bg-[#0F2F52] text-white font-bold cursor-pointer" data-tip="Thực hiện thao tác: ✓ Lưu cập nhật (SCD2).">✓ Lưu
+                  class="px-4 py-2 rounded-lg bg-[#164397] hover:bg-[#0F2F52] text-white font-bold cursor-pointer"
+                  data-tip="Thực hiện thao tác: ✓ Lưu cập nhật (SCD2).">✓ Lưu
                   cập nhật (SCD2)</button>
               </div>
             </div>
@@ -1581,7 +1655,8 @@
             </div>
             <div class="flex flex-wrap gap-2 text-xs">
               <button onclick="document.getElementById('opsGuidePanel').classList.toggle('hidden')"
-                class="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-semibold cursor-pointer" data-tip="Thực hiện thao tác: 📖 Hướng dẫn sử dụng.">📖
+                class="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-semibold cursor-pointer"
+                data-tip="Thực hiện thao tác: 📖 Hướng dẫn sử dụng.">📖
                 Hướng dẫn sử dụng</button>
               <button onclick="runSelfCheck(this)"
                 data-tip="Kiểm tra nhanh kết nối Doxa2, API DSPM/RF, độ nguyên vẹn CSDL và dung lượng ổ đĩa"
@@ -1596,7 +1671,8 @@
                 class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">📥 Xuất Kiểm
                 toán (.csv)</a>
               <button id="abortSyncBtn" onclick="abortActiveSync()"
-                class="hidden px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer" data-tip="Thực hiện thao tác: ⏹ Dừng an toàn.">⏹
+                class="hidden px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer"
+                data-tip="Thực hiện thao tác: ⏹ Dừng an toàn.">⏹
                 Dừng an toàn</button>
             </div>
           </div>
@@ -1611,20 +1687,24 @@
               </div>
               <div class="flex flex-wrap gap-1 text-[11px] font-semibold">
                 <button type="button" onclick="setGuideChapter(1)"
-                  class="guide-ch-btn px-2.5 py-1 rounded-lg bg-[#164397] text-white cursor-pointer" data-ch="1" data-tip="Thực hiện thao tác: 1. Tổng quan &amp;amp; Luồng dữ liệu.">1. Tổng
+                  class="guide-ch-btn px-2.5 py-1 rounded-lg bg-[#164397] text-white cursor-pointer" data-ch="1"
+                  data-tip="Thực hiện thao tác: 1. Tổng quan &amp;amp; Luồng dữ liệu.">1. Tổng
                   quan &amp; Luồng dữ liệu</button>
                 <button type="button" onclick="setGuideChapter(2)"
                   class="guide-ch-btn px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-amber-300 cursor-pointer"
-                  data-ch="2" data-tip="Thực hiện thao tác: 2. Các nút Đồng bộ &amp;amp; Tải bù.">2. Các nút Đồng bộ &amp; Tải bù</button>
+                  data-ch="2" data-tip="Thực hiện thao tác: 2. Các nút Đồng bộ &amp;amp; Tải bù.">2. Các nút Đồng bộ
+                  &amp; Tải bù</button>
                 <button type="button" onclick="setGuideChapter(3)"
                   class="guide-ch-btn px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-amber-300 cursor-pointer"
-                  data-ch="3" data-tip="Thực hiện thao tác: 3. Lịch nhiệt, Kho gốc &amp;amp; Sao lưu.">3. Lịch nhiệt, Kho gốc &amp; Sao lưu</button>
+                  data-ch="3" data-tip="Thực hiện thao tác: 3. Lịch nhiệt, Kho gốc &amp;amp; Sao lưu.">3. Lịch nhiệt,
+                  Kho gốc &amp; Sao lưu</button>
                 <button type="button" onclick="setGuideChapter(4)"
                   class="guide-ch-btn px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-amber-300 cursor-pointer"
                   data-ch="4" data-tip="Thực hiện thao tác: 4. Xử lý 7 Tab Kiểm toán.">4. Xử lý 7 Tab Kiểm toán</button>
                 <button type="button" onclick="setGuideChapter(5)"
                   class="guide-ch-btn px-2.5 py-1 rounded-lg bg-white text-slate-700 border border-amber-300 cursor-pointer"
-                  data-ch="5" data-tip="Thực hiện thao tác: 5. Xử lý Sự cố thường gặp.">5. Xử lý Sự cố thường gặp</button>
+                  data-ch="5" data-tip="Thực hiện thao tác: 5. Xử lý Sự cố thường gặp.">5. Xử lý Sự cố thường
+                  gặp</button>
               </div>
             </div>
             <div id="opsGuideBody"
@@ -1644,19 +1724,24 @@
             </div>
             <div class="flex flex-wrap gap-1.5 text-xs">
               <button onclick="startBackfill(30)"
-                class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 font-semibold" data-tip="Thực hiện thao tác: Tải bù 30 ngày.">Tải
+                class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 font-semibold"
+                data-tip="Thực hiện thao tác: Tải bù 30 ngày.">Tải
                 bù 30 ngày</button>
               <button onclick="startBackfill(90)"
-                class="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-800 font-semibold" data-tip="Thực hiện thao tác: Tải bù 90 ngày.">Tải
+                class="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-800 font-semibold"
+                data-tip="Thực hiện thao tác: Tải bù 90 ngày.">Tải
                 bù 90 ngày</button>
               <button onclick="startBackfill(180)"
-                class="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-800 font-semibold" data-tip="Thực hiện thao tác: Tải bù 180 ngày.">Tải
+                class="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-800 font-semibold"
+                data-tip="Thực hiện thao tác: Tải bù 180 ngày.">Tải
                 bù 180 ngày</button>
               <button onclick="startBackfill(365)"
-                class="px-2.5 py-1.5 rounded-lg bg-[#0f2f52] hover:bg-[#003E78] text-white font-semibold" data-tip="Thực hiện thao tác: Tải bù 365 ngày.">Tải bù 365
+                class="px-2.5 py-1.5 rounded-lg bg-[#0f2f52] hover:bg-[#003E78] text-white font-semibold"
+                data-tip="Thực hiện thao tác: Tải bù 365 ngày.">Tải bù 365
                 ngày</button>
               <button onclick="startAutoGapFill()"
-                class="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-semibold" data-tip="Thực hiện thao tác: ⚡ Tự quét &amp;amp; Bù ngày thiếu.">⚡ Tự quét
+                class="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-semibold"
+                data-tip="Thực hiện thao tác: ⚡ Tự quét &amp;amp; Bù ngày thiếu.">⚡ Tự quét
                 &amp; Bù ngày thiếu</button>
             </div>
           </div>
@@ -1669,21 +1754,24 @@
               <input id="syncRangeEnd" type="date"
                 class="border border-slate-300 rounded px-1.5 py-1 bg-white text-[11px] flex-1" />
               <button onclick="startTargetedSync('range')"
-                class="px-2.5 py-1 rounded bg-[#164397] hover:bg-blue-800 text-white font-semibold whitespace-nowrap" data-tip="Thực hiện thao tác: Tải khoảng này.">Tải
+                class="px-2.5 py-1 rounded bg-[#164397] hover:bg-blue-800 text-white font-semibold whitespace-nowrap"
+                data-tip="Thực hiện thao tác: Tải khoảng này.">Tải
                 khoảng này</button>
             </div>
             <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2">
               <input id="syncSingleCode" type="text" placeholder="Mã điểm đo (VD: PC08EE...)"
                 class="border border-slate-300 rounded px-2 py-1 bg-white text-[11px] flex-1 font-mono" />
               <button onclick="startTargetedSync('meter')"
-                class="px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-800 text-white font-semibold whitespace-nowrap" data-tip="Thực hiện thao tác: Kéo riêng 1 Công tơ.">Kéo
+                class="px-2.5 py-1 rounded bg-sky-700 hover:bg-sky-800 text-white font-semibold whitespace-nowrap"
+                data-tip="Thực hiện thao tác: Kéo riêng 1 Công tơ.">Kéo
                 riêng 1 Công tơ</button>
             </div>
             <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2">
               <input id="syncSingleXt" type="text" placeholder="Xuất tuyến (VD: 476/AMY)"
                 class="border border-slate-300 rounded px-2 py-1 bg-white text-[11px] flex-1" />
               <button onclick="startTargetedSync('xt')"
-                class="px-2.5 py-1 rounded bg-indigo-700 hover:bg-indigo-800 text-white font-semibold whitespace-nowrap" data-tip="Thực hiện thao tác: Kéo riêng 1 Tuyến.">Kéo
+                class="px-2.5 py-1 rounded bg-indigo-700 hover:bg-indigo-800 text-white font-semibold whitespace-nowrap"
+                data-tip="Thực hiện thao tác: Kéo riêng 1 Tuyến.">Kéo
                 riêng 1 Tuyến</button>
             </div>
           </div>
@@ -1723,7 +1811,8 @@
               <div id="bronzeSummary" class="mt-2 space-y-1.5 text-xs text-slate-700">Đang tải thông số kho...</div>
             </div>
             <button onclick="recomputeFromBronze()"
-              class="w-full px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#0F2F52] text-white text-xs font-semibold" data-tip="Thực hiện thao tác: 🔄 Tính lại toàn bộ chỉ số (Offline).">🔄
+              class="w-full px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#0F2F52] text-white text-xs font-semibold"
+              data-tip="Thực hiện thao tác: 🔄 Tính lại toàn bộ chỉ số (Offline).">🔄
               Tính lại toàn bộ chỉ số (Offline)</button>
           </div>
 
@@ -1732,7 +1821,8 @@
               <div class="flex items-center justify-between gap-2">
                 <h4 class="font-bold text-slate-800 text-xs">4. Sao lưu &amp; Khôi phục CSDL (Tối đa 5 bản)</h4>
                 <button onclick="createBackupNow(this)"
-                  class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer" data-tip="Thực hiện thao tác: + Sao lưu ngay.">+
+                  class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                  data-tip="Thực hiện thao tác: + Sao lưu ngay.">+
                   Sao lưu ngay</button>
               </div>
               <p class="text-[11px] text-slate-500 mt-1">Tạo bản dự phòng trước khi sửa lớn. Nếu lỡ thao tác nhầm, bấm
@@ -1766,7 +1856,8 @@
               </div>
             </div>
             <button onclick="saveSchedulerConfig()"
-              class="w-full px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold" data-tip="Thực hiện thao tác: 💾 Lưu lịch chạy tự động.">💾
+              class="w-full px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+              data-tip="Thực hiện thao tác: 💾 Lưu lịch chạy tự động.">💾
               Lưu lịch chạy tự động</button>
           </div>
         </div>
@@ -1805,20 +1896,24 @@
             class="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap justify-between items-center gap-2">
             <div class="flex flex-wrap gap-1 text-xs font-semibold">
               <button onclick="setOpsSubTab('dead')"
-                class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-[#164397] text-white" data-sub="dead" data-tip="Thực hiện thao tác: 1. Mất tín hiệu ≥3 ngày.">1. Mất tín hiệu ≥3
+                class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-[#164397] text-white" data-sub="dead"
+                data-tip="Thực hiện thao tác: 1. Mất tín hiệu ≥3 ngày.">1. Mất tín hiệu ≥3
                 ngày</button>
               <button onclick="setOpsSubTab('quality')"
                 class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-700 border border-slate-200"
-                data-sub="quality" data-tip="Thực hiện thao tác: 2. Sai lệch số liệu &amp;amp; Giờ.">2. Sai lệch số liệu &amp; Giờ</button>
+                data-sub="quality" data-tip="Thực hiện thao tác: 2. Sai lệch số liệu &amp;amp; Giờ.">2. Sai lệch số liệu
+                &amp; Giờ</button>
               <button onclick="setOpsSubTab('audit')"
                 class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-700 border border-slate-200"
-                data-sub="audit" data-tip="Thực hiện thao tác: 3. Đối soát Master &amp;amp; Trùng mã.">3. Đối soát Master &amp; Trùng mã</button>
+                data-sub="audit" data-tip="Thực hiện thao tác: 3. Đối soát Master &amp;amp; Trùng mã.">3. Đối soát
+                Master &amp; Trùng mã</button>
               <button onclick="setOpsSubTab('diff')"
                 class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-700 border border-slate-200"
                 data-sub="diff" data-tip="Thực hiện thao tác: 4. Thay đổi từ Doxa2.">4. Thay đổi từ Doxa2</button>
               <button onclick="setOpsSubTab('failures')"
                 class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-700 border border-slate-200"
-                data-sub="failures" data-tip="Thực hiện thao tác: 5. Công tơ lỗi đồng bộ.">5. Công tơ lỗi đồng bộ</button>
+                data-sub="failures" data-tip="Thực hiện thao tác: 5. Công tơ lỗi đồng bộ.">5. Công tơ lỗi đồng
+                bộ</button>
               <button onclick="setOpsSubTab('runs')"
                 class="ops-sub-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-700 border border-slate-200"
                 data-sub="runs" data-tip="Thực hiện thao tác: 6. Lịch sử đồng bộ.">6. Lịch sử đồng bộ</button>
@@ -1849,9 +1944,11 @@
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-semibold">
               <button type="button" id="capScopePeriod" onclick="setCapScope('period')"
-                class="px-3 py-1 rounded-md bg-[#164397] text-white cursor-pointer" data-tip="Thực hiện thao tác: 📅 Theo Kỳ đang chọn.">📅 Theo Kỳ đang chọn</button>
+                class="px-3 py-1 rounded-md bg-[#164397] text-white cursor-pointer"
+                data-tip="Thực hiện thao tác: 📅 Theo Kỳ đang chọn.">📅 Theo Kỳ đang chọn</button>
               <button type="button" id="capScopeAll" onclick="setCapScope('all_time')"
-                class="px-3 py-1 rounded-md text-slate-600 cursor-pointer" data-tip="Thực hiện thao tác: 🏔️ Đỉnh Toàn lịch sử.">🏔️ Đỉnh Toàn lịch sử</button>
+                class="px-3 py-1 rounded-md text-slate-600 cursor-pointer"
+                data-tip="Thực hiện thao tác: 🏔️ Đỉnh Toàn lịch sử.">🏔️ Đỉnh Toàn lịch sử</button>
             </div>
             <div class="flex flex-wrap items-center gap-4 text-xs">
               <label class="flex items-center gap-2">Dự phòng tăng tải: <input id="capGrowthSlider" type="range" min="0"
@@ -1861,7 +1958,8 @@
                   min="25" max="45" step="5" value="35" oninput="onCapSliderChange()" onchange="loadCapacityPlan()"
                   class="w-24"><b id="capUnderloadVal" class="num text-sky-700">≤35%</b></label>
               <button type="button" onclick="openCapExecuteModal({ mode: 'company_loan' })"
-                class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer" data-tip="Thực hiện thao tác: 🛠️ Mượn máy Công ty / Sự cố.">🛠️
+                class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer"
+                data-tip="Thực hiện thao tác: 🛠️ Mượn máy Công ty / Sự cố.">🛠️
                 Mượn máy Công ty / Sự cố</button>
               <a id="capExportExcelBtn" href="#"
                 class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">📥 Xuất
@@ -1878,19 +1976,24 @@
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           <div class="px-4 py-2.5 border-b border-slate-200 flex flex-wrap gap-2 bg-slate-50">
             <button type="button" onclick="setCapSubTab('plan')" data-sub="plan"
-              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#164397] text-white cursor-pointer" data-tip="Thực hiện thao tác: 📋 Bảng Phương án Đề xuất.">📋
+              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#164397] text-white cursor-pointer"
+              data-tip="Thực hiện thao tác: 📋 Bảng Phương án Đề xuất.">📋
               Bảng Phương án Đề xuất</button>
             <button type="button" onclick="setCapSubTab('soft')" data-sub="soft"
-              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer" data-tip="Thực hiện thao tác: ⚖️ Quá tải giả &amp;amp; TBA Khách hàng.">⚖️
+              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer"
+              data-tip="Thực hiện thao tác: ⚖️ Quá tải giả &amp;amp; TBA Khách hàng.">⚖️
               Quá tải giả &amp; TBA Khách hàng</button>
             <button type="button" onclick="setCapSubTab('idle')" data-sub="idle"
-              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer" data-tip="Thực hiện thao tác: ♻️ Tối ưu Toàn bộ TBA Non tải.">♻️
+              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer"
+              data-tip="Thực hiện thao tác: ♻️ Tối ưu Toàn bộ TBA Non tải.">♻️
               Tối ưu Toàn bộ TBA Non tải</button>
             <button type="button" onclick="setCapSubTab('feeder')" data-sub="feeder"
-              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer" data-tip="Thực hiện thao tác: 🔌 Cán cân Công suất Xuất tuyến.">🔌
+              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer"
+              data-tip="Thực hiện thao tác: 🔌 Cán cân Công suất Xuất tuyến.">🔌
               Cán cân Công suất Xuất tuyến</button>
             <button type="button" onclick="setCapSubTab('sandbox')" data-sub="sandbox"
-              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer" data-tip="Thực hiện thao tác: 🧪 Ghép thử, Kho &amp;amp; Liên thông 0.4kV.">🧪
+              class="cap-sub-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer"
+              data-tip="Thực hiện thao tác: 🧪 Ghép thử, Kho &amp;amp; Liên thông 0.4kV.">🧪
               Ghép thử, Kho &amp; Liên thông 0.4kV</button>
           </div>
           <div id="capSubContent"></div>
@@ -1956,17 +2059,29 @@
               <label class="block text-[11px] font-semibold text-slate-600 mb-1">Chọn Trạm Biến Áp cần San tải / Sự cố
                 (Ngành điện)</label>
               <div class="flex gap-1.5">
-                <input id="lvTabStationSearch" type="text" oninput="filterLvStationDropdown()" onkeydown="handleLvSearchKeydown(event)"
-                  placeholder="🔍 Tìm tên/mã T.xxx..."
+                <input id="lvTabStationSearch" type="text" oninput="filterLvStationDropdown()"
+                  onkeydown="handleLvSearchKeydown(event)" placeholder="🔍 Tìm tên/mã T.xxx..."
                   class="w-44 shrink-0 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
                 <select id="lvTabStationSelect" onchange="runLvTabAnalysis()"
                   class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold"></select>
               </div>
               <div class="flex flex-wrap items-center gap-1 mt-1.5">
-                <button type="button" data-qf="all" onclick="setLvQuickFilter('all')" data-tip="Hiển thị toàn bộ danh sách các trạm biến áp ngành điện." class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-[#164397] text-white border-[#164397]">Tất cả</button>
-                <button type="button" data-qf="over85" onclick="setLvQuickFilter('over85')" data-tip="Lọc nhanh các trạm đang quá tải &gt;85% công suất định mức." class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-white text-slate-700 border-slate-300 hover:bg-slate-100">🔴 Quá tải &gt;85%</button>
-                <button type="button" data-qf="warn75" onclick="setLvQuickFilter('warn75')" data-tip="Lọc nhanh các trạm mang tải cao 75–85%." class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-white text-slate-700 border-slate-300 hover:bg-slate-100">🟠 75–85%</button>
-                <button type="button" data-qf="doxa" onclick="setLvQuickFilter('doxa')" data-tip="Lọc nhanh các trạm đã có dữ liệu đo đếm thực tế công tơ KH từ Doxa2." class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-white text-slate-700 border-slate-300 hover:bg-slate-100">✅ Có Doxa2 thật</button>
+                <button type="button" data-qf="all" onclick="setLvQuickFilter('all')"
+                  data-tip="Hiển thị toàn bộ danh sách các trạm biến áp ngành điện."
+                  class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-[#164397] text-white border-[#164397]">Tất
+                  cả</button>
+                <button type="button" data-qf="over85" onclick="setLvQuickFilter('over85')"
+                  data-tip="Lọc nhanh các trạm đang quá tải &gt;85% công suất định mức."
+                  class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-white text-slate-700 border-slate-300 hover:bg-slate-100">🔴
+                  Quá tải &gt;85%</button>
+                <button type="button" data-qf="warn75" onclick="setLvQuickFilter('warn75')"
+                  data-tip="Lọc nhanh các trạm mang tải cao 75–85%."
+                  class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-white text-slate-700 border-slate-300 hover:bg-slate-100">🟠
+                  75–85%</button>
+                <button type="button" data-qf="doxa" onclick="setLvQuickFilter('doxa')"
+                  data-tip="Lọc nhanh các trạm đã có dữ liệu đo đếm thực tế công tơ KH từ Doxa2."
+                  class="lv-qfilter-btn px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer border bg-white text-slate-700 border-slate-300 hover:bg-slate-100">✅
+                  Có Doxa2 thật</button>
               </div>
             </div>
             <div class="md:col-span-3">
@@ -2023,22 +2138,27 @@
       <!-- ================= TAB 10: SỔ BIẾN ĐỘNG & ĐIỀU ĐỘ THỐNG NHẤT ================= -->
       <section id="view-ops-ledger" class="view-panel hidden space-y-4">
         <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
-          <button type="button" onclick="setOpsLedgerTab('loaned')" class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-amber-500 p-3.5 shadow-sm hover:shadow cursor-pointer">
+          <button type="button" onclick="setOpsLedgerTab('loaned')"
+            class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-amber-500 p-3.5 shadow-sm hover:shadow cursor-pointer">
             <div class="text-[11px] font-bold uppercase text-amber-700">🛠️ Đang mượn MBA</div>
             <div id="opsKpiLoaned" class="text-2xl font-extrabold text-amber-700 num mt-1">0</div>
             <div class="text-[11px] text-slate-500 mt-0.5">Sự cố / mượn tạm chưa trả</div>
           </button>
-          <button type="button" onclick="setOpsLedgerTab('lv')" class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-sky-600 p-3.5 shadow-sm hover:shadow cursor-pointer">
+          <button type="button" onclick="setOpsLedgerTab('lv')"
+            class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-sky-600 p-3.5 shadow-sm hover:shadow cursor-pointer">
             <div class="text-[11px] font-bold uppercase text-sky-700">⚡ Đang san tải 0.4kV</div>
             <div id="opsKpiLv" class="text-2xl font-extrabold text-sky-700 num mt-1">0</div>
-            <div class="text-[11px] text-slate-500 mt-0.5"><span id="opsKpiLvRecv">0</span> trạm nhận đang gánh tải</div>
+            <div class="text-[11px] text-slate-500 mt-0.5"><span id="opsKpiLvRecv">0</span> trạm nhận đang gánh tải
+            </div>
           </button>
-          <button type="button" onclick="setOpsLedgerTab('changes')" class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-emerald-600 p-3.5 shadow-sm hover:shadow cursor-pointer">
+          <button type="button" onclick="setOpsLedgerTab('changes')"
+            class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-emerald-600 p-3.5 shadow-sm hover:shadow cursor-pointer">
             <div class="text-[11px] font-bold uppercase text-emerald-700">🔄 Đổi MBA (90 ngày)</div>
             <div id="opsKpiChanges" class="text-2xl font-extrabold text-emerald-700 num mt-1">0</div>
             <div class="text-[11px] text-slate-500 mt-0.5">Hoán đổi 1-1 / Nâng hạ / Kho</div>
           </button>
-          <button type="button" onclick="setOpsLedgerTab('rem')" class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-rose-600 p-3.5 shadow-sm hover:shadow cursor-pointer">
+          <button type="button" onclick="setOpsLedgerTab('rem')"
+            class="text-left bg-white rounded-xl border border-slate-200 border-l-4 border-l-rose-600 p-3.5 shadow-sm hover:shadow cursor-pointer">
             <div class="text-[11px] font-bold uppercase text-rose-700">⏳ Đang theo dõi xử lý</div>
             <div id="opsKpiRem" class="text-2xl font-extrabold text-rose-700 num mt-1">0</div>
             <div class="text-[11px] text-slate-500 mt-0.5">Đã báo Tổ / Chờ nghiệm thu</div>
@@ -2053,20 +2173,34 @@
         <div id="opsLedgerPanel" class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           <div class="bg-slate-800 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div class="font-bold text-xs">📋 SỔ THEO DÕI BIẾN ĐỘNG &amp; TRẠNG THÁI THỐNG NHẤT TOÀN ĐIỆN LỰC (TAB 7–8–9)</div>
-              <div class="text-[10px] text-slate-300">Single Source of Truth: đồng bộ tức thì với Hoán đổi MBA (Tab 7), Vòng đời SCD2 (Tab 8) &amp; San tải 0.4kV (Tab 9)</div>
+              <div class="font-bold text-xs">📋 SỔ THEO DÕI BIẾN ĐỘNG &amp; TRẠNG THÁI THỐNG NHẤT TOÀN ĐIỆN LỰC (TAB
+                7–8–9)</div>
+              <div class="text-[10px] text-slate-300">Single Source of Truth: đồng bộ tức thì với Hoán đổi MBA (Tab 7),
+                Vòng đời SCD2 (Tab 8) &amp; San tải 0.4kV (Tab 9)</div>
             </div>
-            <button type="button" onclick="loadOpsLedger()" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold cursor-pointer" data-tip="Tải mới toàn bộ trạng thái đồng bộ Tab 7, Tab 8, Tab 9.">🔄 Làm mới Sổ cái</button>
+            <button type="button" onclick="loadOpsLedger()"
+              class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold cursor-pointer"
+              data-tip="Tải mới toàn bộ trạng thái đồng bộ Tab 7, Tab 8, Tab 9.">🔄 Làm mới Sổ cái</button>
           </div>
           <div class="p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-1.5" id="opsLedgerTabs">
-                <button type="button" onclick="setOpsLedgerTab('loaned')" data-opstab="loaned" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-[#164397] border border-[#164397] text-white">🛠️ Đang mượn MBA (<span id="opsCntLoaned">0</span>)</button>
-                <button type="button" onclick="setOpsLedgerTab('lv')" data-opstab="lv" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-slate-100 border border-slate-200 text-slate-700">⚡ Đang san tải 0.4kV (<span id="opsCntLv">0</span>)</button>
-                <button type="button" onclick="setOpsLedgerTab('changes')" data-opstab="changes" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-slate-100 border border-slate-200 text-slate-700">🔄 Hoán đổi / Đổi MBA 90d (<span id="opsCntChanges">0</span>)</button>
-                <button type="button" onclick="setOpsLedgerTab('rem')" data-opstab="rem" class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-slate-100 border border-slate-200 text-slate-700">⏳ Đang theo dõi xử lý (<span id="opsCntRem">0</span>)</button>
+                <button type="button" onclick="setOpsLedgerTab('loaned')" data-opstab="loaned"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-[#164397] border border-[#164397] text-white">🛠️
+                  Đang mượn MBA (<span id="opsCntLoaned">0</span>)</button>
+                <button type="button" onclick="setOpsLedgerTab('lv')" data-opstab="lv"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-slate-100 border border-slate-200 text-slate-700">⚡
+                  Đang san tải 0.4kV (<span id="opsCntLv">0</span>)</button>
+                <button type="button" onclick="setOpsLedgerTab('changes')" data-opstab="changes"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-slate-100 border border-slate-200 text-slate-700">🔄
+                  Hoán đổi / Đổi MBA 90d (<span id="opsCntChanges">0</span>)</button>
+                <button type="button" onclick="setOpsLedgerTab('rem')" data-opstab="rem"
+                  class="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-slate-100 border border-slate-200 text-slate-700">⏳
+                  Đang theo dõi xử lý (<span id="opsCntRem">0</span>)</button>
               </div>
-              <input id="opsLedgerSearch" type="text" oninput="renderOpsLedger()" placeholder="🔍 Tìm mã / tên TBA / xuất tuyến..." class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs w-64">
+              <input id="opsLedgerSearch" type="text" oninput="renderOpsLedger()"
+                placeholder="🔍 Tìm mã / tên TBA / xuất tuyến..."
+                class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs w-64">
             </div>
             <div id="opsLedgerBody" class="overflow-x-auto text-xs text-slate-700">
               <div class="p-6 text-center text-slate-400">⏳ Đang tải Sổ theo dõi thống nhất...</div>
@@ -2125,7 +2259,8 @@
           placeholder="Tìm không dấu (phu luong), cú pháp (xt:476 tải>80 io>30), dán mã Excel hoặc gõ tên Tab..."
           class="flex-1 bg-transparent text-xs font-medium text-slate-900 focus:outline-none placeholder:text-slate-400" />
         <button onclick="closeOmniSearch()"
-          class="px-2 py-0.5 rounded bg-white border border-slate-300 text-[10px] font-mono text-slate-500" data-tip="Thực hiện thao tác: ESC.">ESC</button>
+          class="px-2 py-0.5 rounded bg-white border border-slate-300 text-[10px] font-mono text-slate-500"
+          data-tip="Thực hiện thao tác: ESC.">ESC</button>
       </div>
       <div id="omniResults" class="max-h-[420px] overflow-y-auto divide-y divide-slate-100"></div>
       <div
@@ -2144,7 +2279,7 @@
   <script src="/static/js/capacity.js?v=20261202_31"></script>
   <script src="/static/js/lifecycle.js?v=20261203_01"></script>
   <script src="/static/js/lv_transfer.js?v=20261203_01"></script>
-  <script src="/static/js/app.js?v=20261204_05"></script>
+  <script src="/static/js/app.js?v=20261204_06"></script>
 </body>
 
 </html>
