@@ -282,6 +282,27 @@ def calc_financial_metrics(
     }
 
 
+def _resolve_reconductor_step(old_wire: str, target_wire: str) -> Tuple[str, str, str, bool]:
+    """Return (effective_new_wire, added_cable_type, construction_method, is_adding_parallel_circuit)."""
+    ow = (old_wire or "ABC70").strip().upper()
+    tw = (target_wire or "ABC95_70").strip().upper()
+    if "_" in tw:
+        add_main = tw.split("_")[0]
+        if ow in ("ABC50", "AV-50"):
+            return f"{add_main}_50" if f"{add_main}_50" in CONDUCTOR_SPECS else tw, add_main, f"Giữ {ow} hiện hữu, kéo mạch 2 {add_main} song song", True
+        if ow in ("ABC70", "AV-70"):
+            return f"{add_main}_70" if f"{add_main}_70" in CONDUCTOR_SPECS else tw, add_main, f"Giữ {ow} hiện hữu, kéo mạch 2 {add_main} song song", True
+        if ow in ("ABC95", "AV-95"):
+            return f"{add_main}_95" if f"{add_main}_95" in CONDUCTOR_SPECS else tw, add_main, f"Giữ {ow} hiện hữu, kéo mạch 2 {add_main} song song", True
+        if ow == "ABC95_50" and tw in ("ABC95_70", "ABC95_95"):
+            rep_w = tw.split("_")[1]
+            rep_lbl = f"ABC{rep_w}"
+            return tw, rep_lbl, f"Giữ mạch ABC95, tháo mạch ABC50 thay bằng {rep_lbl}", False
+        if ow == "ABC95_70" and tw == "ABC95_95":
+            return "ABC95_95", "ABC95", "Giữ mạch ABC95, tháo mạch ABC70 thay bằng ABC95", False
+    return tw, tw, f"Tháo dây {ow}, thay mới {tw}", False
+
+
 def _select_standard_mba_size(req_kva: float, is_1p: bool = False) -> int:
     """Pick smallest standard EVNCPC distribution transformer keeping target <= 75% loading."""
     sizes = (25, 50) if is_1p else (100, 160, 250, 400, 630)
@@ -614,34 +635,35 @@ def evaluate_tba_investment(
         if not e:
             continue
         from_p = e["from"]
-        cur_sp = sp_map_rec.get((fd_e, to_p)) or sp_map_rec.get(to_p) or CONDUCTOR_SPECS["ABC70"]
-        cur_r1 = float(cur_sp.get("r1") or 999.0)
-        if up_r1 >= cur_r1:
+        old_w_e = e.get("wire_type") or "ABC70"
+        eff_new_w, added_w, method_str, is_par_step = _resolve_reconductor_step(old_w_e, reconductor_wire)
+        new_sp_e = CONDUCTOR_SPECS.get(eff_new_w, up_spec)
+        cur_sp = sp_map_rec.get((fd_e, to_p)) or sp_map_rec.get(to_p) or CONDUCTOR_SPECS.get(old_w_e, CONDUCTOR_SPECS["ABC70"])
+        if float(new_sp_e.get("r1") or 999.0) >= float(cur_sp.get("r1") or 999.0):
             continue
         # Only upgrade spans carrying meaningful load/drop (skip 0-15A dead-end tails where upgrading saves <0.05% Vd)
         i_e_val = float(e.get("i_amp") or 0.0)
         ld_e_val = float(e.get("loading_pct") or 0.0)
         if i_e_val < 18.0 and ld_e_val < 12.0:
             continue
-        sp_map_rec[(fd_e, to_p)] = up_spec
-        sp_map_rec[to_p] = up_spec
+        sp_map_rec[(fd_e, to_p)] = new_sp_e
+        sp_map_rec[to_p] = new_sp_e
         rec_edges_list.append([from_p, to_p])
         ek = tuple(sorted((from_p, to_p)))
         if ek not in seen_rec_edges:
             seen_rec_edges.add(ek)
             l_m_r = float(e.get("length_m") or 40.0)
             rec_km += l_m_r / 1000.0
-            is_par = "_" in reconductor_wire
-            add_wire = reconductor_wire.split("_")[0] if is_par else reconductor_wire
             rec_spans_raw.append({
                 "feeder": fd_e,
                 "from": from_p,
                 "to": to_p,
                 "length_m": round(l_m_r, 0),
-                "old_wire": e.get("wire_type") or "ABC70",
-                "new_wire": reconductor_wire,
-                "added_wire": add_wire,
-                "method": f"Kéo tăng cường mạch 2 ({add_wire} song song)" if is_par else f"Tháo dây cũ, thay mới {add_wire}",
+                "old_wire": old_w_e,
+                "new_wire": eff_new_w,
+                "added_wire": added_w,
+                "is_parallel": is_par_step,
+                "method": method_str,
                 "i_amp": round(i_e_val, 1),
                 "vdrop_before_pct": round(float(e.get("vdrop_to_pct") or 0.0), 2),
                 "capex_tr": round((l_m_r / 1000.0) * float(f_params["lv_recond_per_km_tr"]) * float(f_params["indirect_factor"]), 2),
@@ -660,7 +682,7 @@ def evaluate_tba_investment(
             sp_r["vdrop_after_pct"] = round(float(v_aft_val), 2)
         rec_spans_raw.sort(key=lambda x: (x["feeder"], x["vdrop_before_pct"]))
 
-        # Group contiguous spans into Engineering Design Segments + compute Material BOM
+        # Group contiguous spans into Engineering Design Segments + compute multi-wire Material BOM
         rec_segments: List[Dict[str, Any]] = []
         for sp_r in rec_spans_raw:
             if (
@@ -668,6 +690,7 @@ def evaluate_tba_investment(
                 and rec_segments[-1]["feeder"] == sp_r["feeder"]
                 and rec_segments[-1]["end_pole"] == sp_r["from"]
                 and rec_segments[-1]["old_wire"] == sp_r["old_wire"]
+                and rec_segments[-1]["new_wire"] == sp_r["new_wire"]
             ):
                 seg = rec_segments[-1]
                 seg["end_pole"] = sp_r["to"]
@@ -686,6 +709,7 @@ def evaluate_tba_investment(
                     "length_m": sp_r["length_m"],
                     "old_wire": sp_r["old_wire"],
                     "new_wire": sp_r["new_wire"],
+                    "added_wire": sp_r["added_wire"],
                     "method": sp_r["method"],
                     "i_min_a": sp_r["i_amp"],
                     "i_max_a": sp_r["i_amp"],
@@ -697,18 +721,25 @@ def evaluate_tba_investment(
         total_m_net = sum(s["length_m"] for s in rec_spans_raw)
         n_poles_rec = len({s["from"] for s in rec_spans_raw} | {s["to"] for s in rec_spans_raw})
         n_segs = len(rec_segments)
-        is_parallel = "_" in reconductor_wire
-        wire_label = f"Cáp vặn xoắn ABC 4x{reconductor_wire.split('_')[0].replace('ABC', '')}" if "ABC" in reconductor_wire else reconductor_wire
-        rec_bom = [
-            {"item": wire_label, "unit": "m", "qty": round(total_m_net * 1.05, 0), "note": "Đã cộng 5% độ võng & đấu nối"},
-            {"item": "Bộ kẹp néo + khóa néo cáp ABC", "unit": "bộ", "qty": max(2, n_segs * 2), "note": "Đầu/cuối đoạn tuyến & góc rẽ"},
+        by_added_cable: Dict[str, float] = defaultdict(float)
+        par_poles: Set[str] = set()
+        for s in rec_spans_raw:
+            by_added_cable[s["added_wire"]] += s["length_m"]
+            if s.get("is_parallel"):
+                par_poles.update((s["from"], s["to"]))
+        rec_bom: List[Dict[str, Any]] = []
+        for cw_k, cw_m in sorted(by_added_cable.items()):
+            w_lbl = f"Cáp vặn xoắn ABC 4x{cw_k.replace('ABC', '')}" if cw_k.startswith("ABC") else cw_k
+            rec_bom.append({"item": w_lbl, "unit": "m", "qty": round(cw_m * 1.05, 0), "note": f"Chiều dài tuyến {cw_m:.0f}m + 5% độ võng/đấu nối"})
+        rec_bom.extend([
+            {"item": "Bộ kẹp néo + khóa néo cáp ABC", "unit": "bộ", "qty": max(2, n_segs * 2), "note": "Đầu/cuối các đoạn tuyến & cột góc"},
             {"item": "Bộ kẹp treo trung gian cáp ABC", "unit": "bộ", "qty": max(0, n_poles_rec - n_segs * 2), "note": "Các cột đỡ thẳng dọc tuyến"},
-            {"item": "Kẹp rẽ nhánh cách điện IPC (đấu song song)", "unit": "cái", "qty": n_poles_rec * 4 if is_parallel else max(4, n_segs * 4), "note": "Đấu lèo mạch 2 / rẽ nhánh 3P+N"},
+            {"item": "Kẹp rẽ nhánh cách điện IPC", "unit": "cái", "qty": len(par_poles) * 4 if par_poles else max(4, n_segs * 4), "note": "Đấu lèo mạch 2 / rẽ nhánh 3P+N"},
             {"item": "Bộ tiếp địa lặp lại 0.4kV (R ≤ 10 Ω)", "unit": "bộ", "qty": max(1, int(total_m_net // 200)), "note": "Chu kỳ ~200m/điểm"},
-        ]
+        ])
         rec_construction_note = (
-            "Kiểm tra khả năng chịu lực cột BTLT & tăng cường néo hãm tại các cột đầu/cuối/góc trước khi căng thêm mạch 2."
-            if is_parallel
+            "Kiểm tra khả năng chịu lực cột BTLT & tăng cường néo hãm tại cột đầu/cuối/góc trước khi căng thêm mạch 2; thu hồi dây cũ tại các đoạn thay thế."
+            if par_poles
             else "Cắt điện từng lộ hoặc thi công thay dây có giá đỡ tạm, thu hồi dây cũ nhập kho."
         )
         loss_rec_kw = float(bfs_rec["total_loss_kw"])
@@ -917,6 +948,16 @@ def evaluate_tba_investment(
         extra_sales = max(0.0, (s_max * 0.05) * cosphi * 4000.0) * rel_n
         fin_new = calc_financial_metrics(capex_new, max(0.0, saved_kwh_net), extra_sales_kwh_yr=extra_sales, params=f_params)
 
+        n_mv_poles = max(1, int(round(mv_est_km * 1000.0 / 60.0)))
+        new_tba_bom = [
+            {"item": f"MBA phân phối {new_sdm} kVA ({'1P 230V' if is_1p else '3P 22/0.4kV'}) + Giàn trạm/Tủ hạ áp", "unit": "trạm", "qty": 1, "note": f"Lắp đặt tại tâm phụ tải gần cột {hub_pole}"},
+            {"item": "Đường dây 22kV nhánh rẽ đấu nối (Cáp bọc/ACSR + FCO + LA)", "unit": "m", "qty": round(mv_est_km * 1000.0 * 1.05, 0), "note": f"Khoảng cách ước tính tới lưới 22kV cùng XT ({mv_est_km:.2f} km) + 5%"},
+            {"item": "Cột BTLT 12m/14m tuyến nhánh 22kV + xà sứ", "unit": "cột", "qty": n_mv_poles, "note": "Nhịp trung bình ~60m/cột"},
+            {"item": "Cáp hạ áp xuất tuyến mới ABC 4x95 đấu vào lưới tách", "unit": "m", "qty": round(lv_est_km * 1000.0 * 1.05, 0), "note": f"Cấp điện cho vùng {len(ds_p)} cột tách từ {sp_pole}"},
+            {"item": "Bộ kẹp néo cắt tách ranh giới + tiếp địa trạm (R ≤ 4 Ω)", "unit": "bộ", "qty": 2, "note": f"Cắt lèo/tách lưới vĩnh viễn tại cột {sp_pole}"},
+        ]
+        new_tba_note = f"Cắt tách {len(ds_p)} cột hạ lưu từ cột {sp_pole} ({sk_new:.1f} kVA) chuyển sang TBA mới {new_sdm} kVA đặt gần cột {hub_pole}; kiểm tra hành lang tuyến 22kV ({mv_est_km:.2f} km)."
+
         cand_obj = {
             "type": "NEW_TBA",
             "title": f"Cấy mới TBA {new_sdm} kVA tại cột {hub_pole} (cắt tách tại {sp_pole}, {len(ds_p)} cột)",
@@ -926,6 +967,8 @@ def evaluate_tba_investment(
             "hub_lon": round(cent_lon, 6),
             "new_tba_sdm_kva": new_sdm,
             "split_poles_list": ds_p,
+            "design_bom": new_tba_bom,
+            "construction_note": new_tba_note,
             "capex_tr": capex_new,
             "capex_breakdown": {
                 "equipment_tr": round(base_tba_tr, 2), "mv_tr": mv_cost_tr, "lv_tr": lv_cost_tr,
@@ -1059,10 +1102,17 @@ def evaluate_tba_investment(
         capex_up = round(direct_up * float(f_params["indirect_factor"]), 2)
         extra_sales_up = max(0.0, (s_max * 0.05) * cosphi * 4000.0) if s_max / sdm >= 0.8 else 0.0
         fin_up = calc_financial_metrics(capex_up, max(0.0, saved_kwh_up), extra_sales_kwh_yr=extra_sales_up, params=f_params)
+        up_bom = [
+            {"item": f"MBA phân phối mới {up_sdm} kVA ({'1P' if is_1p else '3P 22/0.4kV'})", "unit": "máy", "qty": 1, "note": f"Thay thế MBA cũ {int(sdm)} kVA (thu hồi nhập kho)"},
+            {"item": f"Aptomat tổng hạ áp (MCCB phù hợp {up_sdm} kVA) & Tủ phân phối", "unit": "bộ", "qty": 1, "note": "Kiểm tra dòng cắt & cáp tổng lên xuống MBA"},
+            {"item": "Nhân công tháo lắp, thí nghiệm hiệu chỉnh & tiếp địa bổ sung", "unit": "gói", "qty": 1, "note": "Kiểm tra lại giá đỡ/bệ MBA hiện hữu"},
+        ]
         options.append({
             "type": "UPGRADE_MBA",
             "title": f"Nâng công suất MBA {int(sdm)} → {up_sdm} kVA (lưu ý kiểm tra bán kính {geom_bef['max_radius_m']:.0f}m)",
             "new_sdm_kva": up_sdm,
+            "design_bom": up_bom,
+            "construction_note": f"Chỉ giải quyết quá tải thân máy ({int(sdm)} → {up_sdm} kVA); KHÔNG rút ngắn bán kính {geom_bef['max_radius_m']:.0f}m của đường dây 0.4kV.",
             "capex_tr": capex_up,
             "capex_breakdown": {
                 "equipment_tr": round(direct_up, 2), "mv_tr": 0.0, "lv_tr": 0.0,
