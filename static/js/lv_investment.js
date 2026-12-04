@@ -173,6 +173,7 @@
 
   function renderInvEvaluation(whatIfOpts = {}) {
     window._lastInvWhatIf = whatIfOpts;
+    const banner = document.getElementById('invFeederBanner');
     const box = document.getElementById('invEvalDetail');
     const data = invState.evalData;
     if (!box || !data) return;
@@ -180,7 +181,65 @@
     const opts = data.options || [];
     const recType = data.recommended_option_type;
     const cands = data.split_candidates || [];
-    const radStr = Object.entries(st.feeder_radii_m || {}).map(([k, v]) => `Lộ ${k}: <b>${_fmtNum(v, 0)}m</b>`).join(' • ') || '—';
+    const fds = data.feeder_diagnostics || [];
+
+    if (banner) {
+      const fdRows = fds.map(f => {
+        const radBad = f.max_radius_m > 600;
+        const vdBad = f.max_vdrop_pct > 5;
+        const badge = (radBad || vdBad)
+          ? '<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">Vi phạm</span>'
+          : '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">Đạt chuẩn</span>';
+        return `<tr class="border-t border-slate-100">
+          <td class="px-2 py-1.5 font-bold text-[#164397]">Lộ ${ _esc(f.feeder) }</td>
+          <td class="px-2 py-1.5 text-right num">${f.poles_count}</td>
+          <td class="px-2 py-1.5 text-right num">${_fmtNum(f.length_km, 2)} km</td>
+          <td class="px-2 py-1.5 text-right num ${radBad ? 'text-rose-600 font-bold' : ''}">${_fmtNum(f.max_radius_m, 0)} m</td>
+          <td class="px-2 py-1.5 text-right num">${_fmtNum(f.load_kva, 1)} kVA</td>
+          <td class="px-2 py-1.5 text-right num ${vdBad ? 'text-rose-600 font-bold' : ''}">${_fmtNum(f.max_vdrop_pct, 2)}%</td>
+          <td class="px-2 py-1.5 text-right num">${_fmtNum(f.loss_kw, 2)} kW</td>
+          <td class="px-2 py-1.5 text-center">${badge}</td>
+        </tr>`;
+      }).join('');
+
+      banner.innerHTML = `<div class="flex flex-wrap items-start justify-between gap-3 mb-3">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="font-extrabold text-[#164397] text-sm">${_esc(st.ten_tba)}</span>
+            <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[11px]">${_esc(st.xt)}</span>
+            <span class="font-mono text-[11px] text-slate-500">${_esc(st.ma_diem_do)} • ${st.sdm_kva} kVA (${st.is_1p ? '1P 230V' : '3P 400V'})</span>
+          </div>
+          <div class="text-slate-700 mt-1">
+            Hiện trạng: Tải <b>${_fmtNum(st.load_pct, 1)}%</b> (${_fmtNum(st.s_max_kva, 1)} kVA / ${_fmtNum(st.p_max_kw, 1)} kW)
+            • Bán kính max <b class="${st.max_radius_m > 600 ? 'text-rose-600' : ''}">${_fmtNum(st.max_radius_m, 0)}m</b>
+            • Sụt áp max <b class="${st.max_vdrop_pct > 5 ? 'text-rose-600' : ''}">${_fmtNum(st.max_vdrop_pct, 2)}%</b>
+            • Tổn thất lưới <b>${_fmtNum(st.grid_loss_kw, 3)} kW</b> • Tổng ĐZHA <b>${_fmtNum(st.total_lv_km, 2)} km</b>
+            • Số KH: <b>${_fmtNum(st.cust_count, 0)}</b>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="window.openInvTba360('${_esc(st.ma_diem_do)}')" class="px-3 py-1.5 rounded-lg bg-white border border-blue-300 text-[#164397] text-[11px] font-bold hover:bg-blue-50 cursor-pointer">🔍 Xem 360° TBA</button>
+          <button type="button" onclick="if (typeof jumpToLvTransfer === 'function') jumpToLvTransfer('${_esc(st.ma_diem_do)}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer">⚡ Kiểm tra san tải (Tab 9)</button>
+        </div>
+      </div>
+      <div class="overflow-x-auto rounded-xl border border-slate-200">
+        <table class="w-full text-[11px] text-left">
+          <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
+            <tr>
+              <th class="px-2 py-1.5">Lộ xuất tuyến</th>
+              <th class="px-2 py-1.5 text-right">Số cột</th>
+              <th class="px-2 py-1.5 text-right">Chiều dài ĐZHA</th>
+              <th class="px-2 py-1.5 text-right">Bán kính max</th>
+              <th class="px-2 py-1.5 text-right">Phụ tải định mức</th>
+              <th class="px-2 py-1.5 text-right">Sụt áp max</th>
+              <th class="px-2 py-1.5 text-right">Tổn thất (kW)</th>
+              <th class="px-2 py-1.5 text-center">Đánh giá lộ</th>
+            </tr>
+          </thead>
+          <tbody>${fdRows || '<tr><td colspan="8" class="p-3 text-center text-slate-400">Chưa tách lộ chi tiết</td></tr>'}</tbody>
+        </table>
+      </div>`;
+    }
 
     const curSplit = whatIfOpts.split_pole || (opts.find(o => o.type === 'NEW_TBA')?.split_pole || '');
     const curSdm = String(whatIfOpts.new_tba_kva || '');
@@ -190,8 +249,27 @@
       cands.map(c => `<option value="${_esc(c.pole)}" ${curSplit === c.pole ? 'selected' : ''}>Cột ${_esc(c.pole)} (Lộ ${_esc(c.feeder)} • ${_fmtNum(c.load_kva, 1)} kVA • ${c.poles_count} cột)</option>`)
     ).join('');
 
+    const optShortLabel = { RECONDUCTOR: 'Nâng tiết diện / Mạch 2', NEW_TBA: 'Cấy mới TBA', UPGRADE_MBA: 'Nâng công suất MBA' };
+    const compRows = opts.map(o => {
+      const f = o.financial || {};
+      const a = o.after || {};
+      const ldAft = o.type === 'NEW_TBA' ? `${_fmtNum(a.old_load_pct, 0)}% / ${_fmtNum(a.new_load_pct, 0)}%` : `${_fmtNum(a.load_pct, 1)}%`;
+      const isRec = o.type === recType;
+      return `<tr class="border-t border-slate-100 cursor-pointer hover:bg-blue-50/40 ${o.type === invState.activeOptType ? 'bg-blue-50/70' : ''}" onclick="window.selectInvOptionType('${_esc(o.type)}')">
+        <td class="px-2 py-1.5 font-bold text-[#164397]">${_esc(optShortLabel[o.type] || o.type)} ${isRec ? '<span class="ml-1 text-[10px] text-amber-600">★</span>' : ''}</td>
+        <td class="px-2 py-1.5 text-right num font-bold">${_fmtNum(o.capex_tr, 1)}</td>
+        <td class="px-2 py-1.5 text-right num">${ldAft}</td>
+        <td class="px-2 py-1.5 text-right num ${a.max_radius_m <= 600 ? 'text-emerald-700 font-bold' : 'text-rose-600'}">${_fmtNum(a.max_radius_m, 0)}m</td>
+        <td class="px-2 py-1.5 text-right num ${a.vdrop_pct <= 5 ? 'text-emerald-700 font-bold' : 'text-rose-600'}">${_fmtNum(a.vdrop_pct, 2)}%</td>
+        <td class="px-2 py-1.5 text-right num ${f.npv_tr > 0 ? 'text-emerald-700 font-bold' : ''}">${_fmtNum(f.npv_tr, 1)}</td>
+        <td class="px-2 py-1.5 text-right num">${_fmtNum(f.bc_ratio, 2)}</td>
+      </tr>`;
+    }).join('');
+
     const cards = opts.map(opt => {
       const fin = opt.financial || {};
+      const cf = fin.cashflow_summary || {};
+      const cb = opt.capex_breakdown || {};
       const bef = opt.before || {};
       const aft = opt.after || {};
       const isRec = opt.type === recType;
@@ -203,8 +281,8 @@
         ? '<span class="px-2 py-0.5 rounded-full bg-[#164397] text-white text-[10px] font-bold">★ Khuyến nghị tối ưu</span>'
         : '';
       const loadLine = opt.type === 'NEW_TBA'
-        ? `Cũ: <b>${_fmtNum(aft.old_load_pct, 1)}%</b> (${aft.old_sdm_kva} kVA) • Mới: <b>${_fmtNum(aft.new_load_pct, 1)}%</b> (${aft.new_sdm_kva} kVA)`
-        : `Tải sau ĐT: <b>${_fmtNum(aft.load_pct, 1)}%</b> (${aft.sdm_kva} kVA)`;
+        ? `Tải sau tách: Trạm cũ <b>${_fmtNum(aft.old_load_pct, 1)}%</b> (${aft.old_sdm_kva} kVA) • Trạm mới <b>${_fmtNum(aft.new_load_pct, 1)}%</b> (${aft.new_sdm_kva} kVA)`
+        : `Tải sau đầu tư: <b>${_fmtNum(aft.load_pct, 1)}%</b> (${aft.sdm_kva} kVA)`;
       return `<div onclick="window.selectInvOptionType('${_esc(opt.type)}')" class="rounded-xl border ${isActive ? 'border-[#164397] ring-2 ring-[#164397]/20 bg-blue-50/30' : 'border-slate-200 bg-white hover:border-slate-300'} p-3.5 shadow-sm space-y-2 cursor-pointer transition">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div class="text-xs font-bold text-[#164397]">${_esc(opt.title)}</div>
@@ -217,27 +295,35 @@
           <div><span class="text-slate-500">TTĐN giảm/năm:</span><br><b class="text-emerald-700 num">${_fmtNum(opt.saved_loss_kwh_yr, 0)} kWh</b></div>
         </div>
         <div class="text-[11px] text-slate-700">${loadLine}</div>
+        <div class="text-[10px] text-slate-500 bg-slate-50/70 rounded-lg px-2.5 py-1.5 flex flex-wrap gap-x-3 gap-y-0.5">
+          <span>Chiết tính TMĐT: Thiết bị/MBA <b>${_fmtNum(cb.equipment_tr, 1)}</b> + 22kV <b>${_fmtNum(cb.mv_tr, 1)}</b> + 0.4kV <b>${_fmtNum(cb.lv_tr, 1)}</b> + Gián tiếp 21% <b>${_fmtNum(cb.indirect_tr, 1)}</b> Tr.đ</span>
+          <span>• Dòng tiền năm 1: Lợi ích tổn thất <b>+${_fmtNum(cf.yr1_loss_ben_tr, 1)}</b> + Giải tỏa phụ tải <b>+${_fmtNum(cf.yr1_sales_ben_tr, 1)}</b> − O&amp;M <b>${_fmtNum(cf.om_yr_tr, 1)}</b> = <b>${_fmtNum(cf.yr1_net_tr, 1)} Tr.đ/năm</b></span>
+        </div>
         <div class="flex flex-wrap items-center gap-3 pt-1 border-t border-slate-100 text-[11px]">
-          <span>NPV: <b class="${fin.npv_tr > 0 ? 'text-emerald-700' : 'text-slate-700'} num">${_fmtNum(fin.npv_tr, 1)} Tr.đ</b></span>
-          <span>B/C: <b class="num">${_fmtNum(fin.bc_ratio, 2)}</b></span>
-          <span>IRR: <b class="num">${_fmtNum(fin.irr_pct, 2)}%</b></span>
-          <span>Hoàn vốn (Thv): <b class="num">${fin.payback_years != null ? _fmtNum(fin.payback_years, 2) + ' năm' : '>15 năm'}</b></span>
+          <span data-tip="Giá trị hiện tại ròng 15 năm (lãi suất chiết khấu 5,26%/năm). NPV &gt; 0 là dự án có lãi.">NPV: <b class="${fin.npv_tr > 0 ? 'text-emerald-700' : 'text-slate-700'} num">${_fmtNum(fin.npv_tr, 1)} Tr.đ</b></span>
+          <span data-tip="Tỷ số Lợi ích / Chi phí quy về hiện tại. B/C &gt; 1,0 là hiệu quả.">B/C: <b class="num">${_fmtNum(fin.bc_ratio, 2)}</b></span>
+          <span data-tip="Tỷ suất hoàn vốn nội tại (%). IRR &gt; 5,26% là đạt chuẩn.">IRR: <b class="num">${_fmtNum(fin.irr_pct, 2)}%</b></span>
+          <span data-tip="Số năm thu hồi vốn đầu tư (Thv ≤ 15 năm là hoàn vốn trong vòng đời dự án).">Hoàn vốn (Thv): <b class="num">${fin.payback_years != null ? _fmtNum(fin.payback_years, 2) + ' năm' : '>15 năm'}</b></span>
         </div>
       </div>`;
     }).join('');
 
     box.innerHTML = `<div class="space-y-3">
-      <div class="rounded-xl bg-[#EFF5FF] border border-blue-200 p-3 text-xs space-y-1">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="font-extrabold text-[#164397] text-sm">${_esc(st.ten_tba)} (${_esc(st.xt)})</div>
-          <div class="font-mono text-[11px] text-slate-500">${_esc(st.ma_diem_do)} • ${st.sdm_kva} kVA (${st.is_1p ? '1P' : '3P'})</div>
-        </div>
-        <div class="text-slate-700">Hiện trạng: Tải <b>${_fmtNum(st.load_pct, 1)}%</b> (${_fmtNum(st.p_max_kw, 1)} kW) • Sụt áp max <b>${_fmtNum(st.max_vdrop_pct, 2)}%</b> • Tổn thất lưới <b>${_fmtNum(st.grid_loss_kw, 3)} kW</b> • Chiều dài ĐZHA <b>${_fmtNum(st.total_lv_km, 2)} km</b></div>
-        <div class="text-[11px] text-slate-600">Bán kính các lộ: ${radStr}</div>
-        <div class="flex flex-wrap items-center gap-2 pt-1.5">
-          <button type="button" onclick="window.openInvTba360('${_esc(st.ma_diem_do)}')" class="px-2.5 py-1 rounded-lg bg-white border border-blue-300 text-[#164397] text-[11px] font-bold hover:bg-blue-50 cursor-pointer">🔍 Xem 360° TBA</button>
-          <button type="button" onclick="if (typeof jumpToLvTransfer === 'function') jumpToLvTransfer('${_esc(st.ma_diem_do)}')" class="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-700 text-[11px] font-bold hover:bg-emerald-50 cursor-pointer">⚡ Kiểm tra san tải (Tab 9)</button>
-        </div>
+      <div class="overflow-x-auto rounded-xl border border-slate-200">
+        <table class="w-full text-[11px] text-left">
+          <thead class="bg-slate-50 text-slate-600 text-[10px] uppercase">
+            <tr>
+              <th class="px-2 py-1.5">Phương án</th>
+              <th class="px-2 py-1.5 text-right">TMĐT (Tr.đ)</th>
+              <th class="px-2 py-1.5 text-right">Tải sau ĐT</th>
+              <th class="px-2 py-1.5 text-right">Bán kính</th>
+              <th class="px-2 py-1.5 text-right">Sụt áp</th>
+              <th class="px-2 py-1.5 text-right">NPV (Tr.đ)</th>
+              <th class="px-2 py-1.5 text-right">B/C</th>
+            </tr>
+          </thead>
+          <tbody>${compRows}</tbody>
+        </table>
       </div>
       <div class="rounded-xl border border-slate-200 bg-slate-50/80 p-2.5 flex flex-wrap items-end gap-2 text-[11px]">
         <div class="flex-1 min-w-[170px]">
