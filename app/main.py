@@ -2413,6 +2413,7 @@ class LvInvestmentEvalRequest(BaseModel):
     new_tba_kva: Optional[int] = None
     split_pole: Optional[str] = None
     reconductor_wire: str = "ABC95_70"
+    load_growth_pct: float = 5.0
     financial_params: Optional[Dict[str, Any]] = None
 
 
@@ -2425,6 +2426,7 @@ def api_investment_evaluate(body: LvInvestmentEvalRequest):
             new_tba_kva=body.new_tba_kva,
             split_pole=body.split_pole,
             reconductor_wire=body.reconductor_wire,
+            load_growth_pct=body.load_growth_pct,
             financial_params=body.financial_params,
         )
     except ValueError as exc:
@@ -2476,6 +2478,7 @@ def api_investment_export_docx(body: LvInvestmentEvalRequest):
             new_tba_kva=body.new_tba_kva,
             split_pole=body.split_pole,
             reconductor_wire=body.reconductor_wire,
+            load_growth_pct=body.load_growth_pct,
             financial_params=body.financial_params,
         )
         doc_bytes = build_lv_investment_docx_bytes(ev)
