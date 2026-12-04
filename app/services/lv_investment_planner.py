@@ -39,7 +39,8 @@ INVESTMENT_UNIT_COSTS: Dict[str, Any] = {
     "upgrade_mba_tr": {100: 185.0, 160: 245.0, 250: 315.0, 400: 440.0, 630: 590.0},
     "mv_new_per_km_tr": 620.0,       # 22kV overhead spur to new TBA
     "lv_new_per_km_tr": 480.0,       # 0.4kV XDM ABC
-    "lv_recond_per_km_tr": 290.0,    # 0.4kV reconductoring / 2nd circuit
+    "lv_recond_per_km_tr": 290.0,    # 0.4kV reconductoring / 2nd circuit (ABC95 baseline)
+    "lv_recond_by_wire_tr": {"ABC50": 185.0, "ABC70": 235.0, "ABC95": 290.0, "ABC120": 345.0},
     "indirect_factor": 1.21,         # GPMB + QLDA + TV + Khác + Dự phòng (~21% per Mẫu 1..2)
     "om_rate": 0.02,                 # Annual O&M = 2.0% of CAPEX (Mẫu 2 Phụ lục IV)
     "discount_rate": 0.0526,         # ~5.26%/yr real discount rate (Mẫu 2 Phụ lục IV)
@@ -654,6 +655,8 @@ def evaluate_tba_investment(
             seen_rec_edges.add(ek)
             l_m_r = float(e.get("length_m") or 40.0)
             rec_km += l_m_r / 1000.0
+            wire_rate_tr = float((f_params.get("lv_recond_by_wire_tr") or {}).get(added_w, f_params["lv_recond_per_km_tr"]))
+            span_dir_tr = (l_m_r / 1000.0) * wire_rate_tr
             rec_spans_raw.append({
                 "feeder": fd_e,
                 "from": from_p,
@@ -666,7 +669,8 @@ def evaluate_tba_investment(
                 "method": method_str,
                 "i_amp": round(i_e_val, 1),
                 "vdrop_before_pct": round(float(e.get("vdrop_to_pct") or 0.0), 2),
-                "capex_tr": round((l_m_r / 1000.0) * float(f_params["lv_recond_per_km_tr"]) * float(f_params["indirect_factor"]), 2),
+                "_direct_tr": span_dir_tr,
+                "capex_tr": round(span_dir_tr * float(f_params["indirect_factor"]), 2),
             })
     if rec_km > 0.02:
         bfs_rec = _run_radial_bfs(
@@ -746,7 +750,7 @@ def evaluate_tba_investment(
         vdrop_rec = float(bfs_rec["max_vdrop_pct"])
         saved_kw_rec = max(0.0, loss_grid_bef - loss_rec_kw)
         saved_kwh_rec = _calc_vt12_annual_kwh(saved_kw_rec, vt12)
-        direct_rec = round(rec_km * float(f_params["lv_recond_per_km_tr"]), 2)
+        direct_rec = round(sum(float(sp_r.pop("_direct_tr", 0.0)) for sp_r in rec_spans_raw), 2)
         capex_rec = round(direct_rec * float(f_params["indirect_factor"]), 2)
         vd_rel_rec = max(0.0, min(1.0, (vdrop_bef - vdrop_rec) / max(0.5, vdrop_bef - 4.5))) if vdrop_bef > 5.0 else 0.0
         extra_sales_rec = (max(0.0, (s_max * 0.04) * cosphi * 3500.0) * vd_rel_rec) if vd_rel_rec > 0.05 else 0.0
@@ -934,7 +938,11 @@ def evaluate_tba_investment(
             mv_est_km = round(max(0.05, min(0.80, haversine_km(cent_lat, cent_lon, float(st["lat"]), float(st["lon"])) * 1.15)), 3)
         else:
             mv_est_km = 0.25
-        lv_est_km = 0.15
+        sp_po = pmap.get(sp_pole) or {}
+        if sp_po.get("lat") and sp_po.get("lon") and hub_pole != sp_pole:
+            lv_est_km = round(max(0.06, min(0.25, haversine_km(cent_lat, cent_lon, float(sp_po["lat"]), float(sp_po["lon"])) * 1.15)), 3)
+        else:
+            lv_est_km = 0.06
         base_tba_tr = float(f_params["new_tba_base_tr"].get(new_sdm, 430.0))
         mv_cost_tr = round(mv_est_km * float(f_params["mv_new_per_km_tr"]), 2)
         lv_cost_tr = round(lv_est_km * float(f_params["lv_new_per_km_tr"]), 2)
