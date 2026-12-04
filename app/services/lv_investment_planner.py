@@ -644,7 +644,11 @@ def evaluate_tba_investment(
             shared_poles_map=ctx.get("shared_poles_map"), span_spec_map=sp_map_rec,
             k_kcb=k_kcb, v_root_pu=ctx["v_root_pu"], is_single_phase_station=is_1p,
         )
-        aft_vd_map = bfs_rec.get("pole_vdrop_pct") or {}
+        aft_vd_map = {
+            e_a["to"]: float(e_a.get("vdrop_to_pct") or 0.0)
+            for e_a in (bfs_rec.get("edges") or [])
+            if not e_a.get("is_tie")
+        }
         for sp_r in rec_spans_raw:
             sp_r["vdrop_after_pct"] = round(float(aft_vd_map.get(sp_r["to"], sp_r["vdrop_before_pct"])), 2)
         rec_spans_raw.sort(key=lambda x: (x["feeder"], x["vdrop_before_pct"]))
