@@ -56,6 +56,7 @@ INVESTMENT_UNIT_COSTS: Dict[str, Any] = {
 
 
 _MV_NODES_CACHE: Dict[str, List[Tuple[float, float]]] = {}
+_SCREEN_RESULT_CACHE: Dict[Tuple[float, float, float], Dict[str, Any]] = {}
 
 
 def _load_mv_line_nodes(xt_raw: str) -> List[Tuple[float, float]]:
@@ -351,8 +352,23 @@ def screen_all_stations_for_investment(
     load_limit_pct: float = 80.0,
     radius_limit_m: float = 600.0,
     vdrop_limit_pct: float = 5.0,
+    force_recompute: bool = False,
 ) -> Dict[str, Any]:
     """Screen all active public substations against 2-Gui-DV engineering & TTĐN thresholds."""
+    cache_key = (round(float(load_limit_pct), 2), round(float(radius_limit_m), 1), round(float(vdrop_limit_pct), 2))
+    if not force_recompute and cache_key in _SCREEN_RESULT_CACHE:
+        return _SCREEN_RESULT_CACHE[cache_key]
+    if not force_recompute and cache_key == (80.0, 600.0, 5.0):
+        snap_p = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data_static", "lv_investment_screen_snapshot.json")
+        if os.path.exists(snap_p):
+            try:
+                with open(snap_p, "r", encoding="utf-8") as f:
+                    snap_data = json.load(f)
+                if snap_data.get("stations"):
+                    _SCREEN_RESULT_CACHE[cache_key] = snap_data
+                    return snap_data
+            except Exception:
+                pass
     conn = get_conn()
     try:
         eff_sd, eff_ed = _resolve_rolling_30d_window(conn)
@@ -448,28 +464,47 @@ def screen_all_stations_for_investment(
             if hl_flag:
                 summary["high_loss"] += 1
 
-            if ov_flag and (rad_flag or vd_flag):
-                rec = "Cấy mới TBA"
-                est_capex_tr = 750.0
-            elif rad_flag or vd_flag:
-                if max_rad_m > radius_limit_m * 1.15:
-                    rec = "Cấy mới TBA"
-                    est_capex_tr = 720.0
-                else:
-                    rec = "Nâng tiết diện / Kéo mạch 2"
-                    est_capex_tr = 350.0
-            elif ov_flag:
-                rec = "Nâng công suất MBA / San tải"
-                est_capex_tr = 300.0
-            elif hl_flag:
-                rec = "Nâng tiết diện / Giảm TTĐN"
+            needs_inv = bool(ov_flag or rad_flag or vd_flag or hl_flag)
+            if needs_inv:
+                summary["needs_investment"] += 1
+                rec = "Theo dõi / Nâng dây"
                 est_capex_tr = 280.0
+                if poles and s_max > 0:
+                    try:
+                        ev_c = evaluate_tba_investment(c)
+                        r_type = ev_c.get("recommended_option_type")
+                        ex_d = ev_c.get("executive_direction") or ""
+                        r_opt = next((o for o in (ev_c.get("options") or []) if o.get("type") == r_type), None)
+                        if ex_d.startswith("ƯU TIÊN 0 ĐỒNG"):
+                            rec = "San tải 0 đồng (Tab 9)"
+                            est_capex_tr = 0.0
+                        elif r_type == "NEW_TBA":
+                            rec = "Cấy mới TBA"
+                            est_capex_tr = float(r_opt.get("capex_tr") or 720.0) if r_opt else 720.0
+                        elif r_type == "HYBRID":
+                            rec = "Cấy TBA + Nâng dây"
+                            est_capex_tr = float(r_opt.get("capex_tr") or 800.0) if r_opt else 800.0
+                        elif r_type == "RECONDUCTOR":
+                            rec = "Nâng tiết diện / Kéo mạch 2"
+                            est_capex_tr = float(r_opt.get("capex_tr") or 300.0) if r_opt else 300.0
+                        elif r_type == "UPGRADE_MBA":
+                            rec = "Nâng công suất MBA"
+                            est_capex_tr = float(r_opt.get("capex_tr") or 280.0) if r_opt else 280.0
+                    except Exception:
+                        if ov_flag and (rad_flag or vd_flag):
+                            rec, est_capex_tr = "Cấy mới TBA", 750.0
+                        elif rad_flag or vd_flag:
+                            rec, est_capex_tr = ("Cấy mới TBA", 720.0) if max_rad_m > radius_limit_m * 1.15 else ("Nâng tiết diện / Kéo mạch 2", 350.0)
+                        elif ov_flag:
+                            rec, est_capex_tr = "Nâng công suất MBA", 300.0
+                        else:
+                            rec, est_capex_tr = "Nâng tiết diện / Kéo mạch 2", 280.0
+                else:
+                    if ov_flag:
+                        rec, est_capex_tr = "Nâng công suất MBA", 300.0
             else:
                 rec = "Bình thường"
                 est_capex_tr = 0.0
-
-            if ov_flag or rad_flag or vd_flag or hl_flag:
-                summary["needs_investment"] += 1
 
             prio_score = (
                 (40.0 if load_pct >= 100.0 else (20.0 if ov_flag else 0.0))
@@ -530,7 +565,7 @@ def screen_all_stations_for_investment(
             else:
                 tier_counts["watch_2029"] += 1
 
-        return {
+        res_payload = {
             "summary": summary,
             "portfolio_summary": {
                 "total_est_capex_ty": round(total_est_capex_tr / 1000.0, 2),
@@ -539,6 +574,8 @@ def screen_all_stations_for_investment(
             },
             "stations": items,
         }
+        _SCREEN_RESULT_CACHE[cache_key] = res_payload
+        return res_payload
     finally:
         conn.close()
 
@@ -1183,9 +1220,10 @@ def evaluate_tba_investment(
             "_new_vd_pct": float(bfs_new["max_vdrop_pct"]),
             "_rank_key": (
                 0 if (max_rad_aft <= 600.0 and max_vd_aft <= 5.0 and old_ld_aft <= 78.0 and new_ld_aft <= 78.0) else 1,
+                0 if max_vd_aft <= 5.0 else 1,
+                round(max_vd_aft, 1),
                 round(max_rad_aft / 50.0),
                 round(abs(old_ld_aft - new_ld_aft) / 10.0),
-                max_vd_aft,
                 -saved_kwh_net,
             ),
         }
@@ -1325,17 +1363,48 @@ def evaluate_tba_investment(
             "financial": fin_up,
         })
 
-    # Pick recommended optimal option (satisfies radius<=600m, vdrop<=5%, load<80%, then highest NPV / lowest CAPEX)
+    # Pick recommended optimal option (effective technical fix first, then compliance, then technical performance / NPV)
     rec_opt_type: Optional[str] = None
     if options:
-        def _opt_score(o: Dict[str, Any]) -> Tuple[int, int, float, float]:
+        def _is_effective(o: Dict[str, Any]) -> bool:
             aft = o.get("after") or {}
-            rad_ok = 0 if float(aft.get("max_radius_m") or 9999.0) <= 600.0 else 1
-            vd_ok = 0 if float(aft.get("vdrop_pct") or 99.0) <= 5.0 else 1
-            ld_val = float(aft.get("old_load_pct") if o["type"] == "NEW_TBA" else (aft.get("load_pct") or 0.0))
+            otype = o.get("type")
+            rad_a = float(aft.get("max_radius_m") or 9999.0)
+            vd_a = float(aft.get("vdrop_pct") or 99.0)
+            ld_a = float(aft.get("old_load_pct") if otype in ("NEW_TBA", "HYBRID") else (aft.get("load_pct") or 0.0))
+            if otype == "RECONDUCTOR":
+                # Reconductoring cannot fix severe radius (>690m) and is useless if vdrop > 5% barely changed (<0.35%)
+                if rad_a > 690.0:
+                    return False
+                if vdrop_bef > 5.0 and vd_a > 5.0 and (vdrop_bef - vd_a) < 0.35:
+                    return False
+                return True
+            if otype in ("NEW_TBA", "HYBRID"):
+                return (geom_bef["max_radius_m"] - rad_a) >= 60.0 or (vdrop_bef - vd_a) >= 0.4 or (cur_load_pct >= 75.0 and ld_a < 75.0)
+            if otype == "UPGRADE_MBA":
+                return cur_load_pct >= 75.0 and rad_a <= 650.0 and vd_a <= 5.0
+            return True
+
+        def _opt_score(o: Dict[str, Any]) -> Tuple[int, int, float, float, int, float, float]:
+            aft = o.get("after") or {}
+            rad_val = float(aft.get("max_radius_m") or 9999.0)
+            vd_val = float(aft.get("vdrop_pct") or 99.0)
+            ld_val = float(aft.get("old_load_pct") if o["type"] in ("NEW_TBA", "HYBRID") else (aft.get("load_pct") or 0.0))
+            rad_ok = 0 if rad_val <= 600.0 else 1
+            vd_ok = 0 if vd_val <= 5.0 else 1
             ld_ok = 0 if ld_val < 80.0 else 1
+            eff_pen = 0 if _is_effective(o) else 1
+            viol_cnt = rad_ok + vd_ok + ld_ok
             npv_v = float((o.get("financial") or {}).get("npv_tr") or -1e9)
-            return (rad_ok + vd_ok + ld_ok, 0 if npv_v > 0 else 1, -npv_v, float(o.get("capex_tr") or 1e9))
+            return (
+                eff_pen,
+                viol_cnt,
+                round(vd_val, 1) if viol_cnt > 0 else 0.0,
+                round(rad_val / 50.0) if viol_cnt > 0 else 0.0,
+                0 if npv_v > 0 else 1,
+                -npv_v,
+                float(o.get("capex_tr") or 1e9),
+            )
 
         rec_opt_type = min(options, key=_opt_score).get("type")
 
