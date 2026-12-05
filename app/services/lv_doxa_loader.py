@@ -261,11 +261,29 @@ def sync_lv_with_doxa2(
                 if (cur_is_tot and not prev_is_tot) or (cur_is_tot == prev_is_tot and cur_sl > prev_sl):
                     cso_by_ddo[md] = cr
 
-    # 3. Also fetch TSVH Pmax for RFSPIDER 3P meters AND DSPM operating data for industrial/CT-VT meters (PB3FAAGHT / A1700-ELSTER)
-    tsvh_ddos = [
+    # 3. Also fetch TSVH for 3P/industrial meters + representative 1P meters along each feeder (head/mid/tail) for ΔU regression
+    tsvh_set = {
         c["ma_ddo"] for c in custs
         if c.get("ma_ddo") and (int(c.get("so_pha") or 1) >= 3 or "80" in (c.get("loai_cto") or "").upper() or "03" in (c.get("loai_cto") or "").upper())
-    ]
+    }
+    by_fd_custs: Dict[str, List[Tuple[int, str, str]]] = {}
+    for c in custs:
+        ddo_c = c.get("ma_ddo") or ""
+        sc_c = (c.get("so_cot") or "").strip().upper()
+        fd_c = _extract_feeder_name(sc_c)
+        if not ddo_c or fd_c in ("TBA_TU", ""):
+            continue
+        import re as _re_dd
+        m_num = _re_dd.search(r"(\d+)", sc_c)
+        p_rank = int(m_num.group(1)) if m_num else 0
+        by_fd_custs.setdefault(fd_c, []).append((p_rank, sc_c, ddo_c))
+    for fd_c, items_fd in by_fd_custs.items():
+        items_fd.sort()
+        n_it = len(items_fd)
+        pick_idxs = sorted(set([0, n_it // 3, (2 * n_it) // 3, n_it - 1]))
+        for idx_p in pick_idxs:
+            tsvh_set.add(items_fd[idx_p][2])
+    tsvh_ddos = sorted(tsvh_set)
     dspm_cust_ddos = [
         c["ma_ddo"] for c in custs
         if c.get("ma_ddo") and (
@@ -291,6 +309,35 @@ def sync_lv_with_doxa2(
         except Exception:
             pass
     tba_op_rows = fetcher.fetch_dspm_operating([code], start_dt, end_dt).get(code, []) if tsvh_ddos else []
+    if not tba_op_rows and tsvh_ddos:
+        # Support 203 RFSPIDER TBAs: fetch TBA hourly TSVH and normalize VOL_PHASE_A/B/C & AP_T
+        rf_tba_rows = fetcher.fetch_spider_tsvh([code], start_dt, end_dt).get(code, [])
+        if rf_tba_rows:
+            norm_tba_rows: List[Dict[str, Any]] = []
+            # Scale RF TBA secondary currents if CT ratio > 1 (deduce from sdm / nominal secondary ratio or TI_EX)
+            for rr in rf_tba_rows:
+                va = _to_f(rr.get("VOL_PHASE_A") or rr.get("V_A"))
+                vb = _to_f(rr.get("VOL_PHASE_B") or rr.get("V_B"))
+                vc = _to_f(rr.get("VOL_PHASE_C") or rr.get("V_C"))
+                apt = _to_f(rr.get("AP_T") or rr.get("P_TONG") or rr.get("IMPORTKW"))
+                if apt is None or apt <= 0.5:
+                    pa = _to_f(rr.get("P_PHASE_A")) or 0.0
+                    pb = _to_f(rr.get("P_PHASE_B")) or 0.0
+                    pc = _to_f(rr.get("P_PHASE_C")) or 0.0
+                    if pa + pb + pc > 0.5:
+                        apt = pa + pb + pc
+                if apt is None or apt <= 0.5:
+                    ia = _to_f(rr.get("CUR_PHASE_A") or rr.get("CURRENT_PHASE_A") or rr.get("I_A")) or 0.0
+                    ib = _to_f(rr.get("CUR_PHASE_B") or rr.get("CURRENT_PHASE_B") or rr.get("I_B")) or 0.0
+                    ic = _to_f(rr.get("CUR_PHASE_C") or rr.get("CURRENT_PHASE_C") or rr.get("I_C")) or 0.0
+                    tu_ex = _to_f(rr.get("TU_EX") or rr.get("HS_TU")) or 1.0
+                    ti_ex = _to_f(rr.get("TI_EX") or rr.get("HS_TI")) or 1.0
+                    hsn_t = max(1.0, tu_ex * ti_ex)
+                    if ia + ib + ic > 1.0:
+                        apt = ((ia * (va or 230.0) + ib * (vb or 230.0) + ic * (vc or 230.0)) * hsn_t * 0.92) / 1000.0
+                if va and vb and vc and (apt or 0.0) > 1.0:
+                    norm_tba_rows.append({"NGAYGIO": rr.get("NGAYGIO") or rr.get("TIME"), "V_A": va, "V_B": vb, "V_C": vc, "AP_T": apt})
+            tba_op_rows = norm_tba_rows
     if custs and not cso_by_ddo and not dspm_cso_by_ddo and not any(dspm_cust_data.values()) and not any(rf_data.values()) and not tba_op_rows:
         raise RuntimeError(
             f"Không lấy được dữ liệu đo đếm Doxa2 (RFSPIDER/DSPM) cho trạm {code} ({ttht_ma_tram}). "
