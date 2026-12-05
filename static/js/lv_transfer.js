@@ -556,6 +556,25 @@ function renderLvTabContent(preserveScenario = false) {
       </div>
     </div>
 
+    ${(() => {
+      const anoms = d.topology_anomalies || [];
+      const ov = d.topology_override || {};
+      const hasOv = Boolean(ov.root_pole || (ov.pole_feeders && Object.keys(ov.pole_feeders).length) || (ov.connect_edges && ov.connect_edges.length));
+      if (!anoms.length && !hasOv) return '';
+      const hasWarn = anoms.some(a => a.severity === 'warning');
+      const boxCls = hasWarn ? 'bg-amber-50 border-amber-400 text-amber-950' : 'bg-sky-50 border-sky-200 text-slate-800';
+      return `<div id="lvTopoAuditBanner" class="rounded-xl border-2 ${boxCls} p-3.5 shadow-sm space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs font-extrabold flex items-center gap-1.5">
+            <span>${hasWarn ? '⚠️ Cảnh báo Bất thường Dữ liệu Topo TTHT' : 'ℹ️ Ghi chú Kiểm tra Topo TTHT'} (${anoms.length} mục)</span>
+            ${hasOv ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Đã có Đính chính Kỹ sư</span>' : ''}
+          </div>
+          <button type="button" onclick="openLvTopologyOverrideModal()" class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">🛠️ Đính chính &amp; Lưu Topo</button>
+        </div>
+        ${anoms.length ? `<ul class="space-y-1 text-[11px] list-disc pl-5">${anoms.map(a => `<li><b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul>` : '<div class="text-[11px] text-emerald-800">Không còn cảnh báo bất thường sau đính chính.</div>'}
+      </div>`;
+    })()}
+
     <div id="lvRightPanel" class="w-full bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
       <div class="bg-slate-50 px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 flex-wrap">
@@ -922,24 +941,6 @@ function renderLvTabContent(preserveScenario = false) {
           </div>
         </div>`;
     })()}
-    ${(() => {
-      const anoms = d.topology_anomalies || [];
-      const ov = d.topology_override || {};
-      const hasOv = Boolean(ov.root_pole || (ov.pole_feeders && Object.keys(ov.pole_feeders).length) || (ov.connect_edges && ov.connect_edges.length));
-      if (!anoms.length && !hasOv) return '';
-      const hasWarn = anoms.some(a => a.severity === 'warning');
-      const boxCls = hasWarn ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-sky-50 border-sky-200 text-slate-800';
-      return `<div class="rounded-xl border ${boxCls} p-3.5 shadow-sm space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="text-xs font-extrabold flex items-center gap-1.5">
-            <span>${hasWarn ? '⚠️ Cảnh báo Bất thường Dữ liệu Topo TTHT' : 'ℹ️ Ghi chú Kiểm tra Topo TTHT'} (${anoms.length} mục)</span>
-            ${hasOv ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Đã có Đính chính Kỹ sư</span>' : ''}
-          </div>
-          <button type="button" onclick="openLvTopologyOverrideModal()" class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">🛠️ Đính chính &amp; Lưu Topo</button>
-        </div>
-        ${anoms.length ? `<ul class="space-y-1 text-[11px] list-disc pl-5">${anoms.map(a => `<li><b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul>` : '<div class="text-[11px] text-emerald-800">Không còn cảnh báo bất thường sau đính chính.</div>'}
-      </div>`;
-    })()}
     ${(d.all_scenarios || []).length ? '' : `${multiHtml}${combosHtml}${cutsHtml}`}
     <div id="lvScientificReport"></div>`;
 
@@ -953,6 +954,16 @@ function renderLvTabContent(preserveScenario = false) {
   _renderLvTopologyTree(d);
   _renderLvBranchInspector();
   _renderLvScientificReport();
+
+  const _anoms = d.topology_anomalies || [];
+  const _ov = d.topology_override || {};
+  const _hasOv = Boolean(_ov.root_pole || (_ov.pole_feeders && Object.keys(_ov.pole_feeders).length) || (_ov.connect_edges && _ov.connect_edges.length));
+  const _hasWarn = _anoms.some(a => a.severity === 'warning');
+  const _stCode = st?.ma_diem_do || d.ma_diem_do || '';
+  if (_hasWarn && !_hasOv && _stCode && !sessionStorage.getItem('lv_topo_prompt_' + _stCode)) {
+    sessionStorage.setItem('lv_topo_prompt_' + _stCode, '1');
+    setTimeout(() => openLvTopologyOverrideModal(), 180);
+  }
 }
 
 function switchLvRightView(view) {
@@ -2990,18 +3001,24 @@ window.openLvTopologyOverrideModal = function () {
   if (!d) return;
   document.getElementById('lvTopoOverrideModal')?.remove();
   const ov = d.topology_override || {};
+  const anoms = d.topology_anomalies || [];
   const poles = (d.poles_detail || []).map(p => p.so_cot).sort();
   const rootOpts = ['<option value="">-- Tự động nhận diện --</option>'].concat(
     poles.map(sc => `<option value="${_lvEsc(sc)}" ${ov.root_pole === sc ? 'selected' : ''}>${_lvEsc(sc)}</option>`)
   ).join('');
   const pfText = Object.entries(ov.pole_feeders || {}).map(([k, v]) => `${k}=${v}`).join('\n');
   const ceText = (ov.connect_edges || []).map(pair => `${pair[0]}->${pair[1]}`).join('\n');
+  const anomHtml = anoms.length ? `
+    <div class="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-950 space-y-1 max-h-36 overflow-y-auto">
+      <div class="font-extrabold">⚠️ Hệ thống phát hiện ${anoms.length} bất thường trên dữ liệu TTHT:</div>
+      <ul class="list-disc pl-4 space-y-0.5">${anoms.map(a => `<li><b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul>
+    </div>` : '';
 
   const modal = document.createElement('div');
   modal.id = 'lvTopoOverrideModal';
   modal.className = 'fixed inset-0 z-[10050] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4';
   modal.innerHTML = `
-    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-5 space-y-3 text-xs">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-5 space-y-3 text-xs max-h-[90vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b pb-2.5">
         <div>
           <h3 class="font-extrabold text-[#164397] text-sm">🛠️ Đính chính Topo TTHT — ${_lvEsc(d.station_name || d.ma_diem_do)}</h3>
@@ -3009,6 +3026,7 @@ window.openLvTopologyOverrideModal = function () {
         </div>
         <button type="button" onclick="document.getElementById('lvTopoOverrideModal')?.remove()" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 font-bold cursor-pointer">✕</button>
       </div>
+      ${anomHtml}
       <div class="space-y-2.5">
         <div>
           <label class="block font-bold text-slate-700 mb-1">1. Chỉ định Cột đặt TBA chuẩn (độ dài cáp tổng = 2m):</label>
