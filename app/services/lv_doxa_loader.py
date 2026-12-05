@@ -477,6 +477,7 @@ def sync_lv_with_doxa2(
             st_r = conn.execute("SELECT sdm FROM master_tba WHERE ma_diem_do=?", (code,)).fetchone()
             p_tba_peak = float(st_r["sdm"] or 100.0) * 0.85 if st_r else 100.0
         vdrop_obs = compute_feeder_vdrop_from_tsvh(tba_op_rows, custs, rf_data, p_tba_peak)
+        pole_vdrop_obs = compute_pole_vdrop_from_tsvh(tba_op_rows, custs, rf_data, p_tba_peak)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS lv_feeder_vdrop_obs (
@@ -501,6 +502,31 @@ def sync_lv_with_doxa2(
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (code, fd, ob["vdrop_peak_pct"], ob["vdrop_sample_v"], ob["tba_kw_at_sample"], ob["sample_pole"], ob["sample_count"], now),
+            )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS lv_pole_vdrop_obs (
+                ma_diem_do TEXT NOT NULL,
+                feeder TEXT NOT NULL,
+                so_cot TEXT NOT NULL,
+                vdrop_peak_pct REAL DEFAULT 0.0,
+                vdrop_sample_v REAL DEFAULT 0.0,
+                tba_kw_at_sample REAL DEFAULT 0.0,
+                sample_count INTEGER DEFAULT 0,
+                updated_at TEXT DEFAULT '',
+                PRIMARY KEY (ma_diem_do, feeder, so_cot)
+            )
+            """
+        )
+        conn.execute("DELETE FROM lv_pole_vdrop_obs WHERE ma_diem_do=?", (code,))
+        for (fd_p, sc_p), obp in pole_vdrop_obs.items():
+            conn.execute(
+                """
+                INSERT INTO lv_pole_vdrop_obs
+                    (ma_diem_do, feeder, so_cot, vdrop_peak_pct, vdrop_sample_v, tba_kw_at_sample, sample_count, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (code, fd_p, sc_p, obp["vdrop_peak_pct"], obp["vdrop_sample_v"], obp["tba_kw_at_sample"], obp["sample_count"], now),
             )
 
         log_audit(
@@ -588,25 +614,30 @@ def sync_lv_with_doxa2(
     }
 
 
-def compute_feeder_vdrop_from_tsvh(
+def _collect_vdrop_samples_from_tsvh(
     tba_op_rows: List[Dict[str, Any]],
     custs: List[Dict[str, Any]],
     rf_data: Dict[str, List[Dict[str, Any]]],
     p_peak_kw: float,
-) -> Dict[str, Dict[str, Any]]:
-    """Compute scaled peak-load voltage drop (%) per feeder from matched TBA & customer TSVH voltages."""
+) -> Dict[str, List[Tuple[float, float, float, str]]]:
+    """Collect matched TBA vs Customer voltage drop samples (prefer peak load >=35% peak)."""
     if not tba_op_rows or not rf_data or p_peak_kw <= 10.0:
         return {}
 
     tba_by_hr: Dict[str, Tuple[float, float, float, float]] = {}
+    tba_high_hr: Dict[str, Tuple[float, float, float, float]] = {}
+    min_high_kw = max(15.0, p_peak_kw * 0.35)
     for r in tba_op_rows:
         ng = str(r.get("NGAYGIO") or "")[:13]
         va, vb, vc = _to_f(r.get("V_A")), _to_f(r.get("V_B")), _to_f(r.get("V_C"))
         apt = _to_f(r.get("AP_T")) or 0.0
         if ng and va and vb and vc and va > 150 and vb > 150 and vc > 150 and apt >= 15.0:
             tba_by_hr[ng] = (va, vb, vc, apt)
+            if apt >= min_high_kw:
+                tba_high_hr[ng] = (va, vb, vc, apt)
 
-    if not tba_by_hr:
+    use_map = tba_high_hr if len(tba_high_hr) >= 6 else tba_by_hr
+    if not use_map:
         return {}
 
     samples_by_fd: Dict[str, List[Tuple[float, float, float, str]]] = {}
@@ -619,20 +650,36 @@ def compute_feeder_vdrop_from_tsvh(
         rows = rf_data.get(ddo) or []
         for r in rows:
             ng = str(r.get("NGAYGIO") or "")[:13]
-            if ng not in tba_by_hr:
-                continue
-            ta, tb, tc, apt = tba_by_hr[ng]
+            if ng not in use_map:
+                ng_map = tba_by_hr if ng in tba_by_hr and len(tba_high_hr) < 6 else None
+                if ng_map is None:
+                    continue
+                ta, tb, tc, apt = ng_map[ng]
+            else:
+                ta, tb, tc, apt = use_map[ng]
             t_map = {"A": ta, "B": tb, "C": tc}
             for ph in ("A", "B", "C"):
                 vc = _to_f(r.get(f"VOL_PHASE_{ph}"))
                 if vc is None or vc <= 150.0:
                     continue
                 dv_v = t_map[ph] - vc
-                if 1.5 <= dv_v <= 45.0:
+                if 1.0 <= dv_v <= 45.0:
                     scaled_pct = (dv_v / 230.0) * 100.0 * (p_peak_kw / apt)
-                    if 0.5 <= scaled_pct <= 25.0:
+                    if 0.4 <= scaled_pct <= 25.0:
                         samples_by_fd.setdefault(fd, []).append((scaled_pct, dv_v, apt, sc))
+    return samples_by_fd
 
+
+def compute_feeder_vdrop_from_tsvh(
+    tba_op_rows: List[Dict[str, Any]],
+    custs: List[Dict[str, Any]],
+    rf_data: Dict[str, List[Dict[str, Any]]],
+    p_peak_kw: float,
+) -> Dict[str, Dict[str, Any]]:
+    """Compute scaled peak-load voltage drop (%) per feeder from matched TBA & customer TSVH voltages."""
+    from statistics import median
+
+    samples_by_fd = _collect_vdrop_samples_from_tsvh(tba_op_rows, custs, rf_data, p_peak_kw)
     out: Dict[str, Dict[str, Any]] = {}
     for fd, pts in samples_by_fd.items():
         if not pts:
@@ -640,7 +687,6 @@ def compute_feeder_vdrop_from_tsvh(
         pct_med = float(median([p[0] for p in pts]))
         dv_med = float(median([p[1] for p in pts]))
         ap_med = float(median([p[2] for p in pts]))
-        # Pick the farthest/most common pole
         best_pole = max(pts, key=lambda x: (len(x[3]), x[0]))[3]
         out[fd] = {
             "vdrop_peak_pct": round(pct_med, 2),
@@ -648,6 +694,34 @@ def compute_feeder_vdrop_from_tsvh(
             "tba_kw_at_sample": round(ap_med, 1),
             "sample_pole": best_pole,
             "sample_count": len(pts),
+        }
+    return out
+
+
+def compute_pole_vdrop_from_tsvh(
+    tba_op_rows: List[Dict[str, Any]],
+    custs: List[Dict[str, Any]],
+    rf_data: Dict[str, List[Dict[str, Any]]],
+    p_peak_kw: float,
+) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """Compute scaled peak-load voltage drop (%) per (feeder, pole) for multi-point regression."""
+    from statistics import median
+
+    samples_by_fd = _collect_vdrop_samples_from_tsvh(tba_op_rows, custs, rf_data, p_peak_kw)
+    by_pole: Dict[Tuple[str, str], List[Tuple[float, float, float]]] = {}
+    for fd, pts in samples_by_fd.items():
+        for spct, dv, apt, sc in pts:
+            by_pole.setdefault((fd, sc), []).append((spct, dv, apt))
+
+    out: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for key, ppts in by_pole.items():
+        if len(ppts) < 2:
+            continue
+        out[key] = {
+            "vdrop_peak_pct": round(float(median([p[0] for p in ppts])), 2),
+            "vdrop_sample_v": round(float(median([p[1] for p in ppts])), 2),
+            "tba_kw_at_sample": round(float(median([p[2] for p in ppts])), 1),
+            "sample_count": len(ppts),
         }
     return out
 
