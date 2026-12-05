@@ -2405,48 +2405,72 @@
         </div>
 
         <div id="invFeederBanner" class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm text-xs text-slate-500">
-          Chọn một TBA ở bảng trên để xem chẩn đoán từng lộ hạ áp (A, B, C...) và so sánh 3 phương án đầu tư.
+          Chọn một TBA ở bảng trên để mở Hồ sơ Quy hoạch &amp; Thẩm định chi tiết.
         </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <div class="flex items-center justify-between mb-2">
-              <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">So sánh Phương án, Chiết tính TMĐT &amp; Hiệu quả Tài chính 15 năm</h3>
-              <span class="text-[11px] text-slate-400">Bấm vào từng thẻ phương án để xem trên bản đồ</span>
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5" id="invSubTabBar">
+              <button type="button" data-invsub="plan" onclick="setInvSubTab('plan')" class="px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-[#164397] text-white shadow-sm">1. Phương án &amp; Bản đồ</button>
+              <button type="button" data-invsub="feeders" onclick="setInvSubTab('feeders')" class="px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-white text-slate-700 border border-slate-200 hover:bg-slate-100">2. Chẩn đoán Lộ &amp; Cây Topo</button>
+              <button type="button" data-invsub="design" onclick="setInvSubTab('design')" class="px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-white text-slate-700 border border-slate-200 hover:bg-slate-100">3. Thiết kế Thi công &amp; Vật tư (BOM)</button>
+              <button type="button" data-invsub="finance" onclick="setInvSubTab('finance')" class="px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer bg-white text-slate-700 border border-slate-200 hover:bg-slate-100">4. Thẩm định Tài chính 15 năm</button>
             </div>
-            <div id="invEvalDetail" class="text-xs text-slate-500">Đang chờ chọn TBA...</div>
+            <span class="text-[11px] text-slate-500">Chọn dòng phương án bên dưới để đồng bộ bản đồ, BOM và tài chính</span>
           </div>
-          <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col">
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Bản đồ Topo 0.4kV</h3>
-              <div class="flex items-center gap-1">
-                <button type="button" data-invmapmode="option" onclick="setInvMapMode('option')" class="px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer bg-[#164397] text-white">Phương án ĐT</button>
-                <button type="button" data-invmapmode="heatmap" onclick="setInvMapMode('heatmap')" class="px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer bg-slate-100 text-slate-700">Heatmap ΔU%</button>
+
+          <div class="p-4">
+            <!-- SUB-TAB 1: PHƯƠNG ÁN & BẢN ĐỒ -->
+            <div id="invSub-plan" class="inv-subpanel grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              <div class="lg:col-span-6 space-y-3">
+                <div id="invEvalDetail" class="text-xs text-slate-500">Đang chờ chọn TBA...</div>
+              </div>
+              <div class="lg:col-span-6 flex flex-col">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600">Bản đồ Topo Lưới 0.4kV &amp; Phương án ĐTXD</h3>
+                  <div class="flex items-center gap-1">
+                    <button type="button" data-invmapmode="option" onclick="setInvMapMode('option')" class="px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer bg-[#164397] text-white">Phương án ĐT</button>
+                    <button type="button" data-invmapmode="heatmap" onclick="setInvMapMode('heatmap')" class="px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer bg-slate-100 text-slate-700">Heatmap ΔU%</button>
+                  </div>
+                </div>
+                <div id="invMapContainer" class="w-full h-[480px] rounded-xl border border-slate-200 bg-slate-100"></div>
               </div>
             </div>
-            <div id="invMapContainer" class="w-full h-[540px] rounded-xl border border-slate-200 bg-slate-100"></div>
-          </div>
-        </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Biểu đồ Sụt áp Dọc tuyến Lộ yếu nhất (%) — Ngưỡng cho phép ≤ 5%</h3>
-            <div class="h-[220px]"><canvas id="invChartVdrop"></canvas></div>
-          </div>
-          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Đường cong Dòng tiền Tích lũy 15 năm &amp; Điểm Hoàn vốn (Tr.đ)</h3>
-            <div class="h-[220px]"><canvas id="invChartCashflow"></canvas></div>
-          </div>
-        </div>
+            <!-- SUB-TAB 2: CHẨN ĐOÁN LỘ & CÂY TOPO -->
+            <div id="invSub-feeders" class="inv-subpanel hidden space-y-4">
+              <div id="invFeederTableBox" class="text-xs text-slate-500">Chọn một TBA để xem chẩn đoán chi tiết từng lộ hạ áp.</div>
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div class="rounded-xl border border-slate-200 p-3.5 bg-slate-50/40">
+                  <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">Biểu đồ Sụt áp Dọc tuyến Lộ yếu nhất (%) — Giới hạn ≤ 5%</h3>
+                  <div class="h-[260px]"><canvas id="invChartVdrop"></canvas></div>
+                </div>
+                <div class="rounded-xl border border-slate-200 p-3.5 bg-slate-50/40">
+                  <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">Sơ đồ Cây Phân nhánh Topo 0.4kV (Bấm vào cột để cắt tách thử)</h3>
+                  <div id="invTopoTreeBox" class="max-h-[260px] overflow-y-auto text-xs text-slate-500">Chọn một TBA để xem sơ đồ cây các lộ.</div>
+                </div>
+              </div>
+            </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Bảng Dòng tiền Chi tiết 15 năm (Năm 0 → Năm 15) — Phương án đang chọn</h3>
-            <div id="invCashflowTableBox" class="max-h-[260px] overflow-y-auto text-xs text-slate-500">Chọn một TBA để xem bảng dòng tiền 15 năm.</div>
-          </div>
-          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Sơ đồ Cây Phân nhánh Topo 0.4kV (Bấm vào cột để thử cắt tách)</h3>
-            <div id="invTopoTreeBox" class="max-h-[260px] overflow-y-auto text-xs text-slate-500">Chọn một TBA để xem sơ đồ cây các lộ.</div>
+            <!-- SUB-TAB 3: HỒ SƠ THIẾT KẾ & VẬT TƯ (BOM) -->
+            <div id="invSub-design" class="inv-subpanel hidden space-y-4">
+              <div id="invDesignBomBox" class="text-xs text-slate-500">Chọn một TBA và phương án để xem chi tiết đoạn tuyến, biện pháp thi công &amp; bảng vật tư (BOM).</div>
+            </div>
+
+            <!-- SUB-TAB 4: THẨM ĐỊNH TÀI CHÍNH 15 NĂM -->
+            <div id="invSub-finance" class="inv-subpanel hidden space-y-4">
+              <div id="invFinanceSummaryBox" class="text-xs text-slate-500">Chọn một TBA để xem chiết tính TMĐT và chỉ số hiệu quả tài chính.</div>
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div class="rounded-xl border border-slate-200 p-3.5 bg-slate-50/40">
+                  <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">Đường cong Dòng tiền Tích lũy 15 năm &amp; Điểm Hoàn vốn (Tr.đ)</h3>
+                  <div class="h-[260px]"><canvas id="invChartCashflow"></canvas></div>
+                </div>
+                <div class="rounded-xl border border-slate-200 p-3.5 bg-slate-50/40">
+                  <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">Bảng Dòng tiền Chi tiết (Năm 0 → Năm 15)</h3>
+                  <div id="invCashflowTableBox" class="max-h-[260px] overflow-y-auto text-xs text-slate-500">Chọn một TBA để xem bảng dòng tiền 15 năm.</div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
