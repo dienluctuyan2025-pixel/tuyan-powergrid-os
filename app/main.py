@@ -3560,3 +3560,64 @@ def api_cloud_worker_job(payload: Dict[str, Any]):
     if not fb_is_enabled():
         return {"ok": False}
     return {"ok": fb_put_json("sync_queue/latest", payload)}
+
+
+class LvTopologyOverrideRequest(BaseModel):
+    ma_diem_do: str
+    root_pole: str = ""
+    pole_feeders: Dict[str, str] = {}
+    connect_edges: List[List[str]] = []
+    note: str = ""
+
+
+@app.post("/api/capacity/lv-topology-override")
+def api_save_lv_topology_override(req: LvTopologyOverrideRequest):
+    from datetime import datetime
+    from app.db.firebase_sync import fb_put_record
+
+    code = (req.ma_diem_do or "").strip()
+    if not code:
+        raise HTTPException(status_code=400, detail="Thiếu ma_diem_do")
+    ov_obj = {
+        "root_pole": (req.root_pole or "").strip(),
+        "pole_feeders": {str(k).strip(): str(v).strip().upper() for k, v in (req.pole_feeders or {}).items() if str(k).strip() and str(v).strip()},
+        "connect_edges": [[str(p[0]).strip(), str(p[1]).strip()] for p in (req.connect_edges or []) if isinstance(p, list) and len(p) == 2 and p[0] and p[1]],
+    }
+    ov_json = json.dumps(ov_obj, ensure_ascii=False)
+    now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_conn()
+    try:
+        conn.execute(
+            """
+            INSERT INTO lv_topology_overrides (ma_diem_do, override_json, note, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(ma_diem_do) DO UPDATE SET
+                override_json=excluded.override_json, note=excluded.note, updated_at=excluded.updated_at
+            """,
+            (code, ov_json, req.note or "", now_iso),
+        )
+        log_audit("LV_TOPOLOGY_OVERRIDE", code, ov_obj, conn=conn)
+        conn.commit()
+    finally:
+        conn.close()
+    fb_put_record("lv_topology_overrides", code, {
+        "ma_diem_do": code,
+        "override_json": ov_json,
+        "note": req.note or "",
+        "updated_at": now_iso,
+    })
+    return {"ok": True, "ma_diem_do": code, "override": ov_obj, "updated_at": now_iso}
+
+
+@app.delete("/api/capacity/lv-topology-override/{ma_diem_do}")
+def api_delete_lv_topology_override(ma_diem_do: str):
+    from app.db.firebase_sync import fb_delete_record
+    code = (ma_diem_do or "").strip()
+    conn = get_conn()
+    try:
+        conn.execute("DELETE FROM lv_topology_overrides WHERE ma_diem_do=?", (code,))
+        conn.commit()
+    finally:
+        conn.close()
+    fb_delete_record("lv_topology_overrides", code)
+    return {"ok": True, "ma_diem_do": code}
