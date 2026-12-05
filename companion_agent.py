@@ -1,0 +1,206 @@
+"""PowerGrid OS Local Companion Agent & Firebase Relay Worker.
+
+Runs silently on any Windows PC with EVNCPC VPN:
+1. Exposes CORS + Private-Network-Access HTTP bridge at http://127.0.0.1:18120
+   so https://tuyan-powergrid-os.vercel.app/ can trigger local Chrome 2FA TTHT
+   login and Doxa2/TTHT sync directly on the user's current PC.
+2. Polls Firebase RTDB `sync_queue/latest` every 10s so the user can also trigger
+   remote Doxa2/TTHT syncs from any phone or external PC without VPN.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+# Load .env before importing app modules
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(BASE_DIR, ".env"))
+except Exception:
+    pass
+
+from app.db.database import get_conn, init_db
+from app.db.firebase_sync import fb_get_json, fb_is_enabled, fb_put_json, fb_put_record
+from app.services.ttht_sync import interactive_ttht_login, sync_ttht_grid
+
+COMPANION_PORT = 18120
+_JOB_LOCK = threading.Lock()
+_JOB_STATE: Dict[str, Any] = {
+    "running": False,
+    "status": "idle",
+    "message": "Sẵn sàng đồng bộ Doxa2 & TTHT",
+    "updated_at": "",
+}
+
+
+def _now_str() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _push_db_to_vercel_release() -> None:
+    prep = os.path.join(BASE_DIR, "prepare_firebase_db.py")
+    subprocess.run([sys.executable, prep], cwd=BASE_DIR, check=True)
+    gh_candidates = [
+        r"C:\Program Files\GitHub CLI\gh.exe",
+        "gh",
+    ]
+    gh_bin = next((p for p in gh_candidates if p == "gh" or os.path.exists(p)), "gh")
+    db_gz = os.path.join(BASE_DIR, "data", "sieu_web_app.db.gz")
+    subprocess.run(
+        [gh_bin, "release", "upload", "v1.0-db", db_gz, "--clobber", "-R", "dienluctuyan2025-pixel/tuyan-powergrid-os"],
+        cwd=BASE_DIR,
+        check=True,
+    )
+
+
+def _execute_sync(mode: str, fb_job: Dict[str, Any] | None = None) -> None:
+    if not _JOB_LOCK.acquire(blocking=False):
+        return
+    try:
+        _JOB_STATE.update({"running": True, "status": "running", "message": f"Đang chạy đồng bộ ({mode.upper()})...", "updated_at": _now_str()})
+        if fb_job:
+            fb_job.update({"status": "running", "message": f"Máy {socket.gethostname()} đang kéo dữ liệu ({mode.upper()})...", "updated_at": _now_str()})
+            fb_put_json("sync_queue/latest", fb_job)
+
+        init_db()
+        msgs = []
+        if mode in ("ttht", "all"):
+            _JOB_STATE.update({"message": "Đang đồng bộ lưới GIS & cột 0.4kV từ ttht.cpc.vn...", "updated_at": _now_str()})
+            res_ttht = sync_ttht_grid("PC08EE")
+            msgs.append(f"TTHT: {res_ttht.get('gis_count', 0)} trạm, {res_ttht.get('line_count', 0)} đường dây")
+
+        if mode in ("doxa2", "all"):
+            _JOB_STATE.update({"message": "Đang tải số liệu công tơ & TBA từ Doxa2...", "updated_at": _now_str()})
+            from app.main import _run_pipeline_bg, compute_smart_quick_range
+            s_dt, e_dt = compute_smart_quick_range(90)
+            _run_pipeline_bg(s_dt, e_dt, None, True)
+            msgs.append(f"Doxa2: {s_dt}→{e_dt}")
+
+        _JOB_STATE.update({"message": "Đang nén & đẩy CSDL mới lên Cloud Vercel...", "updated_at": _now_str()})
+        _push_db_to_vercel_release()
+        done_msg = "Hoàn tất đồng bộ lên Cloud! (" + " | ".join(msgs) + ")"
+        _JOB_STATE.update({"running": False, "status": "done", "message": done_msg, "updated_at": _now_str()})
+        if fb_job:
+            fb_job.update({"status": "done", "message": done_msg, "updated_at": _now_str()})
+            fb_put_json("sync_queue/latest", fb_job)
+    except Exception as exc:
+        err_msg = f"Lỗi đồng bộ trên {socket.gethostname()}: {exc}"
+        _JOB_STATE.update({"running": False, "status": "error", "message": err_msg, "updated_at": _now_str()})
+        if fb_job:
+            fb_job.update({"status": "error", "message": err_msg, "updated_at": _now_str()})
+            fb_put_json("sync_queue/latest", fb_job)
+    finally:
+        _JOB_LOCK.release()
+
+
+def _relay_poller_loop() -> None:
+    last_hb = 0.0
+    while True:
+        try:
+            if fb_is_enabled():
+                now_ts = time.time()
+                if now_ts - last_hb >= 30.0:
+                    fb_put_json("sync_queue/worker_heartbeat", {
+                        "host": socket.gethostname(),
+                        "online": True,
+                        "updated_at": _now_str(),
+                    })
+                    last_hb = now_ts
+                job = fb_get_json("sync_queue/latest")
+                if isinstance(job, dict) and job.get("status") == "pending" and not _JOB_STATE["running"]:
+                    mode = str(job.get("mode") or "all").lower()
+                    threading.Thread(target=_execute_sync, args=(mode, dict(job)), daemon=True).start()
+        except Exception:
+            pass
+        time.sleep(10)
+
+
+class CompanionHandler(BaseHTTPRequestHandler):
+    def _send_cors_headers(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+
+    def _send_json(self, code: int, data: Any) -> None:
+        raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self._send_cors_headers()
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        if self.path.startswith("/ping"):
+            self._send_json(200, {"ok": True, "host": socket.gethostname(), "port": COMPANION_PORT, "time": _now_str()})
+        elif self.path.startswith("/sync/status"):
+            self._send_json(200, _JOB_STATE)
+        else:
+            self._send_json(404, {"detail": "Not found"})
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            payload = json.loads(body.decode("utf-8") or "{}")
+        except Exception:
+            payload = {}
+
+        if self.path.startswith("/ttht/auto-login"):
+            try:
+                init_db()
+                res = interactive_ttht_login(timeout_sec=180)
+                # Sync new cookie directly to Firebase RTDB so Vercel gets it immediately
+                conn = get_conn()
+                try:
+                    c_row = conn.execute("SELECT value_json FROM app_settings WHERE key='ttht_cookie'").fetchone()
+                    u_row = conn.execute("SELECT value_json FROM app_settings WHERE key='ttht_user_info'").fetchone()
+                    fb_put_record("ttht_session", "current", {
+                        "ttht_cookie": c_row[0] if c_row else "",
+                        "ttht_user_info": u_row[0] if u_row else "{}",
+                        "updated_at": _now_str(),
+                    })
+                finally:
+                    conn.close()
+                self._send_json(200, res)
+            except Exception as exc:
+                self._send_json(400, {"detail": str(exc)})
+        elif self.path.startswith("/sync/run"):
+            mode = str(payload.get("mode") or "all").lower()
+            if _JOB_STATE["running"]:
+                self._send_json(200, {"ok": True, "already_running": True, "state": _JOB_STATE})
+                return
+            threading.Thread(target=_execute_sync, args=(mode, None), daemon=True).start()
+            self._send_json(200, {"ok": True, "started": True, "mode": mode})
+        else:
+            self._send_json(404, {"detail": "Not found"})
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+if __name__ == "__main__":
+    init_db()
+    threading.Thread(target=_relay_poller_loop, daemon=True).start()
+    srv = ThreadingHTTPServer(("127.0.0.1", COMPANION_PORT), CompanionHandler)
+    print(f"PowerGrid Companion Agent listening at http://127.0.0.1:{COMPANION_PORT} (Host: {socket.gethostname()})")
+    srv.serve_forever()
