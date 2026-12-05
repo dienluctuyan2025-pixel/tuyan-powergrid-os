@@ -107,7 +107,7 @@ def _ttht_get_json(path: str, cookie_str: str) -> Any:
     )
     ctx = ssl.create_default_context()
     try:
-        with urllib.request.urlopen(req, timeout=25, context=ctx) as resp:
+        with urllib.request.urlopen(req, timeout=45, context=ctx) as resp:
             final_url = resp.geturl()
             if "sso" in final_url.lower() and "login" in final_url.lower():
                 raise TthtAuthError("Phiên đăng nhập TTHT đã hết hạn (chuyển hướng về SSO). Vui lòng cập nhật lại Cookie.")
@@ -145,9 +145,17 @@ def save_ttht_cookie(cookie_str: str) -> Dict[str, Any]:
             raise TthtAuthError("Cookie TTHT đã hết hạn! Vui lòng đăng nhập lại ttht.cpc.vn rồi copy Cookie mới.")
         feeder_cnt = 10
     else:
-        # Verify live connectivity before saving
-        feeders = _ttht_get_json(f"/api/TRUNGTHE_getDMXuattuyen_byListDviqly?MA_DVIQLY={urllib.parse.quote(madvi)}", cleaned)
-        feeder_cnt = len(feeders) if isinstance(feeders, list) else len((feeders or {}).get("result") or [])
+        # Verify live connectivity before saving, but don't discard a freshly-captured valid JWT if VPN read times out
+        try:
+            feeders = _ttht_get_json(f"/api/TRUNGTHE_getDMXuattuyen_byListDviqly?MA_DVIQLY={urllib.parse.quote(madvi)}", cleaned)
+            feeder_cnt = len(feeders) if isinstance(feeders, list) else len((feeders or {}).get("result") or [])
+        except TthtAuthError:
+            raise
+        except Exception:
+            if user_info.get("exp") and not user_info.get("expired"):
+                feeder_cnt = 10
+            else:
+                raise
 
     conn = get_conn()
     try:
