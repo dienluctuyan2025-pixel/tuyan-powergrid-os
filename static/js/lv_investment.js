@@ -125,7 +125,7 @@
     const list = (invState.screening.stations || []).filter(st => {
       if (invState.xtFilter && st.xt !== invState.xtFilter) return false;
       if (f === 'needs' && st.recommended_action === 'Bình thường') return false;
-      if (f === 'new_tba' && st.recommended_action !== 'Cấy mới TBA') return false;
+      if (f === 'new_tba' && !String(st.recommended_action || '').includes('Cấy')) return false;
       if (f === 'overload' && !st.flags?.overloaded) return false;
       if (f === 'radius' && !st.flags?.radius) return false;
       if (f === 'vdrop' && !st.flags?.vdrop) return false;
@@ -150,9 +150,10 @@
       const radBadge = st.flags?.radius ? 'text-rose-700 font-bold' : 'text-slate-700';
       const vdBadge = st.flags?.vdrop ? 'text-rose-700 font-bold' : 'text-slate-700';
       const ldBadge = st.load_pct >= 100 ? 'bg-rose-100 text-rose-800' : (st.flags?.overloaded ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700');
-      const actBadge = st.recommended_action === 'Cấy mới TBA'
+      const actStr = String(st.recommended_action || '');
+      const actBadge = actStr.includes('Cấy')
         ? 'bg-blue-100 text-[#164397]'
-        : (st.recommended_action === 'Bình thường' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-100 text-amber-800');
+        : (actStr.includes('0 đồng') ? 'bg-teal-100 text-teal-800' : (actStr === 'Bình thường' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-100 text-amber-800'));
       return `<tr onclick="selectInvStation('${_esc(st.ma_diem_do)}')" class="cursor-pointer transition border-b border-slate-100 ${sel ? 'bg-sky-50' : 'hover:bg-slate-50'}">
         <td class="px-2.5 py-2 font-semibold text-slate-900">${_esc(st.ten_tba)}<div class="text-[10px] font-mono text-slate-400">${_esc(st.ma_diem_do)}</div></td>
         <td class="px-2 py-2 text-center font-mono text-[11px]">${_esc(st.xt)}</td>
