@@ -466,11 +466,14 @@ def resolve_station_conductors(
         i_a = float(f_currents.get(fd, 0.0))
         cal_w: Optional[str] = None
         du_v_val = 0.0
+        allow_override_bm2 = True
         if fd in f_vdrops:
             vd_item = f_vdrops[fd]
             if len(vd_item) >= 4 and vd_item[3]:
                 du_v_val = float(vd_item[2])
                 cal_w = str(vd_item[3])
+                if len(vd_item) >= 5:
+                    allow_override_bm2 = bool(vd_item[4])
             else:
                 p_kw, l_km, du_v_val = vd_item[0], vd_item[1], vd_item[2]
                 cal_w = calibrate_wire_by_vdrop(p_kw, l_km, du_v_val)
@@ -484,13 +487,13 @@ def resolve_station_conductors(
                 "raw": explicit[fd],
                 "verified": True,
             }
-        elif cal_w:
-            # Tier 2: Physical voltage drop from Doxa2 cross-checked against BM2
+        elif cal_w and (fd not in bm2_wires or allow_override_bm2 or bm2_wires[fd]["wire_type"] == cal_w):
+            # Tier 2: Physical voltage drop from Doxa2 (multi-point slope or >=4.5% anomaly when overriding BM2)
             bm2_w = bm2_wires[fd]["wire_type"] if fd in bm2_wires else None
             if bm2_w and bm2_w == cal_w:
-                src_label = "BM2 + Khớp ΔU đo xa"
+                src_label = "BM2 + Khớp đo xa"
             elif bm2_w:
-                src_label = f"Khớp ΔU đo xa (Lệch BM2: {bm2_w})"
+                src_label = f"Đo xa xác nhận (Lệch BM2: {bm2_w})"
             else:
                 src_label = "Khớp ΔU đo xa"
             feeder_wire_info[fd] = {
@@ -501,7 +504,7 @@ def resolve_station_conductors(
                 "verified": True,
             }
         elif fd in bm2_wires:
-            # Tier 3: Combine BM2 2027 reference with feeder Imax (never skip Imax!)
+            # Tier 3: Keep BM2 2027 reference unless Imax exceeds 90% of BM2 ampacity; never blindly downsize ABC95/120
             info = bm2_wires[fd]
             bm2_w = info["wire_type"]
             bm2_amp = float(CONDUCTOR_SPECS.get(bm2_w, CONDUCTOR_SPECS["ABC70"])["ampacity"])
@@ -514,24 +517,23 @@ def resolve_station_conductors(
                     "raw": f"I={i_a:.0f}A > {bm2_amp:.0f}A",
                     "verified": False,
                 }
-            elif i_a > 0 and i_a <= 65.0 and bm2_w in ("ABC95", "ABC120", "AV-95", "AV-120"):
-                w_tap = classify_wire_by_current(i_a, is_lateral=False)
+            elif cal_w:
                 feeder_wire_info[fd] = {
-                    "wire_type": w_tap,
-                    "source": f"Kết hợp BM2 + Imax (Tải nhỏ {i_a:.0f}A)",
-                    "tier": 3,
-                    "raw": f"BM2={bm2_w}, I={i_a:.0f}A",
-                    "verified": False,
+                    "wire_type": bm2_w,
+                    "source": "BM2 2027 (Áp đo xa ổn định)",
+                    "tier": 2,
+                    "raw": f"{info['raw_wire_type']}, ΔU={du_v_val:.1f}V",
+                    "verified": True,
                 }
             else:
                 feeder_wire_info[fd] = {
                     "wire_type": bm2_w,
-                    "source": "Kết hợp BM2 + Imax",
+                    "source": "BM2 2027 + Imax",
                     "tier": 3,
                     "raw": f"{info['raw_wire_type']}, I={i_a:.0f}A",
                     "verified": False,
                 }
-            if fd != "TBA_TU":
+            if fd != "TBA_TU" and not cal_w:
                 has_unverified_band = True
         else:
             w4 = classify_wire_by_current(i_a, is_lateral=False) if i_a > 0 else default_trunk_wire
