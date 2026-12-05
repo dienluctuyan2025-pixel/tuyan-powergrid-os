@@ -73,12 +73,15 @@ def _get_pole_feeders(so_cot: str) -> Set[str]:
     return set()
 
 
-def _extract_feeder_name(so_cot: str) -> str:
-    """Extract LV feeder letter from pole name: 'A12'->'A', 'RB2/11'->'B', 'CA3'->'C', 'T524'->'TBA_TU'."""
+def _extract_feeder_name(so_cot: str, lk_type: str = "") -> str:
+    """Extract LV feeder letter from pole name: 'A12'->'A', 'RB2/11'->'B', 'CA3'->'C', 'T524'/'E463'(SPRIVATE)->'TBA_TU'."""
     s = (so_cot or "").strip().upper().lstrip("'")
-    if not s or re.match(r"^T\d+", s):
+    lk = (lk_type or "").strip().upper()
+    if not s or re.match(r"^T\d+", s) or re.match(r"^TBA", s) or re.match(r"^CB\d*", s):
         return "TBA_TU"
     fset = _get_pole_feeders(s)
+    if lk in ("SPUBLIC", "SPRIVATE") and not fset:
+        return "TBA_TU"
     if len(fset) == 1:
         return next(iter(fset))
     if len(fset) >= 2:
@@ -225,7 +228,8 @@ def sync_lv_topology_for_station(ma_diem_do: str, madviqly: str = "PC08EE") -> D
                 lon = float(p.get("Y_COT")) if p.get("Y_COT") not in (None, "") else None
             except (TypeError, ValueError):
                 lat, lon = None, None
-            feeder = _extract_feeder_name(sc)
+            lk2 = (p.get("LK_COT2") or "P").strip().upper()
+            feeder = _extract_feeder_name(sc, lk2)
             conn.execute(
                 """
                 INSERT OR REPLACE INTO ttht_lv_poles(
@@ -241,7 +245,7 @@ def sync_lv_topology_for_station(ma_diem_do: str, madviqly: str = "PC08EE") -> D
                     lon,
                     (p.get("LK_COT1") or "").strip().upper(),
                     (p.get("LK_COT3") or "").strip().upper(),
-                    (p.get("LK_COT2") or "P").strip().upper(),
+                    lk2,
                     now,
                 ),
             )
@@ -984,6 +988,10 @@ def _build_lv_tree_and_bfs(
         is_1p_station = bool(is_single_phase_station)
     v_root_pu = _calc_mba_vroot_pu(station_kva, sdm_val, cosfi)
     pole_map = {p["so_cot"]: dict(p) for p in poles}
+    for _sc_p, _p_obj in pole_map.items():
+        _lk_p = (_p_obj.get("lk_type") or "").strip().upper()
+        if _lk_p in ("SPUBLIC", "SPRIVATE") and not _get_pole_feeders(_sc_p):
+            _p_obj["feeder"] = "TBA_TU"
 
     # Load user-saved topology overrides (for TTHT field-entry mistakes)
     topo_ov: Dict[str, Any] = {}
@@ -1129,10 +1137,10 @@ def _build_lv_tree_and_bfs(
             else:
                 pole_feeder[sc] = db_fd if db_fd in ("A", "B", "C", "D") else _extract_feeder_name(sc)
         elif sc.upper().startswith("R"):
-            parent_feeders = [_extract_feeder_name(nb) for nb in undirected_adj.get(sc, []) if not nb.upper().startswith("R") and _extract_feeder_name(nb) != "TBA_TU"]
-            pole_feeder[sc] = parent_feeders[0] if parent_feeders else _extract_feeder_name(sc)
+            parent_feeders = [_extract_feeder_name(nb, (pole_map[nb].get("lk_type") or "")) for nb in undirected_adj.get(sc, []) if not nb.upper().startswith("R") and _extract_feeder_name(nb, (pole_map[nb].get("lk_type") or "")) != "TBA_TU"]
+            pole_feeder[sc] = parent_feeders[0] if parent_feeders else _extract_feeder_name(sc, (pole_map[sc].get("lk_type") or ""))
         else:
-            pole_feeder[sc] = _extract_feeder_name(sc)
+            pole_feeder[sc] = _extract_feeder_name(sc, (pole_map[sc].get("lk_type") or ""))
 
     # Global physical spanning tree from TBA seeds to get true distance-from-TBA depth & parent
     tba_tu_poles = [
@@ -1141,6 +1149,8 @@ def _build_lv_tree_and_bfs(
         or (pole_map[sc].get("feeder") or "").strip().upper() == "TBA_TU"
         or (ov_root_pole and sc == ov_root_pole)
     ]
+    # Prioritize true TTHT substation symbol node (SPUBLIC/SPRIVATE) at the front of tba_tu_poles
+    tba_tu_poles.sort(key=lambda s: (0 if (pole_map[s].get("lk_type") or "").strip().upper() in ("SPUBLIC", "SPRIVATE") else 1, s))
     if ov_root_pole and ov_root_pole in pole_map:
         phys_seeds = [ov_root_pole] + [s for s in tba_tu_poles if s != ov_root_pole]
     else:
@@ -1632,13 +1642,30 @@ def _build_lv_tree_and_bfs(
                     "title": f"Lệch tọa độ GPS Trạm ↔ Cột đầu ({hub0}) {gps_gap_m:.0f}m",
                     "detail": f"Tọa độ TBA và cột đầu nguồn {hub0} trên TTHT lệch {gps_gap_m:.0f}m. Đã tự khóa cáp tổng = 2m để không cộng khống {gps_gap_m:.0f}m không khí.",
                 })
+    # Check if phys_seeds form more than 1 disconnected root cluster (e.g. E463<->CB1 is 1 connected hub, not multi-hub)
     if len(phys_seeds) >= 2:
-        topology_anomalies.append({
-            "code": "MULTI_HUB_POLES",
-            "severity": "warning",
-            "title": f"Có {len(phys_seeds)} cột gắn đầu trạm: {', '.join(phys_seeds[:4])}",
-            "detail": "Trên TTHT có nhiều cột cùng khai báo gốc TBA. Bạn có thể chỉ định lại 1 cột đặt TBA chuẩn.",
-        })
+        _hub_set = set(phys_seeds)
+        _hub_vis: Set[str] = set()
+        _hub_clusters: List[str] = []
+        for _hs in phys_seeds:
+            if _hs in _hub_vis:
+                continue
+            _hub_clusters.append(_hs)
+            _hq = [_hs]
+            _hub_vis.add(_hs)
+            while _hq:
+                _hc = _hq.pop()
+                for _hnb in undirected_adj.get(_hc, []):
+                    if _hnb in _hub_set and _hnb not in _hub_vis:
+                        _hub_vis.add(_hnb)
+                        _hq.append(_hnb)
+        if len(_hub_clusters) >= 2:
+            topology_anomalies.append({
+                "code": "MULTI_HUB_POLES",
+                "severity": "warning",
+                "title": f"Có {len(_hub_clusters)} cột gắn đầu trạm rời rạc: {', '.join(_hub_clusters[:4])}",
+                "detail": "Trên TTHT có nhiều cột cùng khai báo gốc TBA nhưng không nối liền nhau. Bạn có thể chỉ định lại 1 cột đặt TBA chuẩn.",
+            })
     for fd_chk, ord_chk in orders.items():
         if fd_chk == "TBA_TU" or not ord_chk:
             continue
@@ -1646,12 +1673,16 @@ def _build_lv_tree_and_bfs(
         if fd_only:
             first_c = fd_only[0]
             m_num = re.search(r"(\d+)$", first_c)
-            if m_num and int(m_num.group(1)) >= 2 and f"{fd_chk}1" not in pole_map:
+            has_tba_tu_parent = any(
+                pole_feeder.get(nb) == "TBA_TU" or (pole_map.get(nb, {}).get("feeder") or "").strip().upper() == "TBA_TU"
+                for nb in undirected_adj.get(first_c, [])
+            )
+            if m_num and int(m_num.group(1)) >= 2 and f"{fd_chk}1" not in pole_map and not has_tba_tu_parent:
                 topology_anomalies.append({
                     "code": "MISSING_FIRST_POLE",
                     "severity": "warning",
                     "title": f"Lộ {fd_chk} nhảy cóc từ {first_c} (thiếu cột {fd_chk}1)",
-                    "detail": f"Dữ liệu TTHT không có cột {fd_chk}1; nhân viên thu thập có thể đã nhập thiếu hoặc gộp vào tên cột chung.",
+                    "detail": f"Dữ liệu TTHT không có cột {fd_chk}1 và không thấy cột tủ tổng đầu nguồn; nhân viên thu thập có thể đã nhập thiếu.",
                 })
     if tie_switches:
         topology_anomalies.append({
