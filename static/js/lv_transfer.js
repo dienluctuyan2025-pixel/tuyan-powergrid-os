@@ -561,17 +561,21 @@ function renderLvTabContent(preserveScenario = false) {
       const ov = d.topology_override || {};
       const hasOv = Boolean(ov.root_pole || (ov.pole_feeders && Object.keys(ov.pole_feeders).length) || (ov.connect_edges && ov.connect_edges.length));
       if (!anoms.length && !hasOv) return '';
-      const hasWarn = anoms.some(a => a.severity === 'warning');
-      const boxCls = hasWarn ? 'bg-amber-50 border-amber-400 text-amber-950' : 'bg-sky-50 border-sky-200 text-slate-800';
+      const hasWarn = !hasOv && anoms.some(a => a.severity === 'warning');
+      const boxCls = hasOv
+        ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+        : (hasWarn ? 'bg-amber-50 border-amber-400 text-amber-950' : 'bg-sky-50 border-sky-200 text-slate-800');
+      const titleTxt = hasOv
+        ? `✅ Đã xác nhận / Đính chính Topo TTHT (${anoms.length} ghi chú gốc)`
+        : (hasWarn ? `⚠️ Phát hiện ${anoms.length} điểm bất thường từ dữ liệu TTHT` : `ℹ️ Ghi chú Kiểm tra Topo TTHT (${anoms.length} mục)`);
       return `<div id="lvTopoAuditBanner" class="rounded-xl border-2 ${boxCls} p-3.5 shadow-sm space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="text-xs font-extrabold flex items-center gap-1.5">
-            <span>${hasWarn ? '⚠️ Cảnh báo Bất thường Dữ liệu Topo TTHT' : 'ℹ️ Ghi chú Kiểm tra Topo TTHT'} (${anoms.length} mục)</span>
-            ${hasOv ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Đã có Đính chính Kỹ sư</span>' : ''}
+            <span>${titleTxt}</span>
           </div>
-          <button type="button" onclick="openLvTopologyOverrideModal()" class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">🛠️ Đính chính &amp; Lưu Topo</button>
+          <button type="button" onclick="openLvTopologyOverrideModal()" class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">🛠️ Kiểm tra &amp; Đính chính Topo</button>
         </div>
-        ${anoms.length ? `<ul class="space-y-1 text-[11px] list-disc pl-5">${anoms.map(a => `<li><b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul>` : '<div class="text-[11px] text-emerald-800">Không còn cảnh báo bất thường sau đính chính.</div>'}
+        ${(!hasOv && anoms.length) ? `<ul class="space-y-1 text-[11px] list-disc pl-5">${anoms.map(a => `<li><b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul>` : ''}
       </div>`;
     })()}
 
@@ -2996,92 +3000,179 @@ async function applyLvWireCascadeFromModal() {
   openLvWireEditorModal(fdFlt, ctx.ma_diem_do);
 }
 
+window._lvOvState = { poleFeeders: {}, connectEdges: [] };
+
+window._renderLvOvChips = function () {
+  const pfHost = document.getElementById('lvOvPfList');
+  if (pfHost) {
+    const entries = Object.entries(window._lvOvState.poleFeeders || {});
+    pfHost.innerHTML = entries.length
+      ? entries.map(([pole, fds]) => `
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-100 border border-sky-300 text-sky-900 font-semibold text-[11px]">
+            Cột <b>${_lvEsc(pole)}</b> → Lộ <b>${_lvEsc(fds)}</b>
+            <button type="button" onclick="delete window._lvOvState.poleFeeders['${_lvEsc(pole)}']; _renderLvOvChips();" class="text-rose-600 hover:text-rose-800 font-bold cursor-pointer">✕</button>
+          </span>`).join('')
+      : '<span class="text-[11px] text-slate-400 italic">Chưa sửa lộ cột nào (giữ theo dữ liệu TTHT).</span>';
+  }
+  const ceHost = document.getElementById('lvOvCeList');
+  if (ceHost) {
+    const pairs = window._lvOvState.connectEdges || [];
+    ceHost.innerHTML = pairs.length
+      ? pairs.map((pair, idx) => `
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 font-semibold text-[11px]">
+            <b>${_lvEsc(pair[0])}</b> ➔ <b>${_lvEsc(pair[1])}</b>
+            <button type="button" onclick="window._lvOvState.connectEdges.splice(${idx}, 1); _renderLvOvChips();" class="text-rose-600 hover:text-rose-800 font-bold cursor-pointer">✕</button>
+          </span>`).join('')
+      : '<span class="text-[11px] text-slate-400 italic">Chưa thêm đoạn nối thủ công nào.</span>';
+  }
+};
+
+window._addLvOvPoleFeeder = function () {
+  const pole = (document.getElementById('lvOvPfPoleSel')?.value || '').trim();
+  if (!pole) return alert('Vui lòng chọn cột cần sửa lộ.');
+  const checked = Array.from(document.querySelectorAll('.lvOvFdChk:checked')).map(el => el.value);
+  if (!checked.length) return alert('Vui lòng tích chọn ít nhất 1 lộ (A, B, C...) đi qua cột này.');
+  window._lvOvState.poleFeeders[pole] = checked.join(',');
+  _renderLvOvChips();
+};
+
+window._addLvOvConnectEdge = function () {
+  const fromPole = (document.getElementById('lvOvCeFromSel')?.value || '').trim();
+  const toPole = (document.getElementById('lvOvCeToSel')?.value || '').trim();
+  if (!fromPole || !toPole) return alert('Vui lòng chọn đủ Từ cột và Đến cột.');
+  if (fromPole === toPole) return alert('Hai cột nối phải khác nhau.');
+  const exists = (window._lvOvState.connectEdges || []).some(p => p[0] === fromPole && p[1] === toPole);
+  if (!exists) window._lvOvState.connectEdges.push([fromPole, toPole]);
+  _renderLvOvChips();
+};
+
 window.openLvTopologyOverrideModal = function () {
   const d = lvTabState.data;
   if (!d) return;
   document.getElementById('lvTopoOverrideModal')?.remove();
+  const st = d.station || {};
+  const stName = st.ten_tba || d.station_name || '';
+  const maDiemDo = st.ma_diem_do || d.ma_diem_do || '';
   const ov = d.topology_override || {};
   const anoms = d.topology_anomalies || [];
-  const poles = (d.poles_detail || []).map(p => p.so_cot).sort();
-  const rootOpts = ['<option value="">-- Tự động nhận diện --</option>'].concat(
+  const poles = Array.from(new Set((d.poles_detail || []).map(p => p.so_cot).filter(Boolean))).sort();
+
+  const rootEdges = (d.edges || []).filter(e => e.from === '__TBA__');
+  const autoHub = rootEdges.length ? rootEdges.map(e => e.to).filter((v, i, a) => a.indexOf(v) === i).join(', ') : '';
+  const feederList = Array.from(new Set((d.feeders || []).map(f => String(f.feeder || '').toUpperCase()).filter(Boolean))).sort();
+  ['A', 'B', 'C', 'D', 'E'].forEach(fd => { if (!feederList.includes(fd)) feederList.push(fd); });
+  const feederSummary = (d.feeders || []).map(f => `<b>Lộ ${_lvEsc(f.feeder)}</b> (${f.poles_count || 0} cột, ${f.total_kva || 0} kVA)`).join(' • ');
+
+  window._lvOvState = {
+    poleFeeders: { ...(ov.pole_feeders || {}) },
+    connectEdges: (ov.connect_edges || []).map(p => [p[0], p[1]]),
+    autoHub: rootEdges[0]?.to || '',
+  };
+
+  const rootOpts = [`<option value="" ${!ov.root_pole ? 'selected' : ''}>-- Giữ tự động (hiện tại: ${_lvEsc(autoHub || 'Chưa rõ')}) --</option>`].concat(
     poles.map(sc => `<option value="${_lvEsc(sc)}" ${ov.root_pole === sc ? 'selected' : ''}>${_lvEsc(sc)}</option>`)
   ).join('');
-  const pfText = Object.entries(ov.pole_feeders || {}).map(([k, v]) => `${k}=${v}`).join('\n');
-  const ceText = (ov.connect_edges || []).map(pair => `${pair[0]}->${pair[1]}`).join('\n');
+  const poleOpts = ['<option value="">-- Chọn cột --</option>'].concat(
+    poles.map(sc => `<option value="${_lvEsc(sc)}">${_lvEsc(sc)}</option>`)
+  ).join('');
+
   const anomHtml = anoms.length ? `
-    <div class="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-950 space-y-1 max-h-36 overflow-y-auto">
-      <div class="font-extrabold">⚠️ Hệ thống phát hiện ${anoms.length} bất thường trên dữ liệu TTHT:</div>
-      <ul class="list-disc pl-4 space-y-0.5">${anoms.map(a => `<li><b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul>
+    <div class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-950 space-y-1.5 max-h-40 overflow-y-auto">
+      <div class="font-extrabold">⚠️ Vì sao hộp này hiện lên? Hệ thống phát hiện ${anoms.length} bất thường trên TTHT:</div>
+      <ul class="list-disc pl-4 space-y-1">${anoms.map(a => `<li><b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul>
     </div>` : '';
 
   const modal = document.createElement('div');
   modal.id = 'lvTopoOverrideModal';
   modal.className = 'fixed inset-0 z-[10050] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4';
   modal.innerHTML = `
-    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-5 space-y-3 text-xs max-h-[90vh] overflow-y-auto">
-      <div class="flex items-center justify-between border-b pb-2.5">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full p-5 space-y-3.5 text-xs max-h-[92vh] overflow-y-auto">
+      <div class="flex items-start justify-between border-b pb-2.5 gap-2">
         <div>
-          <h3 class="font-extrabold text-[#164397] text-sm">🛠️ Đính chính Topo TTHT — ${_lvEsc(d.station_name || d.ma_diem_do)}</h3>
-          <p class="text-[11px] text-slate-500">Lưu chỉnh sửa lỗi nhập sai tên cột / thiếu cột trên TTHT (đồng bộ Cloud &amp; giữ vĩnh viễn).</p>
+          <h3 class="font-extrabold text-[#164397] text-sm">🛠️ Kiểm tra &amp; Đính chính Sơ đồ TTHT — ${_lvEsc(stName)} (${_lvEsc(maDiemDo)})</h3>
+          <p class="text-[11px] text-slate-500 mt-0.5">Nếu dữ liệu TTHT nhập thiếu/sai cột, anh chỉnh nhanh bên dưới (không cần gõ tay). Nếu bản đồ đang nối đúng rồi, bấm nút Xác nhận bên dưới.</p>
         </div>
         <button type="button" onclick="document.getElementById('lvTopoOverrideModal')?.remove()" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 font-bold cursor-pointer">✕</button>
       </div>
+
+      <div class="rounded-xl border border-sky-200 bg-sky-50 p-3 text-[11px] text-slate-800 space-y-1">
+        <div class="font-extrabold text-[#164397]">📌 Hệ thống đang hiểu sơ đồ trạm này như sau:</div>
+        <div>• <b>Cột đầu gắn trực tiếp TBA (cáp tổng = 2m):</b> <span class="px-1.5 py-0.5 rounded bg-white border border-sky-200 font-bold text-[#164397]">${_lvEsc(autoHub || 'Chưa xác định')}</span></div>
+        <div>• <b>Các xuất tuyến đang nhận diện:</b> ${feederSummary || 'Chưa có'}</div>
+      </div>
+
       ${anomHtml}
-      <div class="space-y-2.5">
-        <div>
-          <label class="block font-bold text-slate-700 mb-1">1. Chỉ định Cột đặt TBA chuẩn (độ dài cáp tổng = 2m):</label>
-          <select id="lvOvRootPole" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5">${rootOpts}</select>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3">
+        <div class="text-[11px] text-emerald-950">
+          <b>Nhìn bản đồ thấy đúng thực tế rồi?</b> Bấm xác nhận để lưu &amp; ẩn cảnh báo cho trạm này.
         </div>
+        <button type="button" onclick="saveLvTopologyOverride(true)" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer whitespace-nowrap">✅ Sơ đồ đã đúng thực tế</button>
+      </div>
+
+      <div class="space-y-3 border-t pt-3">
+        <div class="font-extrabold text-slate-700">Hoặc chọn chỉnh sửa thực tế lưới (nếu TTHT bị sai):</div>
         <div>
-          <label class="block font-bold text-slate-700 mb-1">2. Đính chính Lộ đi qua cột (mỗi dòng 1 cột, ví dụ <code>CB1=A,B,C</code>):</label>
-          <textarea id="lvOvPoleFeeders" rows="2" placeholder="CB1=A,B,C" class="w-full rounded-lg border border-slate-300 p-2 font-mono text-[11px]">${_lvEsc(pfText)}</textarea>
+          <label class="block font-bold text-slate-700 mb-1">1. Chọn Cột đặt TBA thực tế (nếu không phải ${_lvEsc(autoHub || 'cột đầu hiện tại')}):</label>
+          <select id="lvOvRootPole" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white">${rootOpts}</select>
         </div>
-        <div>
-          <label class="block font-bold text-slate-700 mb-1">3. Nối thẳng cặp cột bị đứt/nhảy cóc (mỗi dòng 1 cặp, ví dụ <code>CB1->A2</code>):</label>
-          <textarea id="lvOvConnectEdges" rows="2" placeholder="CB1->A2" class="w-full rounded-lg border border-slate-300 p-2 font-mono text-[11px]">${_lvEsc(ceText)}</textarea>
+
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+          <label class="block font-bold text-slate-700">2. Sửa Lộ đi qua một cột (ví dụ cột đầu đi chung nhiều lộ A, B, C):</label>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="lvOvPfPoleSel" class="rounded-lg border border-slate-300 px-2 py-1 bg-white min-w-[140px]">${poleOpts}</select>
+            <div class="flex items-center gap-2 flex-wrap">
+              ${feederList.map(fd => `<label class="inline-flex items-center gap-1 cursor-pointer font-semibold"><input type="checkbox" class="lvOvFdChk" value="${_lvEsc(fd)}"> Lộ ${_lvEsc(fd)}</label>`).join('')}
+            </div>
+            <button type="button" onclick="_addLvOvPoleFeeder()" class="px-2.5 py-1 rounded-lg bg-[#164397] text-white font-bold cursor-pointer">+ Áp dụng</button>
+          </div>
+          <div id="lvOvPfList" class="flex flex-wrap gap-1.5 pt-1"></div>
         </div>
+
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+          <label class="block font-bold text-slate-700">3. Nối thẳng 2 cột bị đứt mạch / nhảy cóc do thiếu cột:</label>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="lvOvCeFromSel" class="rounded-lg border border-slate-300 px-2 py-1 bg-white min-w-[130px]">${poleOpts}</select>
+            <span class="font-bold text-slate-500">➔</span>
+            <select id="lvOvCeToSel" class="rounded-lg border border-slate-300 px-2 py-1 bg-white min-w-[130px]">${poleOpts}</select>
+            <button type="button" onclick="_addLvOvConnectEdge()" class="px-2.5 py-1 rounded-lg bg-[#164397] text-white font-bold cursor-pointer">+ Thêm đoạn nối</button>
+          </div>
+          <div id="lvOvCeList" class="flex flex-wrap gap-1.5 pt-1"></div>
+        </div>
+
         <div>
-          <label class="block font-bold text-slate-700 mb-1">Ghi chú kỹ thuật:</label>
-          <input id="lvOvNote" type="text" value="${_lvEsc(ov._note || '')}" placeholder="VD: TTHT nhập thiếu A1, CB1 là cột đầu chung A+B+C" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5">
+          <label class="block font-bold text-slate-700 mb-1">Ghi chú lý do (tuỳ chọn):</label>
+          <input id="lvOvNote" type="text" value="${_lvEsc(ov._note || '')}" placeholder="VD: Cột đầu CB1 đi chung A+B+C, thực tế nối thẳng ra A2" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5">
         </div>
       </div>
+
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t">
         <button type="button" onclick="resetLvTopologyOverride()" class="px-3 py-1.5 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold cursor-pointer">🗑️ Xóa đính chính</button>
-        <button type="button" onclick="saveLvTopologyOverride()" class="px-4 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white font-bold cursor-pointer">💾 Lưu đính chính &amp; Tính lại</button>
+        <button type="button" onclick="saveLvTopologyOverride(false)" class="px-4 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white font-bold cursor-pointer">💾 Lưu đính chính &amp; Tính lại</button>
       </div>
     </div>`;
   document.body.appendChild(modal);
+  _renderLvOvChips();
 };
 
-window.saveLvTopologyOverride = async function () {
+window.saveLvTopologyOverride = async function (confirmAsIs = false) {
   const d = lvTabState.data;
   if (!d) return;
-  const rootPole = (document.getElementById('lvOvRootPole')?.value || '').trim();
-  const pfLines = (document.getElementById('lvOvPoleFeeders')?.value || '').split(/\r?\n/);
-  const poleFeeders = {};
-  pfLines.forEach(line => {
-    const idx = line.indexOf('=');
-    if (idx > 0) {
-      const k = line.slice(0, idx).trim();
-      const v = line.slice(idx + 1).trim();
-      if (k && v) poleFeeders[k] = v;
-    }
-  });
-  const ceLines = (document.getElementById('lvOvConnectEdges')?.value || '').split(/\r?\n/);
-  const connectEdges = [];
-  ceLines.forEach(line => {
-    const parts = line.split(/->|↔|,/);
-    if (parts.length >= 2) {
-      const a = parts[0].trim();
-      const b = parts[1].trim();
-      if (a && b) connectEdges.push([a, b]);
-    }
-  });
-  const note = (document.getElementById('lvOvNote')?.value || '').trim();
+  const maDiemDo = d.station?.ma_diem_do || d.ma_diem_do || '';
+  if (!maDiemDo) return alert('❌ Không xác định được mã trạm.');
+  const ovState = window._lvOvState || {};
+  let rootPole = (document.getElementById('lvOvRootPole')?.value || '').trim();
+  const poleFeeders = confirmAsIs ? {} : { ...(ovState.poleFeeders || {}) };
+  const connectEdges = confirmAsIs ? [] : (ovState.connectEdges || []);
+  let note = (document.getElementById('lvOvNote')?.value || '').trim();
+  if (confirmAsIs) {
+    rootPole = rootPole || ovState.autoHub || ((d.poles_detail || [])[0]?.so_cot || '');
+    note = note || 'Kỹ sư xác nhận sơ đồ hiện tại đúng thực tế';
+  }
   const res = await fetch('/api/capacity/lv-topology-override', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ma_diem_do: d.ma_diem_do, root_pole: rootPole, pole_feeders: poleFeeders, connect_edges: connectEdges, note }),
+    body: JSON.stringify({ ma_diem_do: maDiemDo, root_pole: rootPole, pole_feeders: poleFeeders, connect_edges: connectEdges, note }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -3094,7 +3185,9 @@ window.saveLvTopologyOverride = async function () {
 window.resetLvTopologyOverride = async function () {
   const d = lvTabState.data;
   if (!d) return;
-  const res = await fetch(`/api/capacity/lv-topology-override/${encodeURIComponent(d.ma_diem_do)}`, { method: 'DELETE' });
+  const maDiemDo = d.station?.ma_diem_do || d.ma_diem_do || '';
+  if (!maDiemDo) return;
+  const res = await fetch(`/api/capacity/lv-topology-override/${encodeURIComponent(maDiemDo)}`, { method: 'DELETE' });
   if (!res.ok) return alert('❌ Lỗi xóa đính chính');
   document.getElementById('lvTopoOverrideModal')?.remove();
   await runLvTabAnalysis();
