@@ -3499,3 +3499,48 @@ def api_capacity_lv_import_bm2(xlsx_path: str = ""):
         return import_bm2_feeder_wires(xlsx_path.strip() or DEFAULT_BM2_XLSX_PATH)
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+class CloudSyncRequest(BaseModel):
+    mode: str = "all"  # "doxa2" | "ttht" | "all"
+    requested_by: str = "web"
+
+
+@app.post("/api/cloud/request-sync")
+def api_cloud_request_sync(req: CloudSyncRequest):
+    from datetime import datetime
+    from app.db.firebase_sync import fb_get_json, fb_is_enabled, fb_put_json
+
+    if not fb_is_enabled():
+        raise HTTPException(status_code=400, detail="Chưa cấu hình Firebase RTDB để chuyển tiếp lệnh đồng bộ")
+    mode = (req.mode or "all").strip().lower()
+    if mode not in ("doxa2", "ttht", "all"):
+        mode = "all"
+    now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    payload = {
+        "id": f"sync_{int(datetime.now().timestamp())}",
+        "mode": mode,
+        "status": "pending",
+        "message": f"Đã gửi lệnh đồng bộ ({mode.upper()}) về máy chính có VPN...",
+        "requested_at": now_iso,
+        "updated_at": now_iso,
+        "requested_by": req.requested_by or "web",
+    }
+    ok = fb_put_json("sync_queue/latest", payload)
+    hb = fb_get_json("sync_queue/worker_heartbeat") or {}
+    if not ok:
+        raise HTTPException(status_code=502, detail="Không thể ghi lệnh đồng bộ lên Firebase RTDB")
+    return {"ok": True, "job": payload, "worker_heartbeat": hb}
+
+
+@app.get("/api/cloud/sync-status")
+def api_cloud_sync_status():
+    from app.db.firebase_sync import fb_get_json, fb_is_enabled
+
+    if not fb_is_enabled():
+        return {"enabled": False, "job": None, "worker_heartbeat": None}
+    return {
+        "enabled": True,
+        "job": fb_get_json("sync_queue/latest"),
+        "worker_heartbeat": fb_get_json("sync_queue/worker_heartbeat"),
+    }
