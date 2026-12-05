@@ -257,6 +257,13 @@
         </svg>
         <span class="truncate">Quy hoạch &amp; ĐTXD 0.4kV</span>
       </button>
+      <button onclick="switchTab('mv-investment')"
+        class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="mv-investment">
+        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+        </svg>
+        <span class="truncate">Quy hoạch Lưới 22kV</span>
+      </button>
       <button onclick="switchTab('lifecycle')"
         class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition" data-tab="lifecycle">
         <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -2443,6 +2450,99 @@
         </div>
       </section>
 
+      <section id="view-mv-investment" class="view-panel hidden space-y-4">
+        <div class="grid grid-cols-2 md:grid-cols-6 gap-3">
+          <div class="bg-white rounded-xl border border-slate-200 border-l-4 border-l-[#164397] p-3 shadow-sm">
+            <div class="text-[11px] text-slate-500 font-semibold">Xuất tuyến 22kV</div>
+            <div id="mvKpiFeeders" class="text-xl font-extrabold text-[#164397] num mt-0.5">—</div>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 border-l-4 border-l-sky-600 p-3 shadow-sm">
+            <div class="text-[11px] text-slate-500 font-semibold">Tổng chiều dài 22kV</div>
+            <div id="mvKpiKm" class="text-xl font-extrabold text-sky-700 num mt-0.5">—</div>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 border-l-4 border-l-emerald-600 p-3 shadow-sm">
+            <div class="text-[11px] text-slate-500 font-semibold">Tổng TBA trên 22kV</div>
+            <div id="mvKpiTba" class="text-xl font-extrabold text-emerald-700 num mt-0.5">—</div>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 border-l-4 border-l-amber-500 p-3 shadow-sm">
+            <div class="text-[11px] text-slate-500 font-semibold">Tổn thất đỉnh ĐZ 22kV</div>
+            <div id="mvKpiLossKw" class="text-xl font-extrabold text-amber-600 num mt-0.5">—</div>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 border-l-4 border-l-rose-600 p-3 shadow-sm">
+            <div class="text-[11px] text-slate-500 font-semibold">XT Trọng điểm TTĐN</div>
+            <div id="mvKpiHeavy" class="text-xl font-extrabold text-rose-600 num mt-0.5">—</div>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 border-l-4 border-l-[#ED1C24] p-3 shadow-sm">
+            <div class="text-[11px] text-slate-500 font-semibold">TBA 0.4kV sót (Khẩn/KH)</div>
+            <div id="mvKpiMissing" class="text-xl font-extrabold text-[#ED1C24] num mt-0.5">—</div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
+            <div class="text-xs font-extrabold text-[#164397] uppercase">Giải tích Power Flow 10 Xuất tuyến 22kV (PSS/ADEPT 2027 — BC₁ = 0,157 µS/km)</div>
+            <button id="btnMvExport" type="button" onclick="exportMvExcel()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer">📥 Xuất Excel 22kV &amp; Khoảng trống 2028</button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-100 text-slate-600 text-[11px] uppercase">
+                <tr>
+                  <th class="px-2.5 py-2">Xuất tuyến</th>
+                  <th class="px-2 py-2 text-right">Số TBA</th>
+                  <th class="px-2 py-2 text-right">Chiều dài</th>
+                  <th class="px-2 py-2 text-right">P đỉnh</th>
+                  <th class="px-2 py-2 text-right">I max (Tải %)</th>
+                  <th class="px-2 py-2 text-right">Sụt áp 22kV</th>
+                  <th class="px-2 py-2 text-right">Tổn thất ĐZ</th>
+                  <th class="px-2 py-2 text-right">Đoạn dây nhỏ</th>
+                  <th class="px-2 py-2 text-center">Đánh giá</th>
+                </tr>
+              </thead>
+              <tbody id="mvFeederTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Phân tích Đoạn nghẽn, Nâng dây &amp; Tụ bù 22kV</h3>
+            <div id="mvFeederDetailBox" class="text-xs text-slate-500">Chọn một xuất tuyến 22kV ở bảng trên để xem chi tiết.</div>
+          </div>
+          <div class="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Bản đồ Lưới Trung thế 22kV (Heatmap Tổn thất kW/km)</h3>
+            <div id="mvMapContainer" class="w-full h-[420px] rounded-xl border border-slate-200 bg-slate-100"></div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
+            <div class="text-xs font-extrabold text-[#164397] uppercase">Đối chiếu Chéo Khoảng trống ĐTXD 2028 (v19.xlsx vs Thực tế 0.4kV &amp; 22kV)</div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" data-mvgaptab="urgent" onclick="setMvGapTab('urgent')" class="px-3 py-1 rounded-lg text-xs font-bold cursor-pointer border bg-[#164397] text-white border-[#164397]">8 TBA 0.4kV Khẩn cấp bị sót</button>
+              <button type="button" data-mvgaptab="plan" onclick="setMvGapTab('plan')" class="px-3 py-1 rounded-lg text-xs font-bold cursor-pointer border bg-white text-slate-700 border-slate-200">26 TBA Kế hoạch bị sót</button>
+              <button type="button" data-mvgaptab="mv20" onclick="setMvGapTab('mv20')" class="px-3 py-1 rounded-lg text-xs font-bold cursor-pointer border bg-white text-slate-700 border-slate-200">21 HM Trung áp / Mới (v19)</button>
+            </div>
+          </div>
+          <div class="max-h-[280px] overflow-y-auto overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-100 text-slate-600 sticky top-0 text-[11px] uppercase">
+                <tr>
+                  <th class="px-2 py-2">Trạm Biến Áp / Hạng mục</th>
+                  <th class="px-2 py-2 text-center">XT</th>
+                  <th class="px-2 py-2 text-right">Sđm</th>
+                  <th class="px-2 py-2 text-right">Tải %</th>
+                  <th class="px-2 py-2 text-right">Bán kính</th>
+                  <th class="px-2 py-2 text-right">Sụt áp</th>
+                  <th class="px-2 py-2 text-center">Đề xuất</th>
+                  <th class="px-2 py-2 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="mvGapTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
     </main>
   </div>
 
@@ -2541,6 +2641,7 @@
   <script src="/static/js/lifecycle.js?v=20261203_01"></script>
   <script src="/static/js/lv_transfer.js?v=20261204_simwire"></script>
   <script src="/static/js/lv_investment.js?v=20261205_01"></script>
+  <script src="/static/js/mv_investment.js?v=20261205_01"></script>
   <script src="/static/js/app.js?v=20261205_inv"></script>
 </body>
 
