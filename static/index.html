@@ -2663,11 +2663,17 @@
   <script src="/static/js/drawers.js?v=20261203_02"></script>
   <script src="/static/js/admin.js?v=20261202_06"></script>
   <script src="/static/js/capacity.js?v=20261202_31"></script>
-  <script src="/static/js/lifecycle.js?v=20261203_01"></script>
+  <script src="/static/js/lifecycle.js?v=20261205_1400"></script>
   <script src="/static/js/lv_transfer.js?v=20261204_simwire"></script>
-  <script src="/static/js/lv_investment.js?v=20261205_01"></script>
+  <script src="/static/js/lv_investment.js?v=20261205_1400"></script>
   <script src="/static/js/mv_investment.js?v=20261205_01"></script>
-  <script src="/static/js/app.js?v=20261205_inv"></script>
+  <script src="/static/js/app.js?v=20261205_1400"></script>
+  <script>
+    if (!['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+      document.getElementById('quickSyncBtn')?.classList.add('hidden');
+      document.getElementById('syncBtn')?.classList.add('hidden');
+    }
+  </script>
 </body>
 
 </html>
