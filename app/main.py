@@ -3544,3 +3544,19 @@ def api_cloud_sync_status():
         "job": fb_get_json("sync_queue/latest"),
         "worker_heartbeat": fb_get_json("sync_queue/worker_heartbeat"),
     }
+
+
+@app.post("/api/cloud/worker-heartbeat")
+def api_cloud_worker_heartbeat(payload: Dict[str, Any]):
+    from app.db.firebase_sync import fb_is_enabled, fb_put_json
+    if not fb_is_enabled():
+        return {"ok": False}
+    return {"ok": fb_put_json("sync_queue/worker_heartbeat", payload)}
+
+
+@app.post("/api/cloud/worker-job")
+def api_cloud_worker_job(payload: Dict[str, Any]):
+    from app.db.firebase_sync import fb_is_enabled, fb_put_json
+    if not fb_is_enabled():
+        return {"ok": False}
+    return {"ok": fb_put_json("sync_queue/latest", payload)}
