@@ -65,7 +65,8 @@ async function loadSystemStatus() {
 
     const lvDot = (lvLagDays === 0 && lvMiss === 0) ? '🟢' : (lvLagDays <= 1 && lvMiss <= 2 ? '🟡' : '🔴');
     const lvDateLbl = lvDateStr ? fmtDt(lvDateStr).slice(0, 5) : '—';
-    const lvTxt = `${cov.lv_doxa_tbas || 0}/${cov.lv_pole_tbas || 0} • ${lvDateLbl}${lvLagDays > 0 ? ` (Trễ ${lvLagDays}n)` : ''}${lvMiss > 0 ? ` • Thiếu ${lvMiss}` : ''}`;
+    const custActStr = cov.lv_cust_actual ? fmt(cov.lv_cust_actual, 0) : '0';
+    const lvTxt = `${cov.lv_doxa_tbas || 0}/${cov.lv_pole_tbas || 0} trạm (${custActStr} KH) • ${lvDateLbl}${lvLagDays > 0 ? ` (Trễ ${lvLagDays}n)` : ''}`;
 
     const hb = cov.worker_heartbeat || {};
     const hbAgeSec = hb.updated_at ? Math.max(0, Math.round((Date.now() - new Date(hb.updated_at.replace(' ', 'T')).getTime()) / 1000)) : 99999;
@@ -87,7 +88,7 @@ async function loadSystemStatus() {
       <div onclick="if(typeof openTthtSyncModal==='function')openTthtSyncModal()" class="flex justify-between items-center cursor-pointer hover:text-[#164397]"><span class="font-semibold">TTHT:</span><span class="num">${ttDot} ${ttTxt}</span></div>
       <div class="flex justify-between items-center"><span class="font-semibold">0.4kV KH:</span><span class="num">${lvDot} ${lvTxt}</span></div>
       <div class="flex justify-between items-center"><span class="font-semibold">Agent/VPN:</span><span class="num">${agentDot} ${agentTxt}</span></div>
-      ${issues.length ? `<div class="pt-1.5 flex gap-1"><button type="button" onclick="triggerCloudCatchupSync()" class="flex-1 py-1 px-2 rounded-lg bg-[#F58220] hover:bg-amber-600 text-white font-bold text-[10px] cursor-pointer">🔄 Đồng bộ bù ngay</button>${lvMiss > 0 ? `<button type="button" onclick="showMissingLvModal()" class="py-1 px-2 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold text-[10px] cursor-pointer">📋 ${lvMiss}</button>` : ''}</div>` : ''}
+      ${issues.length ? `<div class="pt-1.5 flex gap-1"><button type="button" onclick="triggerCloudCatchupSync()" class="flex-1 py-1 px-2 rounded-lg bg-[#F58220] hover:bg-amber-600 text-white font-bold text-[10px] cursor-pointer">🔄 Đồng bộ bù ngay</button><button type="button" onclick="showMissingLvModal()" class="py-1 px-2 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold text-[10px] cursor-pointer">📋 Chi tiết${lvMiss > 0 ? ` (${lvMiss})` : ''}</button></div>` : ''}
     `;
     if (cardEl) {
       if (issues.length > 0) {
@@ -131,18 +132,46 @@ function _renderGlobalStaleBanner(issues, vpnOnline, lvMiss) {
 window.showMissingLvModal = function () {
   const cov = window._lastWarehouseCov || {};
   const list = cov.lv_missing_tbas || [];
+  const hb = cov.worker_heartbeat || {};
+  const lvDateStr = cov.lv_doxa_last_at ? String(cov.lv_doxa_last_at).slice(0, 16).replace('T', ' ') : 'Chưa có';
+  const custAct = cov.lv_cust_actual ? fmt(cov.lv_cust_actual, 0) : '0';
+  const custTot = cov.lv_cust_total ? fmt(cov.lv_cust_total, 0) : custAct;
   document.getElementById('whMissingLvModal')?.remove();
   const modal = document.createElement('div');
   modal.id = 'whMissingLvModal';
   modal.className = 'fixed inset-0 z-[10050] bg-slate-900/50 flex items-center justify-center p-4';
   modal.innerHTML = `
-    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-4 space-y-3 text-xs">
-      <div class="flex items-center justify-between border-b pb-2">
-        <h3 class="font-extrabold text-[#164397]">📋 Trạm có cột 0.4kV nhưng chưa có đo đếm KH Doxa2</h3>
-        <button type="button" onclick="document.getElementById('whMissingLvModal')?.remove()" class="px-2 py-0.5 rounded bg-slate-100 font-bold cursor-pointer">✕</button>
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-5 space-y-3 text-xs max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b pb-2.5">
+        <div>
+          <h3 class="font-extrabold text-[#164397] text-sm">📊 Kiểm toán Độ Đầy Đủ &amp; Độ Tươi Dữ Liệu Kho</h3>
+          <p class="text-[11px] text-slate-500">Giải thích rõ phần nào đã đủ 100%, phần nào còn thiếu hoặc bị trễ ngày.</p>
+        </div>
+        <button type="button" onclick="document.getElementById('whMissingLvModal')?.remove()" class="px-2 py-1 rounded bg-slate-100 font-bold cursor-pointer">✕</button>
       </div>
-      <div class="max-h-60 overflow-y-auto space-y-1">
-        ${list.length ? list.map(x => `<div class="px-2.5 py-1.5 rounded bg-slate-50 border border-slate-200 flex justify-between"><b>${x.ten_tba}</b><span class="font-mono text-slate-500">${x.ma_diem_do}</span></div>`).join('') : '<div class="text-slate-500">Không có trạm thiếu.</div>'}
+      <div class="space-y-2">
+        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+          <div class="font-bold text-slate-800">1. Sản lượng &amp; Dòng pha đầu trạm TBA (Doxa2)</div>
+          <div class="text-slate-600 mt-0.5">Kho hiện có <b>${cov.days || 0} ngày</b> (${cov.min_d || '—'} → <b>${cov.max_d || '—'}</b>), tổng <b>${fmt(cov.total_rows || 0, 0)}</b> dòng đo đếm đầu trạm.</div>
+        </div>
+        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+          <div class="font-bold text-slate-800">2. Sơ đồ cột &amp; GPS Trạm biến áp (TTHT)</div>
+          <div class="text-slate-600 mt-0.5">Đã có <b>${cov.ttht_gis_count || 0}</b> trạm GPS và <b>${cov.lv_pole_tbas || 0}</b> trạm có sơ đồ cột hạ thế 0.4kV (đồng bộ gần nhất: <b>${cov.ttht_last_sync || '—'}</b>).</div>
+        </div>
+        <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-300">
+          <div class="font-bold text-amber-950">3. Đo đếm từng công tơ khách hàng 0.4kV (Doxa2)</div>
+          <div class="text-amber-900 mt-0.5">Đã có số đo thực cho <b>${cov.lv_doxa_tbas || 0} / ${cov.lv_pole_tbas || 0} trạm</b> (<b>${custAct} / ${custTot}</b> công tơ KH), cập nhật gần nhất lúc <b>${lvDateStr}</b>.</div>
+        </div>
+        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+          <div class="font-bold text-slate-800">4. Máy chủ Đồng bộ tự động &amp; VPN EVNCPC</div>
+          <div class="text-slate-600 mt-0.5">Host: <b>${hb.host || 'Chưa rõ'}</b> • VPN: <b>${hb.vpn_online ? 'Online' : 'Offline'}</b> • Nhịp cuối: <b>${hb.updated_at || '—'}</b>${hb.last_error ? ` • <span class="text-rose-700 font-bold">${hb.last_error}</span>` : ''}</div>
+        </div>
+      </div>
+      <div>
+        <div class="font-bold text-slate-800 mb-1">📌 Danh sách trạm có cột 0.4kV nhưng CHƯA có đo đếm công tơ KH (${list.length} trạm):</div>
+        <div class="max-h-40 overflow-y-auto space-y-1">
+          ${list.length ? list.map(x => `<div class="px-2.5 py-1.5 rounded bg-rose-50 border border-rose-200 flex justify-between"><b>${x.ten_tba}</b><span class="font-mono text-slate-600">${x.ma_diem_do}</span></div>`).join('') : '<div class="text-emerald-700 font-semibold">✅ Không có trạm nào bị thiếu đo đếm công tơ KH.</div>'}
+        </div>
       </div>
       <div class="flex justify-end gap-2 pt-2 border-t">
         <button type="button" onclick="document.getElementById('whMissingLvModal')?.remove(); triggerCloudCatchupSync();" class="px-3.5 py-1.5 rounded-lg bg-[#F58220] text-white font-bold cursor-pointer">🔄 Đồng bộ Bù Ngay</button>
