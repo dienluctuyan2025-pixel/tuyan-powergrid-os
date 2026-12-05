@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
@@ -37,6 +38,8 @@ from app.db.firebase_sync import fb_get_json, fb_is_enabled, fb_put_json, fb_put
 from app.services.ttht_sync import interactive_ttht_login, sync_ttht_grid
 
 COMPANION_PORT = 18120
+CLOUD_BASE_URL = os.getenv("CLOUD_BASE_URL", "https://tuyan-powergrid-os.vercel.app").rstrip("/")
+ADMIN_PIN = os.getenv("ADMIN_PIN", "811912").strip()
 _JOB_LOCK = threading.Lock()
 _JOB_STATE: Dict[str, Any] = {
     "running": False,
@@ -48,6 +51,36 @@ _JOB_STATE: Dict[str, Any] = {
 
 def _now_str() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _cloud_api_get(path: str) -> Any:
+    try:
+        req = urllib.request.Request(f"{CLOUD_BASE_URL}{path}", method="GET")
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def _cloud_api_post(path: str, payload: Dict[str, Any]) -> bool:
+    try:
+        req = urllib.request.Request(
+            f"{CLOUD_BASE_URL}{path}",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Admin-Pin": ADMIN_PIN},
+            method="POST",
+        )
+        urllib.request.urlopen(req, timeout=10.0).read()
+        return True
+    except Exception:
+        return False
+
+
+def _push_job_state(fb_job: Dict[str, Any]) -> None:
+    if fb_is_enabled():
+        fb_put_json("sync_queue/latest", fb_job)
+    else:
+        _cloud_api_post("/api/cloud/worker-job", fb_job)
 
 
 def _push_db_to_vercel_release() -> None:
@@ -73,7 +106,7 @@ def _execute_sync(mode: str, fb_job: Dict[str, Any] | None = None) -> None:
         _JOB_STATE.update({"running": True, "status": "running", "message": f"Đang chạy đồng bộ ({mode.upper()})...", "updated_at": _now_str()})
         if fb_job:
             fb_job.update({"status": "running", "message": f"Máy {socket.gethostname()} đang kéo dữ liệu ({mode.upper()})...", "updated_at": _now_str()})
-            fb_put_json("sync_queue/latest", fb_job)
+            _push_job_state(fb_job)
 
         init_db()
         msgs = []
@@ -95,13 +128,13 @@ def _execute_sync(mode: str, fb_job: Dict[str, Any] | None = None) -> None:
         _JOB_STATE.update({"running": False, "status": "done", "message": done_msg, "updated_at": _now_str()})
         if fb_job:
             fb_job.update({"status": "done", "message": done_msg, "updated_at": _now_str()})
-            fb_put_json("sync_queue/latest", fb_job)
+            _push_job_state(fb_job)
     except Exception as exc:
         err_msg = f"Lỗi đồng bộ trên {socket.gethostname()}: {exc}"
         _JOB_STATE.update({"running": False, "status": "error", "message": err_msg, "updated_at": _now_str()})
         if fb_job:
             fb_job.update({"status": "error", "message": err_msg, "updated_at": _now_str()})
-            fb_put_json("sync_queue/latest", fb_job)
+            _push_job_state(fb_job)
     finally:
         _JOB_LOCK.release()
 
@@ -110,19 +143,26 @@ def _relay_poller_loop() -> None:
     last_hb = 0.0
     while True:
         try:
+            now_ts = time.time()
+            hb_payload = {
+                "host": socket.gethostname(),
+                "online": True,
+                "updated_at": _now_str(),
+            }
             if fb_is_enabled():
-                now_ts = time.time()
                 if now_ts - last_hb >= 30.0:
-                    fb_put_json("sync_queue/worker_heartbeat", {
-                        "host": socket.gethostname(),
-                        "online": True,
-                        "updated_at": _now_str(),
-                    })
+                    fb_put_json("sync_queue/worker_heartbeat", hb_payload)
                     last_hb = now_ts
                 job = fb_get_json("sync_queue/latest")
-                if isinstance(job, dict) and job.get("status") == "pending" and not _JOB_STATE["running"]:
-                    mode = str(job.get("mode") or "all").lower()
-                    threading.Thread(target=_execute_sync, args=(mode, dict(job)), daemon=True).start()
+            else:
+                if now_ts - last_hb >= 30.0:
+                    if _cloud_api_post("/api/cloud/worker-heartbeat", hb_payload):
+                        last_hb = now_ts
+                st = _cloud_api_get("/api/cloud/sync-status") or {}
+                job = st.get("job")
+            if isinstance(job, dict) and job.get("status") == "pending" and not _JOB_STATE["running"]:
+                mode = str(job.get("mode") or "all").lower()
+                threading.Thread(target=_execute_sync, args=(mode, dict(job)), daemon=True).start()
         except Exception:
             pass
         time.sleep(10)
@@ -174,11 +214,16 @@ class CompanionHandler(BaseHTTPRequestHandler):
                 try:
                     c_row = conn.execute("SELECT value_json FROM app_settings WHERE key='ttht_cookie'").fetchone()
                     u_row = conn.execute("SELECT value_json FROM app_settings WHERE key='ttht_user_info'").fetchone()
-                    fb_put_record("ttht_session", "current", {
-                        "ttht_cookie": c_row[0] if c_row else "",
-                        "ttht_user_info": u_row[0] if u_row else "{}",
-                        "updated_at": _now_str(),
-                    })
+                    c_val = c_row[0] if c_row else ""
+                    u_val = u_row[0] if u_row else "{}"
+                    if fb_is_enabled():
+                        fb_put_record("ttht_session", "current", {
+                            "ttht_cookie": c_val,
+                            "ttht_user_info": u_val,
+                            "updated_at": _now_str(),
+                        })
+                    elif c_val:
+                        _cloud_api_post("/api/ttht/cookie", {"cookie": c_val})
                 finally:
                     conn.close()
                 self._send_json(200, res)
