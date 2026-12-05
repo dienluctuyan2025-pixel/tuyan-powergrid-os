@@ -17,10 +17,7 @@ if not defined PYW_PATH (
 )
 
 set "AGENT_PY=%~dp0companion_agent.py"
-schtasks /create /tn "PowerGridOS_Companion" /tr "\"%PYW_PATH%\" \"%AGENT_PY%\"" /sc ONLOGON /rl HIGHEST /f >nul 2>&1
-if errorlevel 1 (
-    schtasks /create /tn "PowerGridOS_Companion" /tr "\"%PYW_PATH%\" \"%AGENT_PY%\"" /sc ONLOGON /f >nul 2>&1
-)
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "PowerGridOS_Companion" /t REG_SZ /d "\"%PYW_PATH%\" \"%AGENT_PY%\"" /f >nul 2>&1
 
 start "" "%PYW_PATH%" "%AGENT_PY%"
 echo [OK] Da cai dat PowerGridOS_Companion tu dong chay khi mo may
