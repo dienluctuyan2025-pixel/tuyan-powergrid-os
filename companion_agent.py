@@ -123,7 +123,26 @@ def _execute_sync(mode: str, fb_job: Dict[str, Any] | None = None) -> None:
             from app.main import _run_pipeline_bg, compute_smart_quick_range
             s_dt, e_dt = compute_smart_quick_range(90)
             _run_pipeline_bg(s_dt, e_dt, None, True)
-            msgs.append(f"Doxa2: {s_dt}→{e_dt}")
+            msgs.append(f"Doxa2 TBA: {s_dt}→{e_dt}")
+
+        if mode in ("doxa2", "all", "lv_doxa2"):
+            _JOB_STATE.update({"message": "Đang kéo đo đếm công tơ KH 0.4kV từ Doxa2...", "updated_at": _now_str()})
+            from app.services.lv_doxa_loader import sync_all_lv_doxa2_customers
+
+            def _lv_prog(done: int, total: int, ok_c: int, fail_c: int) -> None:
+                pmsg = f"Đang kéo công tơ KH 0.4kV: {done}/{total} trạm (OK {ok_c}, lỗi {fail_c})..."
+                _JOB_STATE.update({"message": pmsg, "updated_at": _now_str()})
+                if fb_job:
+                    fb_job.update({"status": "running", "message": pmsg, "updated_at": _now_str()})
+                    _push_job_state(fb_job)
+
+            stale_h = 3.5 if mode == "all" else 0.0
+            lv_res = sync_all_lv_doxa2_customers(madviqly="PC08EE", max_workers=6, only_stale_hours=stale_h, progress_cb=_lv_prog)
+            msgs.append(f"KH 0.4kV: {lv_res.get('synced', 0)}/{lv_res.get('attempted', 0)} trạm (lỗi {lv_res.get('failed_count', 0)})")
+            if lv_res.get("failed_count", 0) > 0:
+                _JOB_STATE["last_error"] = f"{lv_res['failed_count']} trạm KH 0.4kV lỗi Doxa2"
+            else:
+                _JOB_STATE["last_error"] = ""
 
         _JOB_STATE.update({"message": "Đang nén & đẩy CSDL mới lên Cloud Vercel...", "updated_at": _now_str()})
         _push_db_to_vercel_release()
@@ -134,7 +153,7 @@ def _execute_sync(mode: str, fb_job: Dict[str, Any] | None = None) -> None:
             _push_job_state(fb_job)
     except Exception as exc:
         err_msg = f"Lỗi đồng bộ trên {socket.gethostname()}: {exc}"
-        _JOB_STATE.update({"running": False, "status": "error", "message": err_msg, "updated_at": _now_str()})
+        _JOB_STATE.update({"running": False, "status": "error", "message": err_msg, "last_error": str(exc)[:200], "updated_at": _now_str()})
         if fb_job:
             fb_job.update({"status": "error", "message": err_msg, "updated_at": _now_str()})
             _push_job_state(fb_job)
@@ -142,14 +161,94 @@ def _execute_sync(mode: str, fb_job: Dict[str, Any] | None = None) -> None:
         _JOB_LOCK.release()
 
 
+def _check_vpn_online() -> bool:
+    try:
+        with socket.create_connection(("doxa2.cpc.vn", 443), timeout=2.5):
+            return True
+    except Exception:
+        return False
+
+
+def _get_db_freshness() -> Dict[str, Any]:
+    from datetime import datetime
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    info: Dict[str, Any] = {
+        "doxa2_last_date": "",
+        "lv_pole_tbas": 0,
+        "lv_doxa_tbas": 0,
+        "lv_doxa_last_at": "",
+        "needs_auto_sync": False,
+    }
+    try:
+        from app.db.database import get_conn
+        conn = get_conn()
+        try:
+            r1 = conn.execute("SELECT MAX(stat_date) FROM tba_daily_stats").fetchone()
+            info["doxa2_last_date"] = str(r1[0] or "") if r1 else ""
+            r2 = conn.execute("SELECT COUNT(DISTINCT ma_diem_do) FROM ttht_lv_poles").fetchone()
+            info["lv_pole_tbas"] = int(r2[0] or 0) if r2 else 0
+            r3 = conn.execute("SELECT COUNT(DISTINCT ma_diem_do), MAX(updated_at) FROM lv_customer_loads WHERE is_actual=1").fetchone()
+            info["lv_doxa_tbas"] = int(r3[0] or 0) if r3 else 0
+            info["lv_doxa_last_at"] = str(r3[1] or "") if r3 else ""
+        finally:
+            conn.close()
+    except Exception:
+        return info
+
+    stale = False
+    if info["doxa2_last_date"] and info["doxa2_last_date"] < today_str:
+        stale = True
+    if info["lv_pole_tbas"] > 0 and info["lv_doxa_tbas"] < info["lv_pole_tbas"]:
+        stale = True
+    if info["lv_doxa_last_at"]:
+        try:
+            dt_lv = datetime.strptime(info["lv_doxa_last_at"][:19], "%Y-%m-%dT%H:%M:%S")
+            if (datetime.now() - dt_lv).total_seconds() >= 4.0 * 3600.0:
+                stale = True
+        except Exception:
+            stale = True
+    else:
+        stale = True
+    info["needs_auto_sync"] = stale
+    return info
+
+
 def _relay_poller_loop() -> None:
     last_hb = 0.0
+    last_vpn_chk = 0.0
+    last_auto_trigger = 0.0
+    vpn_ok = False
+    fresh: Dict[str, Any] = {}
     while True:
         try:
             now_ts = time.time()
+            if now_ts - last_vpn_chk >= 180.0 or last_vpn_chk == 0.0:
+                vpn_ok = _check_vpn_online()
+                fresh = _get_db_freshness()
+                last_vpn_chk = now_ts
+
+                # Auto-Watchdog: whenever VPN is online & data is stale (>4h or behind today), sync automatically
+                if vpn_ok and fresh.get("needs_auto_sync") and not _JOB_STATE["running"] and (now_ts - last_auto_trigger >= 1800.0):
+                    last_auto_trigger = now_ts
+                    auto_job = {
+                        "status": "running",
+                        "mode": "all",
+                        "worker_host": socket.gethostname(),
+                        "message": f"Watchdog ({socket.gethostname()}): Phát hiện VPN online & dữ liệu cũ — tự động đồng bộ bù...",
+                        "updated_at": _now_str(),
+                    }
+                    _push_job_state(auto_job)
+                    threading.Thread(target=_execute_sync, args=("all", auto_job), daemon=True).start()
+
             hb_payload = {
                 "host": socket.gethostname(),
                 "online": True,
+                "vpn_online": vpn_ok,
+                "doxa2_last_date": fresh.get("doxa2_last_date", ""),
+                "lv_pole_tbas": fresh.get("lv_pole_tbas", 0),
+                "lv_doxa_tbas": fresh.get("lv_doxa_tbas", 0),
+                "lv_doxa_last_at": fresh.get("lv_doxa_last_at", ""),
+                "last_error": _JOB_STATE.get("last_error", ""),
                 "updated_at": _now_str(),
             }
             if fb_is_enabled():
