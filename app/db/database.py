@@ -567,11 +567,31 @@ def init_db() -> None:
     ]:
         if col_name not in daily_cols:
             cur.execute(f"ALTER TABLE tba_daily_stats ADD COLUMN {col_name} {col_def}")
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS lv_topology_overrides (
+            ma_diem_do TEXT PRIMARY KEY,
+            override_json TEXT DEFAULT '{}',
+            note TEXT DEFAULT '',
+            updated_at TEXT DEFAULT ''
+        )
+        """
+    )
     conn.commit()
 
     # Ensure multi-unit / standard transformer ratings exist in master_idm_mba
     for s_val, i_val in [(200.0, 288.7), (315.0, 454.7), (500.0, 721.7), (1120.0, 1616.6)]:
         cur.execute("INSERT OR IGNORE INTO master_idm_mba (sdm, idm) VALUES (?, ?)", (s_val, i_val))
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS lv_topology_overrides (
+            ma_diem_do TEXT PRIMARY KEY,
+            override_json TEXT DEFAULT '{}',
+            note TEXT DEFAULT '',
+            updated_at TEXT DEFAULT ''
+        )
+        """
+    )
     conn.commit()
 
     need_seed = (
@@ -601,7 +621,17 @@ def seed_asset_history_if_empty() -> None:
             """,
             [(r["ma_diem_do"], r["ten_tba"], r["ma_phu"], r["xt"], r["tai_san"], r["sdm"], now) for r in rows],
         )
-        conn.commit()
+        cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS lv_topology_overrides (
+            ma_diem_do TEXT PRIMARY KEY,
+            override_json TEXT DEFAULT '{}',
+            note TEXT DEFAULT '',
+            updated_at TEXT DEFAULT ''
+        )
+        """
+    )
+    conn.commit()
     conn.close()
 
 
@@ -796,6 +826,16 @@ def refresh_master_from_source(prefer_gsheet: bool = True) -> dict:
             cur.executemany("INSERT OR IGNORE INTO master_xt_cspk (stt, xt, ma_diem_do) VALUES (?, ?, ?)", xt_rows)
 
     wb.close()
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS lv_topology_overrides (
+            ma_diem_do TEXT PRIMARY KEY,
+            override_json TEXT DEFAULT '{}',
+            note TEXT DEFAULT '',
+            updated_at TEXT DEFAULT ''
+        )
+        """
+    )
     conn.commit()
     conn.close()
     return {"source": source_name, "tba": len(tba_rows), "xt": len(xt_rows)}
