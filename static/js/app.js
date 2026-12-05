@@ -2078,9 +2078,10 @@ async function _checkTthtExpiryBanner() {
     const health = (rHealth && rHealth.ok) ? await rHealth.json() : {};
     const isCloud = Boolean(health.cloud_mode);
     if (isCloud) {
-      document.getElementById('quickSyncBtn')?.classList.add('hidden');
-      document.getElementById('syncBtn')?.classList.add('hidden');
-      document.getElementById('tthtExpiryAlertBtn')?.classList.add('hidden');
+      ['quickSyncBtn', 'syncBtn', 'tthtExpiryAlertBtn'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) { el.classList.add('hidden'); el.style.display = 'none'; }
+      });
       document.getElementById('cloudModeBadge')?.classList.remove('hidden');
     }
     const st = (rTtht && rTtht.ok) ? await rTtht.json() : { has_cookie: false, expired: true };
