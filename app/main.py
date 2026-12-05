@@ -122,6 +122,7 @@ _READONLY_POST_ALLOW = {
     "/api/investment/evaluate",
     "/api/investment/export-excel",
     "/api/investment/export-docx",
+    "/api/mv/export-excel",
 }
 
 
@@ -1607,6 +1608,59 @@ def api_upsert_remediation(body: RemediationUpsertRequest):
         return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
 @app.delete("/api/remediations/{ma_diem_do}/{issue_category}")
 def api_delete_remediation(ma_diem_do: str, issue_category: str):
     from app.services.remediation_service import delete_remediation
@@ -1952,6 +2006,59 @@ def api_capacity_simulate(body: CapacitySimulateRequest):
         return simulate_manual_swap(body.start_date, body.end_date, body.code_a, body.code_b, body.new_sdm_a, body.growth_pct, scope=body.scope)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
 @app.put("/api/capacity/spare-mba")
 def api_upsert_spare_mba(body: SpareMbaRequest):
     from app.services.capacity_planner import _CAP_MEM_CACHE
@@ -2066,6 +2173,59 @@ def api_capacity_confirm_execution(body: ConfirmExecutionRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
 class MbaOperationLogRequest(BaseModel):
     event_date: str
     event_type: str = "khac"
@@ -2161,6 +2321,59 @@ def api_mba_lifecycle_upsert_specs(ma_diem_do: str, body: MbaAssetSpecsRequest):
         return upsert_mba_asset_specs(ma_diem_do, body.model_dump())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
 @app.post("/api/mba/lifecycle/{ma_diem_do}/logs")
 def api_mba_lifecycle_add_log(ma_diem_do: str, body: MbaOperationLogRequest):
     from app.services.mba_lifecycle import add_mba_operation_log
@@ -2187,6 +2400,59 @@ def api_mba_lifecycle_add_log(ma_diem_do: str, body: MbaOperationLogRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
 @app.delete("/api/mba/lifecycle/logs/{log_id}")
 def api_mba_lifecycle_delete_log(log_id: int):
     from app.services.mba_lifecycle import delete_mba_operation_log
@@ -2307,6 +2573,59 @@ def api_capacity_lv_sync_doxa2(
         raise HTTPException(status_code=401, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
 @app.post("/api/capacity/lv-sync/{ma_diem_do}")
 def api_capacity_lv_sync(ma_diem_do: str, madviqly: str = Query("PC08EE")):
     from app.services.lv_transfer import sync_lv_topology_for_station
@@ -2317,6 +2636,59 @@ def api_capacity_lv_sync(ma_diem_do: str, madviqly: str = Query("PC08EE")):
         raise HTTPException(status_code=401, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
 @app.post("/api/capacity/lv-transfer-plan")
 def api_capacity_lv_transfer_plan(body: LvTransferRequest):
     from app.services.lv_transfer import analyze_lv_transfer
@@ -2335,6 +2707,59 @@ def api_capacity_lv_transfer_plan(body: LvTransferRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
 
 
 class LvScenarioDetailRequest(BaseModel):
@@ -2372,6 +2797,59 @@ def api_capacity_lv_scenario_detail(body: LvScenarioDetailRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
 
 
 _INV_SCREEN_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
@@ -2433,6 +2911,59 @@ def api_investment_evaluate(body: LvInvestmentEvalRequest):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
+
+
 @app.post("/api/investment/export-excel")
 def api_investment_export_excel():
     import io
@@ -2492,6 +3023,59 @@ def api_investment_export_docx(body: LvInvestmentEvalRequest):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
+
+
 @app.post("/api/capacity/lv-export-docx")
 def api_capacity_lv_export_docx(body: LvScenarioDetailRequest):
     from fastapi.responses import Response
@@ -2522,6 +3106,59 @@ def api_capacity_lv_export_docx(body: LvScenarioDetailRequest):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
+
+
 class TthtBindStationRequest(BaseModel):
     ttht_ma_tram: str
     ma_diem_do: str
@@ -2535,6 +3172,59 @@ def api_capacity_ttht_bind_station(body: TthtBindStationRequest):
         return bind_ttht_station_mapping(body.ttht_ma_tram, body.ma_diem_do, body.note)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
 
 
 @app.post("/api/capacity/ttht-auto-match")
@@ -2672,6 +3362,59 @@ def api_capacity_lv_span_wire(body: LvSpanWireRequest):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
+
+
 class LvSpanWireBatchRequest(BaseModel):
     ma_diem_do: str
     spans: List[Dict[str, str]] = []
@@ -2694,6 +3437,59 @@ def api_capacity_lv_span_wire_batch(body: LvSpanWireBatchRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/mv/screen")
+def api_mv_screen():
+    from app.services.mv_investment_planner import load_mv_snapshot
+    snap = load_mv_snapshot()
+    return {
+        "v19_summary": snap.get("v19_summary"),
+        "lv_gap_analysis": snap.get("lv_gap_analysis"),
+        "mv_screening": snap.get("mv_screening"),
+    }
+
+
+@app.get("/api/mv/feeder/{xt}")
+def api_mv_feeder_detail(xt: str):
+    from app.services.mv_investment_planner import get_mv_feeder_detail
+    try:
+        return get_mv_feeder_detail(xt)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/mv/export-excel")
+def api_mv_export_excel():
+    import io
+    import openpyxl
+    from fastapi.responses import StreamingResponse
+    from app.services.mv_investment_planner import load_mv_snapshot
+
+    snap = load_mv_snapshot()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PowerFlow_10_XT_22kV"
+    ws.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "Q đỉnh (kVAr)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ (kW)", "Số đoạn dây nhỏ"])
+    for f in (snap.get("mv_screening") or {}).get("feeders") or []:
+        ws.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["q_peak_kvar"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"]])
+
+    ws2 = wb.create_sheet("DeXuat_BoSung_04kV_Thieu_v19")
+    ws2.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+    lv_gap = snap.get("lv_gap_analysis") or {}
+    for s in (lv_gap.get("missing_urgent_top15") or []):
+        ws2.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+    for s in (lv_gap.get("missing_plan_top15") or []):
+        ws2.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="QuyHoach_22kV_Va_KhoangTrong_DTXD2028.xlsx"'},
+    )
 
 
 @app.post("/api/capacity/lv-import-bm2")
