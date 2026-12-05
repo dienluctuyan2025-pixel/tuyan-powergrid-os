@@ -1478,12 +1478,19 @@ def warehouse_coverage():
     conn = get_conn()
     lv_doxa_last_at = None
     lv_missing_tbas = []
+    lv_cust_total = 0
+    lv_cust_actual = 0
     try:
         gis_cnt = conn.execute("SELECT COUNT(*) FROM ttht_tba_gis").fetchone()[0]
         pole_tbas = conn.execute("SELECT COUNT(DISTINCT ma_diem_do) FROM ttht_lv_poles").fetchone()[0]
-        row_dx = conn.execute("SELECT COUNT(DISTINCT ma_diem_do), MAX(updated_at) FROM lv_customer_loads WHERE is_actual=1").fetchone()
+        row_dx = conn.execute("SELECT COUNT(DISTINCT ma_diem_do), MAX(updated_at), COUNT(*) FROM lv_customer_loads WHERE is_actual=1").fetchone()
         doxa_tbas = row_dx[0] if row_dx else 0
         lv_doxa_last_at = row_dx[1] if row_dx else None
+        lv_cust_actual = int(row_dx[2] or 0) if row_dx else 0
+        try:
+            lv_cust_total = int(conn.execute("SELECT COUNT(*) FROM ttht_lv_customers").fetchone()[0] or 0)
+        except Exception:
+            lv_cust_total = lv_cust_actual
         if pole_tbas > doxa_tbas:
             miss_rows = conn.execute(
                 """
@@ -1516,6 +1523,8 @@ def warehouse_coverage():
         "lv_pole_tbas": int(pole_tbas or 0),
         "lv_doxa_tbas": int(doxa_tbas or 0),
         "lv_doxa_last_at": lv_doxa_last_at,
+        "lv_cust_total": lv_cust_total,
+        "lv_cust_actual": lv_cust_actual,
         "lv_missing_tbas": lv_missing_tbas,
         "worker_heartbeat": hb,
     })
