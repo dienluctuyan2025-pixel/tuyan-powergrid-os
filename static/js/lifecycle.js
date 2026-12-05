@@ -743,6 +743,21 @@ async function commitSelectedSheetNotes() {
   }
 }
 
+const _COMPANION_URL = 'http://127.0.0.1:18120';
+
+async function _probeCompanionBridge() {
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), 500);
+  try {
+    const res = await fetch(`${_COMPANION_URL}/ping`, { signal: ctrl.signal });
+    clearTimeout(tid);
+    if (res.ok) return await res.json();
+  } catch (_) {
+    clearTimeout(tid);
+  }
+  return null;
+}
+
 async function openTthtSyncModal() {
   _ensureLifecycleModal();
   document.getElementById('lcModalBtnEmergency')?.classList.add('hidden');
@@ -751,16 +766,18 @@ async function openTthtSyncModal() {
   const title = document.getElementById('lcModalTitle');
   const sub = document.getElementById('lcModalSub');
   const body = document.getElementById('lcModalBody');
-  if (title) title.textContent = '🛰️ Kết nối & Đồng bộ Tự động Lưới GIS (ttht.cpc.vn)';
-  if (sub) sub.textContent = 'Tự động lấy Tọa độ GPS, Đường dây/Nhánh rẽ, Số cột và Thiết bị Trung thế cho toàn bộ 10 Xuất tuyến PC08EE.';
-  if (body) body.innerHTML = '<div class="p-8 text-center text-slate-500">⏳ Đang kiểm tra trạng thái kết nối TTHT...</div>';
+  if (title) title.textContent = '🛰️ Kết nối & Đồng bộ Tự động Lưới GIS (ttht.cpc.vn) & Doxa2';
+  if (sub) sub.textContent = 'Tự động đăng nhập 2FA, đồng bộ Doxa2 + TTHT đa máy (Local Companion Bridge hoặc Cloud Relay về Máy chính).';
+  if (body) body.innerHTML = '<div class="p-8 text-center text-slate-500">⏳ Đang kiểm tra kết nối TTHT, Companion Bridge &amp; Cloud Relay...</div>';
   modal.classList.remove('hidden');
 
-  let st = { has_cookie: false, expired: true, user: {}, last_sync: '', gis_count: 0, line_count: 0 };
-  try {
-    const res = await fetch('/api/ttht/status');
-    if (res.ok) st = await res.json();
-  } catch (_) {}
+  const [stRes, compInfo, cloudRes] = await Promise.all([
+    fetch('/api/ttht/status').then(r => r.ok ? r.json() : null).catch(() => null),
+    _probeCompanionBridge(),
+    fetch('/api/cloud/sync-status').then(r => r.ok ? r.json() : null).catch(() => null),
+  ]);
+  const st = stRes || { has_cookie: false, expired: true, user: {}, last_sync: '', gis_count: 0, line_count: 0 };
+  window._tthtCompanionOk = Boolean(compInfo?.ok);
 
   const statusBadge = st.has_cookie && !st.expired
     ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">🟢 Đang kết nối (${_lcEsc(st.user?.username || 'TTHT')} • ${_lcEsc(st.user?.madviqly || 'PC08EE')})</span>`
@@ -768,14 +785,39 @@ async function openTthtSyncModal() {
 
   const isConnected = Boolean(st.has_cookie && !st.expired);
   const isCloudHost = !['localhost', '127.0.0.1'].includes(window.location.hostname);
-  const autoLoginBox = isCloudHost
-    ? `<div class="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-900">
-        <b>☁️ Đang chạy trên Cloud Vercel:</b> Máy chủ đám mây không có màn hình Chrome và không nằm trong VPN nội bộ EVNCPC. Để gia hạn TTHT, bạn hãy mở <b>ttht.cpc.vn</b> trên trình duyệt máy bạn (có VPN) → F12 → Network → copy <code>Cookie:</code> dán vào ô bên dưới, hoặc chạy <code>dong_bo_len_vercel.bat</code> tại máy chính.
-      </div>`
-    : `<div class="flex flex-wrap items-center justify-between gap-2 bg-emerald-50/70 border border-emerald-200 rounded-lg p-2.5 text-[11px] text-slate-700">
-        <div>Mở cửa sổ Chrome tại máy chủ để đăng nhập 2FA <b>ttht.cpc.vn</b> và tự động lưu Cookie:</div>
-        <button id="tthtAutoLoginBtn" type="button" onclick="autoLoginTthtAction()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer whitespace-nowrap" data-tip="Thực hiện thao tác: 🔐 Mở cửa sổ đăng nhập TTHT.">🔐 Mở cửa sổ đăng nhập TTHT</button>
-      </div>`;
+  const hb = cloudRes?.worker_heartbeat || {};
+  const lastJob = cloudRes?.job || {};
+
+  let bridgeBanner = '';
+  if (compInfo?.ok || !isCloudHost) {
+    const modeTag = compInfo?.ok
+      ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">🟢 Companion Bridge Sẵn sàng (${_lcEsc(compInfo.host || 'Local')})</span>`
+      : `<span class="px-2 py-0.5 rounded-full bg-blue-100 text-[#164397] font-bold">🟢 Đang chạy Local Server</span>`;
+    bridgeBanner = `<div class="bg-emerald-50/80 border border-emerald-200 rounded-xl p-3 space-y-2 text-[11px]">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>${modeTag} — Có thể bật Chrome 2FA và đồng bộ trực tiếp ngay trên máy này.</div>
+        <button id="tthtAutoLoginBtn" type="button" onclick="autoLoginTthtAction()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer whitespace-nowrap">🔐 Mở cửa sổ đăng nhập 2FA TTHT</button>
+      </div>
+      <div id="tthtCompanionJobBox" class="text-[11px] text-slate-600 hidden"></div>
+    </div>`;
+  } else {
+    const workerTag = hb.online
+      ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">🟢 Máy chính (${_lcEsc(hb.host || 'PC')}) đang Online • ${_lcEsc(hb.updated_at || '')}</span>`
+      : `<span class="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold">⚪ Chưa thấy Máy chính báo Online</span>`;
+    bridgeBanner = `<div class="bg-blue-50/80 border border-blue-200 rounded-xl p-3 space-y-2 text-[11px] text-slate-700">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="space-y-1">
+          <div><b>📡 Chế độ Đồng bộ Từ xa (Cloud Relay):</b> ${workerTag}</div>
+          <div class="text-slate-600">Từ bất kỳ máy tính/điện thoại nào, bạn có thể gửi lệnh để Máy chính có VPN tự kéo Doxa2 &amp; TTHT và đẩy lên Cloud.</div>
+        </div>
+        <button id="tthtRemoteSyncBtn" type="button" onclick="requestRemoteCloudSync('all')" class="px-3.5 py-2 rounded-lg bg-[#164397] hover:bg-[#103478] text-white font-bold cursor-pointer whitespace-nowrap">📡 Đồng bộ Doxa2 + TTHT Từ xa</button>
+      </div>
+      <div id="tthtRemoteJobBox" class="rounded bg-white border border-blue-200 px-2.5 py-1.5 text-[11px] ${lastJob?.status ? '' : 'hidden'}">
+        <b>Trạng thái lệnh gần nhất:</b> [${_lcEsc(lastJob?.status || '')}] ${_lcEsc(lastJob?.message || '')} (${_lcEsc(lastJob?.updated_at || '')})
+      </div>
+      <div class="text-[10px] text-slate-500">Mẹo: Nếu máy hiện tại có VPN EVNCPC, chỉ cần chạy 1 lần file <code>cai_dat_companion.bat</code> để đăng nhập 2FA TTHT trực tiếp ngay trên trình duyệt này.</div>
+    </div>`;
+  }
 
   body.innerHTML = `
     <div class="space-y-3">
@@ -783,22 +825,22 @@ async function openTthtSyncModal() {
         <div class="space-y-1">
           <div class="flex items-center gap-2">
             <span>Trạng thái phiên TTHT: ${statusBadge}</span>
-            ${isConnected ? `<button type="button" onclick="document.getElementById('tthtAdminAuthBox')?.classList.toggle('hidden')" class="text-[10px] text-slate-400 hover:text-slate-600 underline cursor-pointer" data-tip="Thực hiện thao tác: Đổi phiên.">Đổi phiên</button>` : ''}
+            ${isConnected ? `<button type="button" onclick="document.getElementById('tthtAdminAuthBox')?.classList.toggle('hidden')" class="text-[10px] text-slate-400 hover:text-slate-600 underline cursor-pointer">Đổi phiên</button>` : ''}
           </div>
           <div class="text-[11px] text-slate-600">Đã đồng bộ trong kho: <b>${st.gis_count}</b> trạm có tọa độ GPS • <b>${st.line_count}</b> đường dây/nhánh rẽ${st.last_sync ? ` • Lần cuối: <b>${_lcEsc(st.last_sync)}</b>` : ''}</div>
         </div>
-        <button id="tthtRunSyncBtn" type="button" onclick="runTthtGridSync()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer" data-tip="Thực hiện thao tác: 🔄 Đồng bộ Toàn lưới PC08EE ngay.">🔄 Đồng bộ Toàn lưới PC08EE ngay</button>
+        <div class="flex flex-wrap items-center gap-2">
+          ${(compInfo?.ok || !isCloudHost) ? `<button id="tthtRunSyncBtn" type="button" onclick="runTthtGridSync('ttht')" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer">🔄 Đồng bộ TTHT</button><button id="tthtRunAllBtn" type="button" onclick="runTthtGridSync('all')" class="px-3.5 py-2 rounded-lg bg-[#164397] hover:bg-[#103478] text-white font-bold cursor-pointer">⚡ Đồng bộ Doxa2 + TTHT → Cloud</button>` : ''}
+        </div>
       </div>
 
-      <div id="tthtAdminAuthBox" class="${isConnected ? 'hidden' : ''} border border-slate-200 rounded-xl bg-white p-3.5 space-y-3">
-        <div class="text-xs font-bold text-slate-700">⚙️ Gia hạn phiên đăng nhập TTHT (Quản trị viên)</div>
-        ${autoLoginBox}
-        <div class="space-y-1.5 text-[11px] text-slate-700">
-          <div class="font-semibold text-[#164397]">Hoặc dán chuỗi Cookie (từ F12 → Network → Request Headers → <code>Cookie:</code>):</div>
-          <textarea id="tthtCookieInput" rows="2" placeholder="Dán chuỗi Cookie (_cpc=...; ttht_keycookies=...) vào đây..." class="w-full p-2 rounded-lg border border-slate-300 bg-white font-mono text-[11px]"></textarea>
-          <div class="flex items-center justify-end">
-            <button id="tthtSaveCookieBtn" type="button" onclick="saveTthtCookieAction()" class="px-3.5 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103478] text-white font-bold cursor-pointer" data-tip="Thực hiện thao tác: 🔑 Lưu &amp;amp; Kiểm tra Cookie.">🔑 Lưu &amp; Kiểm tra Cookie</button>
-          </div>
+      ${bridgeBanner}
+
+      <div id="tthtAdminAuthBox" class="${isConnected ? 'hidden' : ''} border border-slate-200 rounded-xl bg-white p-3.5 space-y-2 text-[11px] text-slate-700">
+        <div class="font-semibold text-[#164397]">Hoặc dán nhanh chuỗi Cookie TTHT (từ F12 → Network → <code>Cookie:</code>):</div>
+        <textarea id="tthtCookieInput" rows="2" placeholder="Dán chuỗi Cookie (_cpc=...; ttht_keycookies=...) vào đây..." class="w-full p-2 rounded-lg border border-slate-300 bg-white font-mono text-[11px]"></textarea>
+        <div class="flex items-center justify-end">
+          <button id="tthtSaveCookieBtn" type="button" onclick="saveTthtCookieAction()" class="px-3.5 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103478] text-white font-bold cursor-pointer">🔑 Lưu &amp; Kiểm tra Cookie</button>
         </div>
       </div>
     </div>`;
@@ -806,17 +848,53 @@ async function openTthtSyncModal() {
 
 async function autoLoginTthtAction() {
   const btn = document.getElementById('tthtAutoLoginBtn');
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang mở cửa sổ ttht.cpc.vn... (hãy đăng nhập xong trên cửa sổ đó)'; }
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang mở cửa sổ ttht.cpc.vn... (hãy đăng nhập xong)'; }
   try {
-    const res = await fetch('/api/ttht/auto-login', { method: 'POST' });
+    const endpoint = window._tthtCompanionOk ? `${_COMPANION_URL}/ttht/auto-login` : '/api/ttht/auto-login';
+    const res = await fetch(endpoint, { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Đăng nhập TTHT thất bại');
-    alert(`✅ Đã tự động bắt Cookie TTHT thành công (${data.user?.username || ''} - ${data.feeder_count} xuất tuyến)! Bây giờ bạn có thể bấm "Đồng bộ Toàn lưới PC08EE ngay".`);
+    alert(`✅ Đã tự động bắt & đồng bộ Cookie TTHT lên Cloud thành công (${data.user?.username || ''} - ${data.feeder_count} xuất tuyến)!`);
     openTthtSyncModal();
   } catch (err) {
     alert('❌ ' + (err.message || err));
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '🔐 Đăng nhập TTHT (Tự bắt Cookie)'; }
+    if (btn) { btn.disabled = false; btn.textContent = '🔐 Mở cửa sổ đăng nhập 2FA TTHT'; }
+  }
+}
+
+async function requestRemoteCloudSync(mode = 'all') {
+  const btn = document.getElementById('tthtRemoteSyncBtn');
+  const box = document.getElementById('tthtRemoteJobBox');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang gửi lệnh về Máy chính...'; }
+  try {
+    const res = await fetch('/api/cloud/request-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Không gửi được lệnh');
+    if (box) {
+      box.classList.remove('hidden');
+      box.innerHTML = `<b>Trạng thái lệnh:</b> [pending] ${_lcEsc(data.job?.message || '')}`;
+    }
+    const poll = setInterval(async () => {
+      try {
+        const sr = await fetch('/api/cloud/sync-status');
+        if (!sr.ok) return;
+        const sj = await sr.json();
+        const j = sj.job || {};
+        if (box) box.innerHTML = `<b>Trạng thái lệnh:</b> [${_lcEsc(j.status || '')}] ${_lcEsc(j.message || '')} (${_lcEsc(j.updated_at || '')})`;
+        if (j.status === 'done' || j.status === 'error') {
+          clearInterval(poll);
+          if (btn) { btn.disabled = false; btn.textContent = '📡 Đồng bộ Doxa2 + TTHT Từ xa'; }
+        }
+      } catch (_) {}
+    }, 4000);
+  } catch (err) {
+    alert('❌ ' + (err.message || err));
+    if (btn) { btn.disabled = false; btn.textContent = '📡 Đồng bộ Doxa2 + TTHT Từ xa'; }
   }
 }
 
@@ -833,7 +911,7 @@ async function saveTthtCookieAction() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Cookie không hợp lệ hoặc đã hết hạn');
-    alert(`✅ Kết nối TTHT thành công (${data.user?.username || ''} - ${data.feeder_count} xuất tuyến)! Bây giờ bạn có thể bấm "Đồng bộ Toàn lưới PC08EE ngay".`);
+    alert(`✅ Kết nối TTHT thành công (${data.user?.username || ''} - ${data.feeder_count} xuất tuyến)!`);
     openTthtSyncModal();
   } catch (err) {
     alert('❌ ' + (err.message || err));
@@ -842,10 +920,35 @@ async function saveTthtCookieAction() {
   }
 }
 
-async function runTthtGridSync() {
-  const btn = document.getElementById('tthtRunSyncBtn');
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang quét 10 Xuất tuyến TTHT...'; }
+async function runTthtGridSync(mode = 'ttht') {
+  const btn = document.getElementById(mode === 'all' ? 'tthtRunAllBtn' : 'tthtRunSyncBtn');
+  const jobBox = document.getElementById('tthtCompanionJobBox');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang đồng bộ & đẩy lên Cloud...'; }
   try {
+    if (window._tthtCompanionOk) {
+      const res = await fetch(`${_COMPANION_URL}/sync/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Lỗi khởi chạy Companion');
+      if (jobBox) { jobBox.classList.remove('hidden'); jobBox.textContent = '⏳ Companion đang kéo dữ liệu và đẩy lên Cloud...'; }
+      const poll = setInterval(async () => {
+        try {
+          const sr = await fetch(`${_COMPANION_URL}/sync/status`);
+          const st = await sr.json();
+          if (jobBox) jobBox.textContent = `⏳ [${st.status}] ${st.message}`;
+          if (!st.running && (st.status === 'done' || st.status === 'error')) {
+            clearInterval(poll);
+            if (btn) { btn.disabled = false; btn.textContent = mode === 'all' ? '⚡ Đồng bộ Doxa2 + TTHT → Cloud' : '🔄 Đồng bộ TTHT'; }
+            alert((st.status === 'done' ? '✅ ' : '❌ ') + st.message);
+            if (st.status === 'done') openTthtSyncModal();
+          }
+        } catch (_) {}
+      }, 3000);
+      return;
+    }
     const res = await fetch('/api/ttht/sync?madviqly=PC08EE', { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Lỗi đồng bộ TTHT');
