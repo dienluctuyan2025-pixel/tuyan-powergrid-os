@@ -1691,6 +1691,43 @@ def _build_lv_tree_and_bfs(
             "title": f"Phát hiện {len(tie_switches)} liên kết vòng/nhầm giữa các lộ",
             "detail": ", ".join(f"{t['from']}↔{t['to']} ({t['feeders']})" for t in tie_switches[:4]),
         })
+    # Check disconnected/orphan poles not reachable from any feeder root
+    _conn_roots = {f.get("root_pole") for f in feeder_summary if f.get("root_pole")}
+    if _conn_roots:
+        _adj_e: Dict[str, Set[str]] = defaultdict(set)
+        for _e in edges:
+            _u, _v = _e.get("from"), _e.get("to")
+            if _u and _v:
+                _adj_e[_u].add(_v)
+                _adj_e[_v].add(_u)
+        _vis_e = set(_conn_roots)
+        _stk_e = list(_conn_roots)
+        while _stk_e:
+            _cur_e = _stk_e.pop()
+            for _nxt_e in _adj_e[_cur_e]:
+                if _nxt_e not in _vis_e:
+                    _vis_e.add(_nxt_e)
+                    _stk_e.append(_nxt_e)
+        _orphans = sorted(sc for sc in pole_map if sc not in _vis_e)
+        if _orphans:
+            topology_anomalies.append({
+                "code": "DISCONNECTED_POLES",
+                "severity": "warning",
+                "title": f"Có {len(_orphans)} cột đứt mạch không nối về TBA: {', '.join(_orphans[:5])}",
+                "detail": "Các cột này thiếu liên kết nối với mạch chính trên TTHT nên chưa được tính sụt áp/cắt chuyển. Bạn có thể nối lại trực tiếp bằng mục 3.",
+            })
+    _long_spans = [
+        f"{_e.get('from')}→{_e.get('to')} ({float(_e.get('length_m') or 0):.0f}m)"
+        for _e in edges
+        if not _e.get("is_tie") and float(_e.get("length_m") or 0) > 150.0
+    ]
+    if _long_spans:
+        topology_anomalies.append({
+            "code": "LONG_SPAN_ANOMALY",
+            "severity": "warning",
+            "title": f"Có {len(_long_spans)} khoảng cột dài bất thường (>150m)",
+            "detail": f"Kiểm tra khả năng nhập thiếu cột trung gian hoặc lệch GPS: {', '.join(_long_spans[:4])}.",
+        })
 
     return {
         "feeders": feeder_summary,
@@ -1866,6 +1903,21 @@ def analyze_lv_transfer(
             r["ma_diem_do"]: dict(r)
             for r in conn.execute("SELECT * FROM ttht_tba_gis WHERE lat IS NOT NULL AND lon IS NOT NULL").fetchall()
         }
+        try:
+            for r_tc in conn.execute(
+                "SELECT ma_diem_do, lat, lon FROM ttht_lv_poles WHERE lk_type IN ('SPUBLIC','SPRIVATE') AND lat IS NOT NULL AND lon IS NOT NULL"
+            ).fetchall():
+                _mc = r_tc["ma_diem_do"]
+                _tlat, _tlon = float(r_tc["lat"]), float(r_tc["lon"])
+                g_cur = gis_map.get(_mc)
+                if not g_cur:
+                    gis_map[_mc] = {"ma_diem_do": _mc, "lat": _tlat, "lon": _tlon}
+                elif g_cur.get("lat") and g_cur.get("lon"):
+                    if haversine_km(float(g_cur["lat"]), float(g_cur["lon"]), _tlat, _tlon) * 1000.0 > 30.0:
+                        g_cur["lat"] = _tlat
+                        g_cur["lon"] = _tlon
+        except Exception:
+            pass
         gis_a = gis_map.get(code, {})
         lat_a, lon_a = gis_a.get("lat"), gis_a.get("lon")
 
