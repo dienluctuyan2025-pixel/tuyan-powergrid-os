@@ -174,6 +174,7 @@ def sync_lv_with_doxa2(
 
     # 1. Sync TTHT LV poles & customer list (can skip when TTHT just synced in batch)
     ttht_ma_tram = ""
+    topo_res: Dict[str, Any] = {"pole_count": 0}
     if not skip_ttht:
         topo_res = sync_lv_topology_for_station(code, madviqly=madviqly)
         ttht_ma_tram = topo_res.get("ttht_ma_tram") or ""
@@ -186,6 +187,11 @@ def sync_lv_with_doxa2(
             ).fetchone()
             if r_tt and r_tt["ttht_ma_tram"]:
                 ttht_ma_tram = str(r_tt["ttht_ma_tram"]).strip()
+            r_pc = conn_tt.execute(
+                "SELECT COUNT(*) FROM ttht_lv_poles WHERE ma_diem_do=?",
+                (code,),
+            ).fetchone()
+            topo_res["pole_count"] = int(r_pc[0] or 0) if r_pc else 0
         finally:
             conn_tt.close()
 
