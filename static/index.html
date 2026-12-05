@@ -2670,8 +2670,10 @@
   <script src="/static/js/app.js?v=20261205_1400"></script>
   <script>
     if (!['localhost', '127.0.0.1'].includes(window.location.hostname)) {
-      document.getElementById('quickSyncBtn')?.classList.add('hidden');
-      document.getElementById('syncBtn')?.classList.add('hidden');
+      ['quickSyncBtn', 'syncBtn'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) { el.classList.add('hidden'); el.style.display = 'none'; }
+      });
     }
   </script>
 </body>
