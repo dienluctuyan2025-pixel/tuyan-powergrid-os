@@ -141,3 +141,32 @@ def fb_hydrate_sqlite(conn: Any) -> None:
                     (k, ttht_sess[k]),
                 )
     conn.commit()
+
+
+def fb_get_json(path: str, timeout: float = 8.0) -> Any:
+    """Read arbitrary JSON node from Firebase RTDB."""
+    if not fb_is_enabled():
+        return None
+    try:
+        req = urllib.request.Request(_fb_url(path), method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def fb_put_json(path: str, data: Any, timeout: float = 8.0) -> bool:
+    """Write arbitrary JSON node to Firebase RTDB."""
+    if not fb_is_enabled():
+        return False
+    try:
+        req = urllib.request.Request(
+            _fb_url(path),
+            data=json.dumps(data, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="PUT",
+        )
+        urllib.request.urlopen(req, timeout=timeout).read()
+        return True
+    except Exception:
+        return False
