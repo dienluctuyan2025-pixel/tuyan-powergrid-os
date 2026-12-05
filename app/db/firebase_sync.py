@@ -140,6 +140,21 @@ def fb_hydrate_sqlite(conn: Any) -> None:
                     "INSERT INTO app_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
                     (k, ttht_sess[k]),
                 )
+
+    topo_ovs = state.get("lv_topology_overrides") or {}
+    if isinstance(topo_ovs, dict):
+        for ov in topo_ovs.values():
+            if not isinstance(ov, dict) or not ov.get("ma_diem_do"):
+                continue
+            conn.execute(
+                """
+                INSERT INTO lv_topology_overrides (ma_diem_do, override_json, note, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(ma_diem_do) DO UPDATE SET
+                    override_json=excluded.override_json, note=excluded.note, updated_at=excluded.updated_at
+                """,
+                (ov.get("ma_diem_do"), ov.get("override_json", "{}"), ov.get("note", ""), ov.get("updated_at", "")),
+            )
     conn.commit()
 
 
