@@ -2057,10 +2057,24 @@ function _showDataAlertPopup(title, msgHtml, actionLabel, onAction, dismissKey =
 async function _checkTthtExpiryBanner() {
   try {
     if (typeof refreshAdminBadgeStatus === 'function') await refreshAdminBadgeStatus();
-    const [rTtht, rHealth] = await Promise.all([
+    const probeCompanion = async () => {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 450);
+      try {
+        const r = await fetch('http://127.0.0.1:18120/ping', { signal: ctrl.signal });
+        clearTimeout(t);
+        return r.ok;
+      } catch (_) {
+        clearTimeout(t);
+        return false;
+      }
+    };
+    const [rTtht, rHealth, hasCompanion] = await Promise.all([
       fetch('/api/ttht/status'),
       fetch('/api/health').catch(() => null),
+      probeCompanion(),
     ]);
+    const isAdminMachine = Boolean(_adminReadonlyState.unlocked || hasCompanion);
     const health = (rHealth && rHealth.ok) ? await rHealth.json() : {};
     const isCloud = Boolean(health.cloud_mode);
     if (isCloud) {
@@ -2075,7 +2089,7 @@ async function _checkTthtExpiryBanner() {
     if (btn && !isCloud) btn.classList.toggle('hidden', tthtOk);
     if (tthtOk) {
       sessionStorage.removeItem('ttht_alert_dismissed');
-    } else if (_adminReadonlyState.unlocked && !sessionStorage.getItem('ttht_alert_dismissed')) {
+    } else if (isAdminMachine && !sessionStorage.getItem('ttht_alert_dismissed')) {
       _showDataAlertPopup(
         'Phiên TTHT đã hết hạn (24h)',
         isCloud
@@ -2090,7 +2104,7 @@ async function _checkTthtExpiryBanner() {
     }
 
     const lr = health.latest_attempt || health.latest_run || {};
-    if (lr.status === 'error' && _adminReadonlyState.unlocked) {
+    if (lr.status === 'error' && isAdminMachine) {
       const errId = String(lr.id || lr.started_at || 'err');
       if (sessionStorage.getItem('doxa_err_dismissed') !== errId) {
         let errMsg = 'Không kết nối được EVN Doxa2 (kiểm tra VPN nội bộ).';
