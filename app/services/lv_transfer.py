@@ -630,10 +630,11 @@ def _load_station_k_kcb(conn: Any, code: str, start_date: str = "", end_date: st
 
 
 def _load_energy_closure(conn: Any, code: str, start_date: str = "", end_date: str = "") -> Dict[str, Any]:
-    """Compare TBA metered energy (p_giao) against summed customer Doxa2 kWh for the same date window."""
+    """Compare TBA metered energy (p_giao, fallback p_kwh_est) against summed customer Doxa2 kWh."""
     tba_kwh = 0.0
     cust_kwh = 0.0
     days = 0
+    is_est_tba = False
     try:
         rc = conn.execute(
             "SELECT SUM(CASE WHEN COALESCE(is_actual,1)=1 THEN COALESCE(kwh_period, 0) ELSE 0 END) AS ck_act, "
@@ -654,26 +655,46 @@ def _load_energy_closure(conn: Any, code: str, start_date: str = "", end_date: s
         st_sdm_r = conn.execute("SELECT sdm FROM master_tba WHERE ma_diem_do=?", (code,)).fetchone()
         st_sdm = float(st_sdm_r["sdm"] or 0.0) if st_sdm_r else 0.0
         rows_pg = conn.execute(
-            f"SELECT COALESCE(p_giao, 0) AS pg, COALESCE(s_max, 0) AS sm FROM tba_daily_stats {where}",
+            f"SELECT COALESCE(p_giao, 0) AS pg, COALESCE(p_kwh_est, 0) AS pk_est, COALESCE(s_max, 0) AS sm, "
+            f"COALESCE(sum_ia, 0) AS sia, COALESCE(sum_ib, 0) AS sib, COALESCE(sum_ic, 0) AS sic, COALESCE(cnt_i, 0) AS ci "
+            f"FROM tba_daily_stats {where}",
             tuple(params),
         ).fetchall()
         days = len(rows_pg)
         if days > 0:
             pg_vals = [float(x["pg"] or 0.0) for x in rows_pg]
-            pos_vals = sorted(v for v in pg_vals if v > 0)
+            pos_vals = sorted(v for v in pg_vals if v > 0.1)
             med_pg = pos_vals[len(pos_vals) // 2] if pos_vals else 0.0
             valid_pg = []
             for x in rows_pg:
                 pg_v = float(x["pg"] or 0.0)
+                if pg_v <= 0.1:
+                    continue
                 sm_v = float(x["sm"] or 0.0)
                 phys_cap = max(sm_v, st_sdm, 20.0) * 24.5
                 if pg_v > phys_cap or (med_pg > 10.0 and pg_v > med_pg * 6.0):
                     continue
                 valid_pg.append(pg_v)
-            if valid_pg:
+            if len(valid_pg) >= 5:
                 tba_kwh = round((sum(valid_pg) / len(valid_pg)) * days, 1)
             else:
-                tba_kwh = round(sum(pg_vals), 1)
+                # Fallback to p_kwh_est or integrated 3-phase current (sum_ia+ib+ic)/cnt_i for RF_DAUNGUON meters
+                est_vals = [
+                    float(x["pk_est"] or 0.0)
+                    for x in rows_pg
+                    if 0.1 < float(x["pk_est"] or 0.0) <= max(float(x["sm"] or 0.0), st_sdm, 20.0) * 24.5
+                ]
+                if not est_vals:
+                    for x in rows_pg:
+                        ci = int(x["ci"] or 0)
+                        isum = float(x["sia"] or 0.0) + float(x["sib"] or 0.0) + float(x["sic"] or 0.0)
+                        if ci >= 10 and isum > 0.0:
+                            est_vals.append((isum / float(ci)) * 0.23 * 0.92 * 24.0)
+                if est_vals:
+                    tba_kwh = round((sum(est_vals) / len(est_vals)) * days, 1)
+                    is_est_tba = True
+                elif valid_pg:
+                    tba_kwh = round((sum(valid_pg) / len(valid_pg)) * days, 1)
     except Exception:
         pass
     closure_pct = round((cust_kwh / tba_kwh * 100.0), 1) if tba_kwh > 0 else 0.0
@@ -683,6 +704,7 @@ def _load_energy_closure(conn: Any, code: str, start_date: str = "", end_date: s
         "cust_kwh": cust_kwh,
         "gap_kwh": round(tba_kwh - cust_kwh, 1),
         "closure_pct": closure_pct,
+        "is_est_tba": is_est_tba,
         "is_reliable": closure_pct >= 80.0 and closure_pct <= 115.0,
     }
 
@@ -1335,6 +1357,14 @@ def _build_lv_tree_and_bfs(
         feeder_currents_est: Dict[str, float] = {}
         edges_meta: List[Dict[str, Any]] = []
         feeder_vdrop_inputs: Dict[str, Tuple[Any, ...]] = {}
+        bm2_ref_map: Dict[str, Dict[str, Any]] = {}
+        pole_vd_by_fd: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        wire_suspect_notes: List[Tuple[str, str, str, float]] = []
+        try:
+            from app.services.lv_conductor_resolver import get_bm2_station_wires
+            bm2_ref_map = get_bm2_station_wires(conn, ttht_ma_tram)
+        except Exception:
+            bm2_ref_map = {}
         try:
             vd_rows = conn.execute(
                 "SELECT feeder, vdrop_peak_pct, sample_pole, sample_count FROM lv_feeder_vdrop_obs WHERE ma_diem_do=?",
@@ -1343,7 +1373,17 @@ def _build_lv_tree_and_bfs(
             vd_by_fd = {str(r["feeder"]).upper(): dict(r) for r in vd_rows}
         except Exception:
             vd_by_fd = {}
+        try:
+            pvd_rows = conn.execute(
+                "SELECT feeder, so_cot, vdrop_peak_pct, sample_count FROM lv_pole_vdrop_obs WHERE ma_diem_do=?",
+                (ma_diem_do,),
+            ).fetchall()
+            for r_pv in pvd_rows:
+                pole_vd_by_fd[str(r_pv["feeder"]).upper()].append(dict(r_pv))
+        except Exception:
+            pole_vd_by_fd = defaultdict(list)
 
+        _wire_rank_idx = {"ABC50": 1, "AV-50": 1, "ABC70": 2, "AV-70": 2, "ABC95": 3, "AV-95": 3, "ABC120": 4, "AV-120": 4, "ABC95_2": 5, "ABC120_2": 6}
         v_denom_v = 230.0 if is_1p_station else (math.sqrt(3.0) * 400.0)
         for fd in all_feeders:
             fd_poles_all = [cur for cur, _, _ in orders[fd]]
@@ -1365,17 +1405,21 @@ def _build_lv_tree_and_bfs(
             )
             i_fd = (fd_kva_est * 1000.0) / v_denom_v if fd_kva_est > 0 else 0.0
             feeder_currents_est[fd] = i_fd
-            if fd in vd_by_fd and int(vd_by_fd[fd].get("sample_count") or 0) >= 2:
-                vpct = float(vd_by_fd[fd].get("vdrop_peak_pct") or 0.0)
-                spole = (vd_by_fd[fd].get("sample_pole") or "").strip().upper()
-                trunk_len_km = sum(span_km_map.get((fd, c), span_km_map.get(c, 0.04)) for c in fd_poles_all if "/" not in c)
-                if vpct >= 0.8 and fd_kva_est > 5.0 and spole and spole in pole_map:
-                    # Exact BFS matching at the actual measured pole `spole` using typical P95 operating load
+            p_vd_pts = [pt for pt in pole_vd_by_fd.get(fd, []) if pt.get("so_cot") in pole_map]
+            trunk_len_km = sum(span_km_map.get((fd, c), span_km_map.get(c, 0.04)) for c in fd_poles_all if "/" not in c)
+            if (fd in vd_by_fd and int(vd_by_fd[fd].get("sample_count") or 0) >= 2) or len(p_vd_pts) >= 3:
+                vpct = float(vd_by_fd.get(fd, {}).get("vdrop_peak_pct") or (max((float(pt["vdrop_peak_pct"]) for pt in p_vd_pts), default=0.0)))
+                spole = (vd_by_fd.get(fd, {}).get("sample_pole") or "").strip().upper()
+                if vpct >= 0.8 and fd_kva_est > 5.0 and ((spole and spole in pole_map) or len(p_vd_pts) >= 3):
                     best_cand = None
                     best_err = 1e9
+                    bm2_sim_pct = None
+                    bm2_w_fd = bm2_ref_map.get(fd, {}).get("wire_type")
                     fd_orders = {fd: orders[fd]}
                     cal_ratio = (vdrop_cal_kva / station_kva) if (vdrop_cal_kva > 0 and station_kva > 0) else 1.0
                     cal_kva_map = {k: v * cal_ratio for k, v in base_kva.items()} if abs(cal_ratio - 1.0) > 1e-3 else base_kva
+                    use_multipoint = len(p_vd_pts) >= 3
+                    slope_r2_ok = False
                     for cand in AUTO_ABC_CANDIDATES:
                         cand_sp = {
                             c: (CONDUCTOR_SPECS["ABC50"] if "/" in c else CONDUCTOR_SPECS[cand])
@@ -1387,13 +1431,43 @@ def _build_lv_tree_and_bfs(
                             shared_poles_map=shared_poles_map, span_spec_map=cand_sp, k_kcb=k_kcb,
                             is_single_phase_station=is_1p_station,
                         )
-                        calc_pct = bfs_c["vdrop_by_pole"].get(spole, 0.0)
-                        err = abs(calc_pct - vpct)
+                        if bm2_w_fd and cand == bm2_w_fd and spole:
+                            bm2_sim_pct = bfs_c["vdrop_by_pole"].get(spole, 0.0)
+                        if use_multipoint:
+                            xs = [float(bfs_c["vdrop_by_pole"].get(pt["so_cot"], 0.0)) for pt in p_vd_pts]
+                            ys = [float(pt["vdrop_peak_pct"]) for pt in p_vd_pts]
+                            mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+                            sxx = sum((x - mx) ** 2 for x in xs)
+                            sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+                            syy = sum((y - my) ** 2 for y in ys)
+                            if sxx > 1e-6 and syy > 1e-6:
+                                slope_b = sxy / sxx
+                                r2 = (sxy * sxy) / (sxx * syy)
+                                err = abs(slope_b - 1.0) + (0.5 if r2 < 0.65 else 0.0)
+                                if r2 >= 0.70:
+                                    slope_r2_ok = True
+                            else:
+                                err = 1e6
+                        else:
+                            calc_pct = bfs_c["vdrop_by_pole"].get(spole, 0.0)
+                            err = abs(calc_pct - vpct)
                         if err < best_err:
                             best_err = err
                             best_cand = cand
+                    allow_ov_bm2 = True
+                    if bm2_w_fd and best_cand and best_cand != bm2_w_fd:
+                        cand_is_smaller = _wire_rank_idx.get(best_cand, 2) < _wire_rank_idx.get(bm2_w_fd, 2)
+                        if cand_is_smaller:
+                            if use_multipoint and slope_r2_ok:
+                                allow_ov_bm2 = True
+                                wire_suspect_notes.append((fd, bm2_w_fd, best_cand, vpct))
+                            elif bm2_sim_pct is not None and vpct >= 4.5 and (vpct - bm2_sim_pct) >= 2.0:
+                                allow_ov_bm2 = True
+                                wire_suspect_notes.append((fd, bm2_w_fd, best_cand, vpct))
+                            else:
+                                allow_ov_bm2 = False
                     if best_cand:
-                        feeder_vdrop_inputs[fd] = (fd_kva_est * cosfi, trunk_len_km, (vpct / 100.0) * (230.0 if is_1p_station else 400.0), best_cand)
+                        feeder_vdrop_inputs[fd] = (fd_kva_est * cosfi, trunk_len_km, (vpct / 100.0) * (230.0 if is_1p_station else 400.0), best_cand, allow_ov_bm2)
                 elif vpct >= 0.8 and fd_kva_est > 5.0 and trunk_len_km > 0.02:
                     feeder_vdrop_inputs[fd] = (fd_kva_est * cosfi, trunk_len_km, (vpct / 100.0) * (230.0 if is_1p_station else 400.0))
             for cur, par, _ in orders[fd]:
@@ -1506,6 +1580,8 @@ def _build_lv_tree_and_bfs(
         fd_max_vdrop = round(max([fd_vd_map.get((fd, c), bfs_final["vdrop_by_pole"].get(c, 0.0)) for c in fd_poles], default=0.0), 2)
         i_head_fd = round((fd_kva * 1000.0) / v_denom_sum, 1) if fd_kva > 0 else 0.0
         vd_obs_fd = vd_by_fd.get(fd) if "vd_by_fd" in locals() else None
+        if fd == "TBA_TU" and fd_kva < 0.05 and (fd_c1 + fd_c3) == 0:
+            continue
         feeder_summary.append(
             {
                 "feeder": fd,
@@ -1600,8 +1676,10 @@ def _build_lv_tree_and_bfs(
         ek = tuple(sorted((ts["from"], ts["to"])))
         seen_map_edges.add(ek)
         edges.append({"from": ts["from"], "to": ts["to"], "feeder": "TIE", "is_tie": True, "wire_type": default_trunk_wire, "wire_source": "Đấu nối dự phòng", "wire_tier": 4})
-    # Ensure ALL physical TTHT spans (e.g. E463<->CB1, T457<->AB1) are drawn on the map with zero gaps
+    # Ensure ALL physical TTHT spans (e.g. E463<->CB1, T457<->AB1) are drawn & have valid length/current/loading
     _real_fds_on_node: Dict[str, Set[str]] = defaultdict(set)
+    _fd_head_i_map: Dict[str, float] = {f["feeder"]: float(f.get("i_head_a") or 0.0) for f in feeder_summary}
+    _fd_wire_map: Dict[str, str] = {f["feeder"]: str(f.get("wire_type") or default_trunk_wire) for f in feeder_summary}
     for _e_ex in edges:
         _efd = _e_ex.get("feeder") or ""
         if _efd and _efd not in ("TBA_TU", "TIE"):
@@ -1629,15 +1707,47 @@ def _build_lv_tree_and_bfs(
                 if len(_cand_fds) >= 2:
                     _shared_fds = _cand_fds
             _edge_fd = _shared_fds[0] if _shared_fds else (fv if fu == "TBA_TU" else fu)
+            _is_tba_riser = _lk_u in ("SPUBLIC", "SPRIVATE") or _lk_v in ("SPUBLIC", "SPRIVATE")
+            if _is_tba_riser:
+                _len_m = 2.0
+            else:
+                _pu, _pv = pole_map.get(u, {}), pole_map.get(v, {})
+                if _pu.get("lat") and _pv.get("lat"):
+                    _len_m = round(max(5.0, min(300.0, haversine_km(float(_pu["lat"]), float(_pu["lon"]), float(_pv["lat"]), float(_pv["lon"])) * 1000.0)), 1)
+                else:
+                    _len_m = 25.0
+            _ew = _fd_wire_map.get(_edge_fd, default_trunk_wire)
+            _ew_spec = CONDUCTOR_SPECS.get(_ew, spec)
+            _e_amp_base = float(_ew_spec.get("ampacity") or 210.0)
+            if _shared_fds:
+                # Multi-circuit riser cable carries each feeder on its own circuit; report average per-circuit vs aggregate ampacity
+                _e_i = round(sum(_fd_head_i_map.get(_sf, 0.0) for _sf in _shared_fds) / float(len(_shared_fds)), 1)
+                _e_amp = round(sum(float(CONDUCTOR_SPECS.get(_fd_wire_map.get(_sf, default_trunk_wire), _ew_spec).get("ampacity") or _e_amp_base) for _sf in _shared_fds) / float(len(_shared_fds)), 1)
+            else:
+                _sub_u = (pole_subtree_by_fd.get((_edge_fd, u)) or {}).get("kva", 0.0)
+                _sub_v = (pole_subtree_by_fd.get((_edge_fd, v)) or {}).get("kva", 0.0)
+                _sub_k = max(_sub_u, _sub_v)
+                if _sub_k <= 0.0 and _edge_fd in _fd_head_i_map and (_lk_u in ("SPUBLIC", "SPRIVATE") or _lk_v in ("SPUBLIC", "SPRIVATE") or fu == "TBA_TU" or fv == "TBA_TU"):
+                    _e_i = round(_fd_head_i_map.get(_edge_fd, 0.0), 1)
+                else:
+                    _e_i = round((_sub_k * 1000.0) / v_denom_sum, 1) if _sub_k > 0 else 0.0
+                _e_amp = _e_amp_base
+            _vd_u = float(bfs_final["vdrop_by_pole"].get(u, 0.0))
+            _vd_v = float(bfs_final["vdrop_by_pole"].get(v, 0.0))
             edges.append({
                 "from": u,
                 "to": v,
                 "feeder": _edge_fd,
                 "shared_feeders": _shared_fds,
                 "is_tie": False,
-                "wire_type": default_trunk_wire,
+                "wire_type": _ew,
                 "wire_source": "Liên kết GIS" if not _shared_fds else f"Xuất tuyến tổng ({'+'.join(_shared_fds)})",
-                "wire_tier": 4,
+                "wire_tier": 2 if _shared_fds and _edge_fd in _fd_wire_map else 4,
+                "length_m": _len_m,
+                "i_amp": _e_i,
+                "ampacity": _e_amp,
+                "loading_pct": round((_e_i / _e_amp * 100.0), 1) if _e_amp > 0 else 0.0,
+                "vdrop_to_pct": round(max(_vd_u, _vd_v), 2),
             })
 
     poles_detail = [
@@ -1758,6 +1868,13 @@ def _build_lv_tree_and_bfs(
             "severity": "warning",
             "title": f"Có {len(_long_spans)} khoảng cột dài bất thường (>150m)",
             "detail": f"Kiểm tra khả năng nhập thiếu cột trung gian hoặc lệch GPS: {', '.join(_long_spans[:4])}.",
+        })
+    if wire_suspect_notes:
+        topology_anomalies.append({
+            "code": "WIRE_BM2_SUSPECT",
+            "severity": "warning",
+            "title": f"Nghi vấn sai cỡ dây BM2 tại {len(wire_suspect_notes)} lộ (ΔU đo xa cao bất thường)",
+            "detail": "; ".join(f"Lộ {fd}: BM2 ghi {bm2w} nhưng đo xa ΔU={vpct:.1f}% (khớp {calw})" for fd, bm2w, calw, vpct in wire_suspect_notes[:3]),
         })
 
     return {
@@ -3069,6 +3186,19 @@ def analyze_lv_transfer(
         all_scenarios: List[Dict[str, Any]] = []
         seen_scenario_sigs: Set[Tuple[Tuple[str, str, str], ...]] = set()
 
+        def _is_physics_sane(ev_item: Dict[str, Any]) -> bool:
+            if mode == "emergency_100":
+                return True
+            lb = float(ev_item.get("total_loss_before_kw") or 0.0)
+            la = float(ev_item.get("total_loss_after_kw") or 0.0)
+            imax_p = float(ev_item.get("max_line_loading_pct") or 0.0)
+            if imax_p > 150.0:
+                return False
+            if lb > 0 and (la > 45.0 or (la > lb * 4.0 and (la - lb) > 8.0)):
+                return False
+            return True
+
+        rejected_scenarios: List[Dict[str, Any]] = []
         for co in all_candidates:
             ev_single = _eval_cluster_scenario([co])
             co["station_breakdown"] = ev_single["station_breakdown"]
@@ -3082,12 +3212,16 @@ def analyze_lv_transfer(
                 continue
             seen_scenario_sigs.add(sig)
             meta = _classify_and_explain_scenario([co], ev_single)
-            all_scenarios.append({
+            sc_payload = {
                 "cuts": _seq_cuts_with_b_pct([co]),
                 **meta,
                 **ev_single,
                 "a_before_pct": cur_pct_a,
-            })
+            }
+            if _is_physics_sane(ev_single):
+                all_scenarios.append(sc_payload)
+            else:
+                rejected_scenarios.append(sc_payload)
 
         # 2. Exhaustive Disjoint Multi-Cut Enumeration (k = 2 .. K_max, K_max = min(6, independent groups))
         if len(all_candidates) >= 2:
@@ -3180,12 +3314,19 @@ def analyze_lv_transfer(
                 seq_cuts = _seq_cuts_with_b_pct(cuts_c)
                 ev_m = _eval_cluster_scenario(seq_cuts)
                 meta_m = _classify_and_explain_scenario(seq_cuts, ev_m)
-                all_scenarios.append({
+                sc_payload_m = {
                     "cuts": seq_cuts,
                     **meta_m,
                     **ev_m,
                     "a_before_pct": cur_pct_a,
-                })
+                }
+                if _is_physics_sane(ev_m):
+                    all_scenarios.append(sc_payload_m)
+                else:
+                    rejected_scenarios.append(sc_payload_m)
+
+        if not all_scenarios and rejected_scenarios:
+            all_scenarios = rejected_scenarios[:20]
 
         def _scenario_sort_key(sc_item: Dict[str, Any]) -> Tuple[Any, ...]:
             t = int(sc_item["priority_tier"])
@@ -3196,12 +3337,14 @@ def analyze_lv_transfer(
             lp_kw = float(sc_item["loss_saved_kw"])
             k_cnt = int(sc_item["cut_count"])
             tie_m = float(sc_item["total_tie_m"])
-            a_gap = abs(float(sc_item["a_after_pct"]) - limit_pct)
+            a_aft_val = float(sc_item["a_after_pct"])
+            a_gap = abs(a_aft_val - limit_pct)
+            still_over100 = 1 if (cur_pct_a > 100.0 and a_aft_val > 100.0) else 0
             exp = sc_item.get("explanation") or {}
             xt_pen = 1 if exp.get("cross_xt") else 0
             vd_b_pen = 1 if exp.get("b_vdrop_warn") else 0
             sh_pen = 1 if any(c.get("is_shared_pole_cut") for c in (sc_item.get("cuts") or [])) else 0
-            max_ab_pct = round(max(float(sc_item["a_after_pct"]), float(sc_item["max_b_after_pct"])), 1)
+            max_ab_pct = round(max(a_aft_val, float(sc_item["max_b_after_pct"])), 1)
             # Continuous economic-technical score (thousand VND/yr equivalent) without artificial 500 kWh/yr cliffs
             net_econ = (
                 lp_yr * 2.1
@@ -3216,10 +3359,10 @@ def analyze_lv_transfer(
                 vd_em_pen = 1 if float(sc_item.get("max_vdrop_b_after_pct") or 0.0) > 12.0 else 0
                 return (t, rest_neg, vd_em_pen, tie_band, sh_pen, k_cnt, float(sc_item.get("max_b_after_pct") or 0.0), tie_m, -lp_yr)
             if t in (1, 2):
-                return (t, tie_band, sh_pen, -round(net_econ, 2), k_cnt, xt_pen, vd_b_pen, -lp_yr, -lp_kw, max_ab_pct, tie_m)
+                return (t, still_over100, tie_band, sh_pen, -round(net_econ, 2), k_cnt, xt_pen, vd_b_pen, -lp_yr, -lp_kw, max_ab_pct, tie_m)
             if t == 3:
-                return (t, tie_band, sh_pen, a_gap, -round(net_econ, 2), k_cnt, xt_pen, vd_b_pen, -lp_yr, max_ab_pct, tie_m)
-            return (t, tie_band, sh_pen, -round(net_econ, 2), k_cnt, xt_pen, vd_b_pen, -lp_yr, -lp_kw, max_ab_pct, tie_m)
+                return (t, still_over100, tie_band, sh_pen, a_gap, -round(net_econ, 2), k_cnt, xt_pen, vd_b_pen, -lp_yr, max_ab_pct, tie_m)
+            return (t, still_over100, tie_band, sh_pen, -round(net_econ, 2), k_cnt, xt_pen, vd_b_pen, -lp_yr, -lp_kw, max_ab_pct, tie_m)
 
         all_scenarios.sort(key=_scenario_sort_key)
         seen_branch_reps: Set[Tuple[Tuple[str, str], ...]] = set()
