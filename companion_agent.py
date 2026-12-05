@@ -113,7 +113,10 @@ def _execute_sync(mode: str, fb_job: Dict[str, Any] | None = None) -> None:
         if mode in ("ttht", "all"):
             _JOB_STATE.update({"message": "Đang đồng bộ lưới GIS & cột 0.4kV từ ttht.cpc.vn...", "updated_at": _now_str()})
             res_ttht = sync_ttht_grid("PC08EE")
-            msgs.append(f"TTHT: {res_ttht.get('gis_count', 0)} trạm, {res_ttht.get('line_count', 0)} đường dây")
+            st_cnt = res_ttht.get("matched_stations", res_ttht.get("gis_count", 0))
+            ln_cnt = res_ttht.get("lines", res_ttht.get("line_count", 0))
+            poles_cnt = res_ttht.get("poles_scanned", 0)
+            msgs.append(f"TTHT: {st_cnt} trạm, {ln_cnt} đường dây, {poles_cnt} cột")
 
         if mode in ("doxa2", "all"):
             _JOB_STATE.update({"message": "Đang tải số liệu công tơ & TBA từ Doxa2...", "updated_at": _now_str()})
