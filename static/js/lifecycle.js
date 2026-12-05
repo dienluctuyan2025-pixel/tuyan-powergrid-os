@@ -833,19 +833,24 @@ async function openTthtSyncModal() {
           <div class="text-[11px] text-slate-600">Đã đồng bộ trong kho: <b>${st.gis_count}</b> trạm có tọa độ GPS • <b>${st.line_count}</b> đường dây/nhánh rẽ${st.last_sync ? ` • Lần cuối: <b>${_lcEsc(st.last_sync)}</b>` : ''}</div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          ${(compInfo?.ok || !isCloudHost) ? `<button id="tthtRunSyncBtn" type="button" onclick="runTthtGridSync('ttht')" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer">🔄 Đồng bộ TTHT</button><button id="tthtRunAllBtn" type="button" onclick="runTthtGridSync('all')" class="px-3.5 py-2 rounded-lg bg-[#164397] hover:bg-[#103478] text-white font-bold cursor-pointer">⚡ Đồng bộ Doxa2 + TTHT → Cloud</button>` : ''}
+          ${(compInfo?.ok || !isCloudHost) ? (isConnected
+            ? `<button id="tthtRunAllBtn" type="button" onclick="runTthtGridSync('all')" class="px-4 py-2 rounded-lg bg-[#164397] hover:bg-[#103478] text-white font-bold cursor-pointer">⚡ Đồng bộ Doxa2 + TTHT → Cloud</button>`
+            : `<button id="tthtRunAllBtn" type="button" onclick="runTthtGridSync('doxa2')" class="px-3.5 py-2 rounded-lg bg-[#164397] hover:bg-[#103478] text-white font-bold cursor-pointer">⚡ Đồng bộ riêng Doxa2 → Cloud</button>`
+          ) : ''}
         </div>
       </div>
 
       ${bridgeBanner}
 
-      <div id="tthtAdminAuthBox" class="${isConnected ? 'hidden' : ''} border border-slate-200 rounded-xl bg-white p-3.5 space-y-2 text-[11px] text-slate-700">
-        <div class="font-semibold text-[#164397]">Hoặc dán nhanh chuỗi Cookie TTHT (từ F12 → Network → <code>Cookie:</code>):</div>
-        <textarea id="tthtCookieInput" rows="2" placeholder="Dán chuỗi Cookie (_cpc=...; ttht_keycookies=...) vào đây..." class="w-full p-2 rounded-lg border border-slate-300 bg-white font-mono text-[11px]"></textarea>
-        <div class="flex items-center justify-end">
-          <button id="tthtSaveCookieBtn" type="button" onclick="saveTthtCookieAction()" class="px-3.5 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103478] text-white font-bold cursor-pointer">🔑 Lưu &amp; Kiểm tra Cookie</button>
+      <details id="tthtAdminAuthBox" class="border border-slate-200 rounded-xl bg-white p-3 text-[11px] text-slate-700">
+        <summary class="cursor-pointer font-semibold text-slate-500">⚙️ Tùy chọn dự phòng: Dán Cookie TTHT thủ công (nếu không dùng cửa sổ tự động)</summary>
+        <div class="mt-2.5 space-y-2">
+          <textarea id="tthtCookieInput" rows="2" placeholder="Dán chuỗi Cookie (_cpc=...; ttht_keycookies=...) vào đây..." class="w-full p-2 rounded-lg border border-slate-300 bg-white font-mono text-[11px]"></textarea>
+          <div class="flex items-center justify-end">
+            <button id="tthtSaveCookieBtn" type="button" onclick="saveTthtCookieAction()" class="px-3.5 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103478] text-white font-bold cursor-pointer">🔑 Lưu &amp; Kiểm tra Cookie</button>
+          </div>
         </div>
-      </div>
+      </details>
     </div>`;
 }
 
