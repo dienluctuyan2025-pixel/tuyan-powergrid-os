@@ -921,16 +921,33 @@ def interactive_ttht_login(timeout_sec: int = 180) -> Dict[str, Any]:
         except Exception:
             pass
 
+    # Kill any leftover invisible ttht_browser_profile Chrome processes from earlier runs
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%ttht_browser_profile%'\" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 1  # SW_SHOWNORMAL (critical when launched from hidden background agent)
+
     proc = subprocess.Popen(
         [
             browser_exe,
             f"--app={TTHT_BASE_URL}/",
             "--window-size=1080,780",
+            "--window-position=120,60",
             f"--remote-debugging-port={cdp_port}",
             f"--user-data-dir={profile_dir}",
             "--no-first-run",
             "--no-default-browser-check",
         ],
+        startupinfo=si,
+        creationflags=0x00000008,  # DETACHED_PROCESS so GUI window appears normally
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
