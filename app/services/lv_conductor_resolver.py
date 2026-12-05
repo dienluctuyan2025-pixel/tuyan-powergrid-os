@@ -240,6 +240,28 @@ def ensure_bm2_loaded(conn: Any) -> int:
     return cnt
 
 
+def _normalize_bm2_feeder(raw_fd: str) -> Optional[str]:
+    """Map BM2 feeder labels ('N1', 'N2', 'NR A', 'N3-C'...) to canonical feeder letters ('A', 'B', 'C', 'D')."""
+    import re
+    s = (raw_fd or "").strip().upper()
+    if not s:
+        return None
+    if s in ("A", "B", "C", "D"):
+        return s
+    # Explicit letter like 'NR A', 'N-A2', 'N3-C', 'NRA3', 'A8', 'A2,N'
+    cleaned = re.sub(r"^NR\s*", "", s)
+    m_let = re.search(r"(?<![A-Z])([ABCD])(?:\d|,|$|\b)", cleaned)
+    if m_let:
+        return m_let.group(1)
+    # Numbered branches N1->A, N2->B, N3->C, N4->D (used in ~176 TBAs in BM2 2027)
+    m_n = re.match(r"^N(\d)", s)
+    if m_n:
+        idx = int(m_n.group(1))
+        if 1 <= idx <= 4:
+            return chr(ord("A") + idx - 1)
+    return s
+
+
 def get_bm2_station_wires(conn: Any, ttht_ma_tram: str) -> Dict[str, Dict[str, Any]]:
     """Fetch `{feeder: {wire_type, raw_wire_type, length_km}}` for a station from BM2 table."""
     if not ttht_ma_tram:
@@ -253,15 +275,25 @@ def get_bm2_station_wires(conn: Any, ttht_ma_tram: str) -> Dict[str, Dict[str, A
         """,
         (ttht_ma_tram.strip().upper(),),
     ).fetchall()
-    return {
-        str(r["feeder"]).upper(): {
-            "wire_type": r["wire_type"],
-            "raw_wire_type": r["raw_wire_type"],
-            "length_km": float(r["length_km"] or 0.0),
-            "source_file": r["source_file"],
-        }
-        for r in rows
-    }
+    out: Dict[str, Dict[str, Any]] = {}
+    # Sort so exact 'A/B/C/D' and 'N1..N4' take precedence over 'NR A' / sub-branch entries
+    def _bm2_prio(r_it: Any) -> Tuple[int, float]:
+        raw_u = str(r_it["feeder"] or "").strip().upper()
+        p = 0 if raw_u in ("A", "B", "C", "D") else (1 if raw_u in ("N1", "N2", "N3", "N4") else 2)
+        return (p, -float(r_it["length_km"] or 0.0))
+
+    for r in sorted(rows, key=_bm2_prio):
+        canon = _normalize_bm2_feeder(str(r["feeder"] or ""))
+        if not canon:
+            continue
+        if canon not in out:
+            out[canon] = {
+                "wire_type": r["wire_type"],
+                "raw_wire_type": r["raw_wire_type"],
+                "length_km": float(r["length_km"] or 0.0),
+                "source_file": r["source_file"],
+            }
+    return out
 
 
 def get_span_wire_overrides(conn: Any, ma_diem_do: str) -> Dict[Tuple[str, str], str]:
