@@ -924,21 +924,51 @@ def interactive_ttht_login(timeout_sec: int = 180) -> Dict[str, Any]:
     proc = subprocess.Popen(
         [
             browser_exe,
-            "--new-window",
-            "--window-size=1050,760",
+            f"--app={TTHT_BASE_URL}/",
+            "--window-size=1080,780",
             f"--remote-debugging-port={cdp_port}",
             f"--user-data-dir={profile_dir}",
             "--no-first-run",
             "--no-default-browser-check",
-            f"{TTHT_BASE_URL}/",
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+    def _bring_browser_to_front() -> None:
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+            pid_c = ctypes.c_ulong()
+
+            def _cb(hwnd, _lparam):
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_c))
+                buf = ctypes.create_unicode_buffer(256)
+                user32.GetWindowTextW(hwnd, buf, 256)
+                title_l = (buf.value or "").lower()
+                if pid_c.value == proc.pid or "ttht" in title_l or "sso" in title_l or "cpc.vn" in title_l:
+                    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                    # Topmost toggle forces window above background restrictions
+                    user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002)
+                    user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0001 | 0x0002)
+                    user32.SetForegroundWindow(hwnd)
+                return True
+
+            user32.EnumWindows(EnumWindowsProc(_cb), 0)
+        except Exception:
+            pass
+
+    brought_front = False
     deadline = time.time() + max(30, int(timeout_sec))
     try:
         while time.time() < deadline:
             time.sleep(0.8)
+            if not brought_front:
+                _bring_browser_to_front()
+                brought_front = True
             pages = None
             try:
                 raw = urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=2).read().decode("utf-8", errors="ignore")
@@ -964,7 +994,7 @@ def interactive_ttht_login(timeout_sec: int = 180) -> Dict[str, Any]:
                 if c.get("name") and c.get("value") is not None
             ]
             cookie_str = "; ".join(cookie_pairs)
-            if "ttht_keycookies=" in cookie_str:
+            if "ttht_keycookies=" in cookie_str and not _decode_ttht_user(cookie_str).get("expired"):
                 res = save_ttht_cookie(cookie_str)
                 return res
         raise TthtAuthError("Hết thời gian chờ đăng nhập TTHT (180s). Vui lòng thử lại.")
