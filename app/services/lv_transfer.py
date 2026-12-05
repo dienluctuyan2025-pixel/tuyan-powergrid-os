@@ -1600,19 +1600,50 @@ def _build_lv_tree_and_bfs(
         ek = tuple(sorted((ts["from"], ts["to"])))
         seen_map_edges.add(ek)
         edges.append({"from": ts["from"], "to": ts["to"], "feeder": "TIE", "is_tie": True, "wire_type": default_trunk_wire, "wire_source": "Đấu nối dự phòng", "wire_tier": 4})
-    # Ensure ALL physical TTHT spans (e.g. T457<->AB1, AB1<->B2) are drawn on the map with zero gaps
+    # Ensure ALL physical TTHT spans (e.g. E463<->CB1, T457<->AB1) are drawn on the map with zero gaps
+    _real_fds_on_node: Dict[str, Set[str]] = defaultdict(set)
+    for _e_ex in edges:
+        _efd = _e_ex.get("feeder") or ""
+        if _efd and _efd not in ("TBA_TU", "TIE"):
+            _real_fds_on_node[_e_ex["from"]].add(_efd)
+            _real_fds_on_node[_e_ex["to"]].add(_efd)
+            for _sf in (_e_ex.get("shared_feeders") or []):
+                if _sf and _sf not in ("TBA_TU", "TIE"):
+                    _real_fds_on_node[_e_ex["from"]].add(_sf)
+                    _real_fds_on_node[_e_ex["to"]].add(_sf)
     for u, v in all_raw_edges:
         ek = tuple(sorted((u, v)))
         if ek not in seen_map_edges:
             seen_map_edges.add(ek)
             fu = pole_feeder.get(u, "TBA_TU")
             fv = pole_feeder.get(v, "TBA_TU")
-            edges.append({"from": u, "to": v, "feeder": fv if fu == "TBA_TU" else fu, "is_tie": False, "wire_type": default_trunk_wire, "wire_source": "Liên kết GIS", "wire_tier": 4})
+            _lk_u = (pole_map.get(u, {}).get("lk_type") or "").strip().upper()
+            _lk_v = (pole_map.get(v, {}).get("lk_type") or "").strip().upper()
+            _shared_fds: List[str] = []
+            if _lk_u in ("SPUBLIC", "SPRIVATE") or _lk_v in ("SPUBLIC", "SPRIVATE") or fu == "TBA_TU" or fv == "TBA_TU":
+                _hub_node = v if (_lk_u in ("SPUBLIC", "SPRIVATE") or fu == "TBA_TU") else u
+                _cand_fds = sorted(_real_fds_on_node.get(_hub_node, set()))
+                if not _cand_fds:
+                    _other_node = u if _hub_node == v else v
+                    _cand_fds = sorted(_real_fds_on_node.get(_other_node, set()))
+                if len(_cand_fds) >= 2:
+                    _shared_fds = _cand_fds
+            _edge_fd = _shared_fds[0] if _shared_fds else (fv if fu == "TBA_TU" else fu)
+            edges.append({
+                "from": u,
+                "to": v,
+                "feeder": _edge_fd,
+                "shared_feeders": _shared_fds,
+                "is_tie": False,
+                "wire_type": default_trunk_wire,
+                "wire_source": "Liên kết GIS" if not _shared_fds else f"Xuất tuyến tổng ({'+'.join(_shared_fds)})",
+                "wire_tier": 4,
+            })
 
     poles_detail = [
         {
             "so_cot": sc,
-            "feeder": _extract_feeder_name(sc),
+            "feeder": _extract_feeder_name(sc, p.get("lk_type") or ""),
             "parent": parent_of.get(sc, ""),
             "lat": p.get("lat"),
             "lon": p.get("lon"),
@@ -1912,10 +1943,9 @@ def analyze_lv_transfer(
                 g_cur = gis_map.get(_mc)
                 if not g_cur:
                     gis_map[_mc] = {"ma_diem_do": _mc, "lat": _tlat, "lon": _tlon}
-                elif g_cur.get("lat") and g_cur.get("lon"):
-                    if haversine_km(float(g_cur["lat"]), float(g_cur["lon"]), _tlat, _tlon) * 1000.0 > 30.0:
-                        g_cur["lat"] = _tlat
-                        g_cur["lon"] = _tlon
+                else:
+                    g_cur["lat"] = _tlat
+                    g_cur["lon"] = _tlon
         except Exception:
             pass
         gis_a = gis_map.get(code, {})
