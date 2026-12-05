@@ -39,35 +39,142 @@ async function loadSystemStatus() {
 
   const linesEl = document.getElementById('whFreshnessLines');
   const cardEl = document.getElementById('whCoverageCard');
+  window._lastWarehouseCov = cov;
   if (linesEl) {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayMs = new Date(todayStr).getTime();
     let lagDays = 99;
     if (cov.max_d) {
-      const todayMs = new Date(new Date().toISOString().slice(0, 10)).getTime();
-      const maxMs = new Date(cov.max_d.slice(0, 10)).getTime();
-      lagDays = Math.max(0, Math.round((todayMs - maxMs) / 86400000));
+      lagDays = Math.max(0, Math.round((todayMs - new Date(cov.max_d.slice(0, 10)).getTime()) / 86400000));
     }
-    const doxaDot = (lagDays <= 1 && !h.pending_failures) ? '🟢' : (lagDays <= 2 ? '🟡' : '🔴');
+    let lvLagDays = 99;
+    const lvDateStr = cov.lv_doxa_last_at ? String(cov.lv_doxa_last_at).slice(0, 10) : '';
+    if (lvDateStr) {
+      lvLagDays = Math.max(0, Math.round((todayMs - new Date(lvDateStr).getTime()) / 86400000));
+    }
+    const lvMiss = Math.max(0, (cov.lv_pole_tbas || 0) - (cov.lv_doxa_tbas || 0));
+
+    const doxaDot = (lagDays === 0 && !h.pending_failures) ? '🟢' : (lagDays <= 1 && !h.pending_failures ? '🟡' : '🔴');
     const doxaTxt = cov.max_d
       ? (lagDays === 0 ? `${fmtDt(cov.max_d).slice(0, 5)} (Hôm nay)` : `${fmtDt(cov.max_d).slice(0, 5)} (Trễ ${lagDays}n${h.pending_failures ? `, ${h.pending_failures} lỗi` : ''})`)
       : 'Chưa đồng bộ';
     const ttOk = Boolean(tt.has_cookie && !tt.expired);
     const ttDot = ttOk ? '🟢' : '🔴';
     const ttDate = cov.ttht_last_sync ? fmtDt(cov.ttht_last_sync).slice(0, 5) : '—';
-    const ttTxt = `${ttDate} • ${cov.ttht_gis_count || 0} GPS • ${ttOk ? 'Cookie OK' : 'Hết hạn'}`;
+    const ttTxt = `${ttDate} • ${cov.ttht_gis_count || 0} GPS • ${ttOk ? 'OK' : 'Hết hạn'}`;
+
+    const lvDot = (lvLagDays === 0 && lvMiss === 0) ? '🟢' : (lvLagDays <= 1 && lvMiss <= 2 ? '🟡' : '🔴');
+    const lvDateLbl = lvDateStr ? fmtDt(lvDateStr).slice(0, 5) : '—';
+    const lvTxt = `${cov.lv_doxa_tbas || 0}/${cov.lv_pole_tbas || 0} • ${lvDateLbl}${lvLagDays > 0 ? ` (Trễ ${lvLagDays}n)` : ''}${lvMiss > 0 ? ` • Thiếu ${lvMiss}` : ''}`;
+
+    const hb = cov.worker_heartbeat || {};
+    const hbAgeSec = hb.updated_at ? Math.max(0, Math.round((Date.now() - new Date(hb.updated_at.replace(' ', 'T')).getTime()) / 1000)) : 99999;
+    const agentOnline = Boolean(hb.online && hbAgeSec <= 300);
+    const vpnOnline = Boolean(agentOnline && hb.vpn_online);
+    const agentDot = vpnOnline ? '🟢' : (agentOnline ? '🟡' : '🔴');
+    const agentTxt = vpnOnline ? `VPN Online (${hb.host || 'PC'})` : (agentOnline ? 'Chưa bật VPN EVN' : 'Agent offline');
+
+    const issues = [];
+    if (lagDays > 0) issues.push(`Doxa2 TBA chậm ${lagDays} ngày (mới tới ${fmtDt(cov.max_d).slice(0, 5)})`);
+    if (lvLagDays > 0) issues.push(`Đo đếm KH 0.4kV chậm ${lvLagDays} ngày (mới tới ${lvDateLbl})`);
+    if (lvMiss > 0) issues.push(`Còn ${lvMiss} trạm chưa có đo đếm KH 0.4kV`);
+    if (h.pending_failures > 0) issues.push(`${h.pending_failures} luồng Doxa2 TBA lỗi chờ bù`);
+    if (!ttOk) issues.push('Cookie TTHT hết hạn');
+    if (hb.last_error) issues.push(hb.last_error);
+
     linesEl.innerHTML = `
-      <div class="flex justify-between items-center"><span class="font-semibold">Doxa2:</span><span class="num">${doxaDot} ${doxaTxt}</span></div>
+      <div class="flex justify-between items-center"><span class="font-semibold">Doxa2 TBA:</span><span class="num">${doxaDot} ${doxaTxt}</span></div>
       <div onclick="if(typeof openTthtSyncModal==='function')openTthtSyncModal()" class="flex justify-between items-center cursor-pointer hover:text-[#164397]"><span class="font-semibold">TTHT:</span><span class="num">${ttDot} ${ttTxt}</span></div>
-      <div class="flex justify-between items-center"><span class="font-semibold">0.4kV:</span><span class="num">${cov.lv_pole_tbas || 0} cột • ${cov.lv_doxa_tbas || 0} KH</span></div>
+      <div class="flex justify-between items-center"><span class="font-semibold">0.4kV KH:</span><span class="num">${lvDot} ${lvTxt}</span></div>
+      <div class="flex justify-between items-center"><span class="font-semibold">Agent/VPN:</span><span class="num">${agentDot} ${agentTxt}</span></div>
+      ${issues.length ? `<div class="pt-1.5 flex gap-1"><button type="button" onclick="triggerCloudCatchupSync()" class="flex-1 py-1 px-2 rounded-lg bg-[#F58220] hover:bg-amber-600 text-white font-bold text-[10px] cursor-pointer">🔄 Đồng bộ bù ngay</button>${lvMiss > 0 ? `<button type="button" onclick="showMissingLvModal()" class="py-1 px-2 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold text-[10px] cursor-pointer">📋 ${lvMiss}</button>` : ''}</div>` : ''}
     `;
     if (cardEl) {
-      if (lagDays >= 2 || h.pending_failures > 0 || !ttOk) {
+      if (issues.length > 0) {
         cardEl.className = 'rounded-xl bg-amber-50 border border-amber-300 p-3 text-[11px]';
       } else {
         cardEl.className = 'rounded-xl bg-[#EFF5FF] border border-blue-200 p-3 text-[11px]';
       }
     }
+    _renderGlobalStaleBanner(issues, vpnOnline, lvMiss);
   }
 }
+
+function _renderGlobalStaleBanner(issues, vpnOnline, lvMiss) {
+  let banner = document.getElementById('whGlobalStaleBanner');
+  const mainEl = document.querySelector('main');
+  if (!mainEl) return;
+  if (!issues || !issues.length) {
+    if (banner) banner.remove();
+    return;
+  }
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'whGlobalStaleBanner';
+    mainEl.prepend(banner);
+  }
+  banner.className = 'mx-4 mt-3 mb-1 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 shadow-sm';
+  banner.innerHTML = `
+    <div class="flex items-center gap-2 flex-wrap">
+      <span class="font-extrabold">⚠️ Cảnh báo Dữ liệu Kho:</span>
+      <span>${issues.join(' • ')}</span>
+      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${vpnOnline ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">${vpnOnline ? '🟢 VPN EVNCPC sẵn sàng' : '🔴 Chưa thấy VPN EVNCPC'}</span>
+    </div>
+    <div class="flex items-center gap-1.5">
+      ${lvMiss > 0 ? `<button type="button" onclick="showMissingLvModal()" class="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold text-[11px] cursor-pointer">📋 Xem trạm thiếu (${lvMiss})</button>` : ''}
+      <button type="button" onclick="triggerCloudCatchupSync()" class="px-3 py-1 rounded-lg bg-[#F58220] hover:bg-amber-600 text-white font-bold text-[11px] cursor-pointer">🔄 Đồng bộ Bù Ngay</button>
+      <button type="button" onclick="document.getElementById('whGlobalStaleBanner')?.remove()" class="px-2 py-1 rounded bg-amber-100 hover:bg-amber-200 font-bold text-[11px] cursor-pointer">✕</button>
+    </div>
+  `;
+}
+
+window.showMissingLvModal = function () {
+  const cov = window._lastWarehouseCov || {};
+  const list = cov.lv_missing_tbas || [];
+  document.getElementById('whMissingLvModal')?.remove();
+  const modal = document.createElement('div');
+  modal.id = 'whMissingLvModal';
+  modal.className = 'fixed inset-0 z-[10050] bg-slate-900/50 flex items-center justify-center p-4';
+  modal.innerHTML = `
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-4 space-y-3 text-xs">
+      <div class="flex items-center justify-between border-b pb-2">
+        <h3 class="font-extrabold text-[#164397]">📋 Trạm có cột 0.4kV nhưng chưa có đo đếm KH Doxa2</h3>
+        <button type="button" onclick="document.getElementById('whMissingLvModal')?.remove()" class="px-2 py-0.5 rounded bg-slate-100 font-bold cursor-pointer">✕</button>
+      </div>
+      <div class="max-h-60 overflow-y-auto space-y-1">
+        ${list.length ? list.map(x => `<div class="px-2.5 py-1.5 rounded bg-slate-50 border border-slate-200 flex justify-between"><b>${x.ten_tba}</b><span class="font-mono text-slate-500">${x.ma_diem_do}</span></div>`).join('') : '<div class="text-slate-500">Không có trạm thiếu.</div>'}
+      </div>
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="document.getElementById('whMissingLvModal')?.remove(); triggerCloudCatchupSync();" class="px-3.5 py-1.5 rounded-lg bg-[#F58220] text-white font-bold cursor-pointer">🔄 Đồng bộ Bù Ngay</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+};
+
+window.triggerCloudCatchupSync = async function () {
+  try {
+    // Try local Companion first (if running on PC with VPN), fallback to Firebase relay job
+    const localOk = await fetch('http://127.0.0.1:18120/sync/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'all' }),
+    }).then(r => r.ok).catch(() => false);
+    if (localOk) {
+      alert('⏳ Máy chủ Companion đang chạy đồng bộ bù toàn bộ (TTHT + Doxa2 TBA + 454 trạm KH 0.4kV) và sẽ tự đẩy lên Cloud sau 2–4 phút.');
+      return;
+    }
+    const res = await fetch('/api/cloud/sync-trigger', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'all' }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) return alert('❌ ' + (d.detail || 'Cần mở khóa Quản trị hoặc bật VPN trên máy chủ để đồng bộ.'));
+    alert('✅ Đã gửi lệnh Đồng bộ Bù qua Cloud! Máy chủ có VPN EVNCPC sẽ tự nhận lệnh và cập nhật sau 2–4 phút.');
+  } catch (e) {
+    alert('❌ Lỗi gửi lệnh đồng bộ: ' + e.message);
+  }
+};
 
 function estimateSnapshotHealth(r) {
   if (r.tai_san === 'Đầu nguồn') return { score: 100, level: 'Đầu nguồn', recs: ['Công tơ đầu nguồn / xuất tuyến trung áp.'] };
