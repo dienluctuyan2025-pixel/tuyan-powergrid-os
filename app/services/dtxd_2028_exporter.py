@@ -263,8 +263,8 @@ def export_dtxd_2028_workbook(
                 f"Pmax={p_max_kw}kW, KH={energy['cust_count']}, TTĐN_đo={energy['loss_pct']}%"
             ])
 
-        # Add Financial Analysis sheet & Audit sheet
-        for sh_name in ("PhanTich_KTTC_NPV_IRR", "DoiChieu_NguonSoLieu"):
+        # Add Financial Analysis sheet, Audit sheet & 22kV + 0.4kV Gap Proposal sheet
+        for sh_name in ("PhanTich_KTTC_NPV_IRR", "DoiChieu_NguonSoLieu", "DeXuat_BoSung_DTXD_2028"):
             if sh_name in wb.sheetnames:
                 del wb[sh_name]
 
@@ -281,12 +281,35 @@ def export_dtxd_2028_workbook(
         for ar in audit_rows:
             ws_aud.append(ar)
 
+        ws_gap = wb.create_sheet("DeXuat_BoSung_DTXD_2028")
+        ws_gap.append(["ĐỀ XUẤT BỔ SUNG DANH MỤC ĐTXD 2028 (HẠ ÁP 0.4kV BỊ SÓT + GIẢI TÍCH 10 XUẤT TUYẾN 22kV)"])
+        try:
+            from app.services.mv_investment_planner import load_mv_snapshot
+            snap = load_mv_snapshot()
+            lv_gap = snap.get("lv_gap_analysis") or {}
+            mv_list = (snap.get("mv_screening") or {}).get("feeders") or []
+            ws_gap.append(["A. DANH SÁCH TBA 0.4kV VI PHẠM NẶNG CHƯA CÓ TRONG PL1-Luoidien-DK2028"])
+            ws_gap.append(["Mức ưu tiên", "Mã ĐĐ", "Tên TBA", "Xuất tuyến", "Sđm (kVA)", "Tải (%)", "Bán kính (m)", "Sụt áp (%)", "Đề xuất xử lý", "Khái toán (Tr.đ)", "Điểm ưu tiên"])
+            for s in (lv_gap.get("missing_urgent_top15") or []):
+                ws_gap.append(["Khẩn cấp 2027", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+            for s in (lv_gap.get("missing_plan_top15") or []):
+                ws_gap.append(["Kế hoạch 2028", s["ma_diem_do"], s["ten_tba"], s["xt"], s["sdm_kva"], s["load_pct"], s["max_radius_m"], s["max_vdrop_pct"], s["recommended_action"], s.get("est_capex_tr", 0), s["priority_score"]])
+            ws_gap.append([])
+            ws_gap.append(["B. KẾT QUẢ POWER FLOW 10 XUẤT TUYẾN 22kV (PSS/ADEPT 2027)"])
+            ws_gap.append(["Xuất tuyến", "Số TBA", "Chiều dài (km)", "P đỉnh (kW)", "I max (A)", "Tải dây (%)", "Sụt áp 22kV (%)", "Tổn thất ĐZ 22kV (kW)", "Đoạn dây nhỏ/tổn thất cao", "Định hướng 22kV"])
+            for f in mv_list:
+                note_22 = "Trọng điểm TTĐN 22kV — ưu tiên san tải 22kV & cải tạo dây trần xuống cấp" if f["line_loss_kw"] >= 20.0 else "Vận hành ổn định"
+                ws_gap.append([f["xt"], f["tba_count"], f["len_km"], f["p_peak_kw"], f["max_i_a"], f["max_loading_pct"], f["max_mv_vdrop_pct"], f["line_loss_kw"], f["hot_spans_count"], note_22])
+        except Exception as _g_exc:
+            ws_gap.append([f"Lưu ý: Chưa nạp snapshot 22kV ({_g_exc})"])
+
         # Clean header styling
         hdr_fill = PatternFill("solid", fgColor="1E3A8A")
         hdr_font = Font(bold=True, color="FFFFFF")
-        for sheet_x in (ws_fin, ws_aud):
+        for sheet_x in (ws_fin, ws_aud, ws_gap):
             sheet_x.cell(1, 1).font = Font(bold=True, size=12, color="1E3A8A")
-            for cell in sheet_x[3 if sheet_x is ws_fin else 2]:
+            hdr_r = 3 if sheet_x in (ws_fin, ws_gap) else 2
+            for cell in sheet_x[hdr_r]:
                 cell.fill = hdr_fill
                 cell.font = hdr_font
                 cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
