@@ -165,15 +165,29 @@ def sync_lv_with_doxa2(
     end_date: str = "",
     madviqly: str = "PC08EE",
     include_neighbors: bool = True,
+    skip_ttht: bool = False,
 ) -> Dict[str, Any]:
     """Sync LV topology from TTHT + actual customer meter kWh/P_max from doxa2.cpc.vn."""
     code = (ma_diem_do or "").strip()
     if not code:
         raise ValueError("Thiếu mã điểm đo TBA")
 
-    # 1. Sync TTHT LV poles & customer list
-    topo_res = sync_lv_topology_for_station(code, madviqly=madviqly)
-    ttht_ma_tram = topo_res.get("ttht_ma_tram") or ""
+    # 1. Sync TTHT LV poles & customer list (can skip when TTHT just synced in batch)
+    ttht_ma_tram = ""
+    if not skip_ttht:
+        topo_res = sync_lv_topology_for_station(code, madviqly=madviqly)
+        ttht_ma_tram = topo_res.get("ttht_ma_tram") or ""
+    else:
+        conn_tt = get_conn()
+        try:
+            r_tt = conn_tt.execute(
+                "SELECT ttht_ma_tram FROM ttht_tba_gis WHERE ma_diem_do=?",
+                (code,),
+            ).fetchone()
+            if r_tt and r_tt["ttht_ma_tram"]:
+                ttht_ma_tram = str(r_tt["ttht_ma_tram"]).strip()
+        finally:
+            conn_tt.close()
 
     end_dt = datetime.strptime(end_date[:10], "%Y-%m-%d").replace(hour=23, minute=59) if end_date else datetime.now()
     start_dt = datetime.strptime(start_date[:10], "%Y-%m-%d") if start_date else (end_dt - timedelta(days=30))
@@ -630,3 +644,86 @@ def compute_feeder_vdrop_from_tsvh(
             "sample_count": len(pts),
         }
     return out
+
+
+def sync_all_lv_doxa2_customers(
+    madviqly: str = "PC08EE",
+    max_workers: int = 6,
+    only_stale_hours: float = 0.0,
+    progress_cb: Any = None,
+) -> Dict[str, Any]:
+    """Batch-sync actual customer meter kWh/Pmax/U from Doxa2 for all LV stations concurrently."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT p.ma_diem_do, COALESCE(MAX(l.updated_at), '') AS last_upd
+            FROM ttht_lv_poles p
+            LEFT JOIN lv_customer_loads l ON l.ma_diem_do = p.ma_diem_do AND l.is_actual = 1
+            GROUP BY p.ma_diem_do
+            ORDER BY p.ma_diem_do
+            """
+        ).fetchall()
+    finally:
+        conn.close()
+
+    now_dt = datetime.now()
+    targets: List[str] = []
+    for r in rows:
+        ma = r["ma_diem_do"]
+        if only_stale_hours > 0 and r["last_upd"]:
+            try:
+                dt_upd = datetime.strptime(str(r["last_upd"])[:19], "%Y-%m-%dT%H:%M:%S")
+                if (now_dt - dt_upd).total_seconds() < only_stale_hours * 3600.0:
+                    continue
+            except Exception:
+                pass
+        targets.append(ma)
+
+    total = len(targets)
+    ok_count = 0
+    failed: List[Dict[str, str]] = []
+    if total == 0:
+        return {"total": len(rows), "synced": 0, "skipped_fresh": len(rows), "failed_count": 0, "failed": []}
+
+    def _run_one(ma_code: str) -> Tuple[str, Optional[str]]:
+        for attempt in range(2):
+            try:
+                sync_lv_with_doxa2(
+                    ma_code,
+                    madviqly=madviqly,
+                    include_neighbors=False,
+                    skip_ttht=True,
+                )
+                return ma_code, None
+            except Exception as ex:
+                if attempt == 1:
+                    return ma_code, str(ex)
+        return ma_code, "Unknown error"
+
+    done = 0
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futs = [pool.submit(_run_one, c) for c in targets]
+        for fut in as_completed(futs):
+            ma_code, err = fut.result()
+            done += 1
+            if err is None:
+                ok_count += 1
+            else:
+                failed.append({"ma_diem_do": ma_code, "error": err[:160]})
+            if progress_cb and (done % 25 == 0 or done == total):
+                try:
+                    progress_cb(done, total, ok_count, len(failed))
+                except Exception:
+                    pass
+
+    return {
+        "total": len(rows),
+        "attempted": total,
+        "synced": ok_count,
+        "failed_count": len(failed),
+        "failed": failed[:25],
+        "updated_at": now_dt.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
