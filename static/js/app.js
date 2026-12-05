@@ -479,6 +479,7 @@ function switchTab(tab) {
     capacity: ['7. Tối ưu Công suất MBA, Hoán đổi & San tải', 'Lọc quá tải giả, Lão hóa nhiệt, Đỉnh lịch sử, 3 Kịch bản chống quá tải & Kiểm tra TI/MCCB'],
     'lv-transfer': ['9. Chuyển tải Hạ thế 0.4kV & Cân lưới', 'Phụ tải thực tế từng KH từ Doxa2, Topo cột TTHT, Điểm cắt tối ưu & Tổn thất 2 trạm Trước/Sau'],
     'lv-investment': ['11. Quy hoạch & Thẩm định ĐTXD Lưới Hạ Áp', 'Sàng lọc 454 TBA theo 2-Gui-DV, Tối ưu Cấy mới TBA / Nâng dây / NCS bằng BFS & Phân tích NPV, B/C, IRR, Thv'],
+    'mv-investment': ['12. Quy hoạch & Giải tích Lưới Trung thế 22kV', 'Mô hình 10 xuất tuyến PSSAdept (.dat), Giải tích Trào lưu 22kV, Đối chiếu Thiếu sót ĐTXD 2028 & Xuất Excel v20'],
     lifecycle: ['8. Hồ sơ & Lịch sử Vận hành Toàn diện MBA', 'Theo dõi toàn bộ đời máy (SCD Type 2), Nhật ký sự cố, Thí nghiệm, Bảo dưỡng & Sức khỏe 360°'],
     'ops-ledger': ['10. Sổ Theo dõi Biến động & Điều độ Thống nhất', 'Quản lý tập trung toàn Điện lực: MBA đang mượn tạm, 0.4kV đang san tải, Hoán đổi/Nâng MBA & Theo dõi xử lý'],
     master: ['Quản trị Master TBA (DU LIEU TBA • SCD Type 2)', 'Tự động phát hiện mã mới, quản lý lịch sử cấu hình và duyệt trực tiếp trên Web'],
@@ -486,7 +487,7 @@ function switchTab(tab) {
   };
   document.getElementById('pageTitle').textContent = titles[tab][0];
   document.getElementById('pageSub').textContent = titles[tab][1];
-  const hideRem = (tab === 'master' || tab === 'sync' || tab === 'capacity' || tab === 'lifecycle' || tab === 'lv-transfer' || tab === 'lv-investment' || tab === 'ops-ledger');
+  const hideRem = (tab === 'master' || tab === 'sync' || tab === 'capacity' || tab === 'lifecycle' || tab === 'lv-transfer' || tab === 'lv-investment' || tab === 'mv-investment' || tab === 'ops-ledger');
   document.getElementById('remControlBar')?.classList.toggle('hidden', hideRem);
 
   if (tab === 'exec') document.getElementById('view-exec').classList.remove('hidden');
@@ -494,6 +495,7 @@ function switchTab(tab) {
   else if (tab === 'capacity') { document.getElementById('view-capacity').classList.remove('hidden'); if (typeof loadCapacityPlan === 'function') loadCapacityPlan(); }
   else if (tab === 'lv-transfer') { document.getElementById('view-lv-transfer').classList.remove('hidden'); if (typeof loadLvTransferTab === 'function') loadLvTransferTab(); if (window.lvTabState?.map) setTimeout(() => { try { window.lvTabState.map.invalidateSize(); } catch (_) { } }, 80); }
   else if (tab === 'lv-investment') { document.getElementById('view-lv-investment').classList.remove('hidden'); if (typeof loadLvInvestmentTab === 'function') loadLvInvestmentTab(); if (window.lvInvState?.map) setTimeout(() => { try { window.lvInvState.map.invalidateSize(); } catch (_) { } }, 80); }
+  else if (tab === 'mv-investment') { document.getElementById('view-mv-investment').classList.remove('hidden'); if (typeof loadMvInvestmentTab === 'function') loadMvInvestmentTab(); if (window.mvInvState?.map) setTimeout(() => { try { window.mvInvState.map.invalidateSize(); } catch (_) { } }, 80); }
   else if (tab === 'lifecycle') { document.getElementById('view-lifecycle').classList.remove('hidden'); if (typeof loadMbaLifecycle === 'function') loadMbaLifecycle(); }
   else if (tab === 'ops-ledger') { document.getElementById('view-ops-ledger').classList.remove('hidden'); if (typeof loadOpsLedger === 'function') loadOpsLedger(); }
   else if (tab === 'master') { document.getElementById('view-master').classList.remove('hidden'); loadMasterTba(); }
