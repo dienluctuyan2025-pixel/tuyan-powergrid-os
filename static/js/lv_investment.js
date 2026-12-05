@@ -397,6 +397,7 @@
         </div>
         ${(opt.reconductor_segments && opt.reconductor_segments.length) ? `<details ${isActive ? 'open' : ''} onclick="event.stopPropagation()" class="mt-2 rounded-lg border border-orange-200 bg-orange-50/40 p-2.5 space-y-2">
           <summary class="cursor-pointer text-[11px] font-bold text-orange-800">📐 Hồ sơ Thiết kế Thi công: ${opt.reconductor_segments.length} đoạn tuyến (${opt.reconductor_spans?.length || 0} khoảng • ${_fmtNum(opt.reconductor_km, 3)} km) &amp; Bảng Vật tư (BOM)</summary>
+          ${opt.reconductor_scenario ? `<div class="rounded bg-blue-50 border border-blue-200 px-2 py-1 text-[10px] text-[#164397]"><b>🧭 Kịch bản kéo dây:</b> ${_esc(opt.reconductor_scenario)}</div>` : ''}
           ${opt.construction_note ? `<div class="rounded bg-amber-100/70 border border-amber-300 px-2 py-1 text-[10px] text-amber-900"><b>⚠️ Biện pháp thi công:</b> ${_esc(opt.construction_note)}</div>` : ''}
           <div class="overflow-x-auto rounded border border-orange-200 bg-white">
             <table class="w-full text-[10px] text-left">
@@ -460,6 +461,12 @@
         ${(!opt.reconductor_segments?.length && opt.design_bom?.length) ? `<details ${isActive ? 'open' : ''} onclick="event.stopPropagation()" class="mt-2 rounded-lg border border-blue-200 bg-blue-50/40 p-2.5 space-y-2">
           <summary class="cursor-pointer text-[11px] font-bold text-[#164397]">📐 Hồ sơ Thiết kế &amp; Bảng Vật tư dự kiến (${opt.design_bom.length} hạng mục)</summary>
           ${opt.construction_note ? `<div class="rounded bg-white border border-blue-200 px-2 py-1 text-[10px] text-slate-700"><b>🛠️ Phạm vi thi công:</b> ${_esc(opt.construction_note)}</div>` : ''}
+          ${opt.tie_point_plan ? `<div class="rounded bg-emerald-50 border border-emerald-200 px-2 py-1.5 text-[10px] text-emerald-900 space-y-0.5">
+            <div><b>🔗 Bài toán San tải Về sau (Tie-Point):</b> Lộ <b>${_esc(opt.tie_point_plan.feeder)}</b> • Điểm mở giữa cột <b>${_esc(opt.tie_point_plan.tie_pole_old_side)}</b> (Trạm cũ, dư <b>${_fmtNum(opt.tie_point_plan.old_spare_after_kva, 0)} kVA</b>) ↔ <b>${_esc(opt.tie_point_plan.tie_pole_new_side)}</b> (Trạm mới, dư <b>${_fmtNum(opt.tie_point_plan.new_spare_after_kva, 0)} kVA</b>) • Chênh áp <b>${_fmtNum(opt.tie_point_plan.vdrop_diff_pct, 2)}%</b> • Lệch tải 2 trạm <b>${_fmtNum(opt.tie_point_plan.load_balance_gap_pct, 1)}%</b></div>
+          </div>` : ''}
+          ${(opt.cluster_relief_neighbors && opt.cluster_relief_neighbors.length) ? `<div class="rounded bg-indigo-50 border border-indigo-200 px-2 py-1.5 text-[10px] text-indigo-900">
+            <b>🏘️ Hỗ trợ san tải Cụm liên trạm quanh vị trí cấy:</b> ${opt.cluster_relief_neighbors.map(cn => `<span class="inline-block mr-2">• <b>${_esc(cn.ten_tba)}</b> (cách ${_fmtNum(cn.dist_from_hub_m, 0)}m, đang tải ${_fmtNum(cn.load_pct, 1)}%)</span>`).join('')}
+          </div>` : ''}
           <div class="overflow-x-auto rounded border border-slate-200 bg-white">
             <table class="w-full text-[10px] text-left">
               <thead class="bg-slate-50 text-slate-700 uppercase">
