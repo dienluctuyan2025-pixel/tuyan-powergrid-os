@@ -382,11 +382,23 @@ def screen_all_stations_for_investment(
                 "WHERE m.status='active' AND m.tai_san='Ngành điện' AND COALESCE(m.doi_tuong,'SPUBLIC')!='SPRIVATE'"
             ).fetchall()
         ]
+        lv_tba_coords: Dict[str, Tuple[float, float]] = {}
+        try:
+            for r_lv in conn.execute(
+                "SELECT ma_diem_do, lat, lon FROM ttht_lv_poles WHERE lk_type IN ('SPUBLIC','SPRIVATE') AND lat IS NOT NULL AND lon IS NOT NULL"
+            ).fetchall():
+                if r_lv["ma_diem_do"] not in lv_tba_coords:
+                    lv_tba_coords[r_lv["ma_diem_do"]] = (float(r_lv["lat"]), float(r_lv["lon"]))
+        except Exception:
+            pass
+        for st_r in rows:
+            if st_r["ma_diem_do"] in lv_tba_coords:
+                st_r["lat"], st_r["lon"] = lv_tba_coords[st_r["ma_diem_do"]]
         sdm_map = {r["ma_diem_do"]: float(r["sdm"] or 0.0) for r in rows}
         is1p_map = _load_station_1p_map(conn, sdm_map)
 
         poles_by_st: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-        for r in conn.execute("SELECT ma_diem_do, so_cot, feeder, lat, lon, lk_prev, lk_next FROM ttht_lv_poles").fetchall():
+        for r in conn.execute("SELECT ma_diem_do, so_cot, feeder, lat, lon, lk_prev, lk_next, lk_type FROM ttht_lv_poles").fetchall():
             poles_by_st[r["ma_diem_do"]].append(dict(r))
         loads_by_st: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
         for r in conn.execute("SELECT * FROM ttht_lv_pole_loads").fetchall():
@@ -604,6 +616,17 @@ def evaluate_tba_investment(
         if not st_row:
             raise ValueError(f"Không tìm thấy trạm {code}")
         st = dict(st_row)
+        lv_tba_coords_ev: Dict[str, Tuple[float, float]] = {}
+        try:
+            for r_lv in conn.execute(
+                "SELECT ma_diem_do, lat, lon FROM ttht_lv_poles WHERE lk_type IN ('SPUBLIC','SPRIVATE') AND lat IS NOT NULL AND lon IS NOT NULL"
+            ).fetchall():
+                if r_lv["ma_diem_do"] not in lv_tba_coords_ev:
+                    lv_tba_coords_ev[r_lv["ma_diem_do"]] = (float(r_lv["lat"]), float(r_lv["lon"]))
+        except Exception:
+            pass
+        if code in lv_tba_coords_ev:
+            st["lat"], st["lon"] = lv_tba_coords_ev[code]
         sdm = float(st.get("sdm") or 0.0)
 
         eff_sd, eff_ed = _resolve_rolling_30d_window(conn)
@@ -649,7 +672,8 @@ def evaluate_tba_investment(
         cluster_candidates: List[Dict[str, Any]] = []
         if st.get("lat") and st.get("lon"):
             for r in cand_nb_rows:
-                dkm = haversine_km(float(st["lat"]), float(st["lon"]), float(r["lat"]), float(r["lon"]))
+                nb_lat, nb_lon = lv_tba_coords_ev.get(r["ma_diem_do"], (float(r["lat"]), float(r["lon"])))
+                dkm = haversine_km(float(st["lat"]), float(st["lon"]), nb_lat, nb_lon)
                 if dkm <= 0.90 or r["ma_diem_do"] in adj_set:
                     cluster_candidates.append({
                         "ma_diem_do": r["ma_diem_do"],
