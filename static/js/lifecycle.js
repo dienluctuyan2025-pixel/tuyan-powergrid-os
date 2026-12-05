@@ -793,12 +793,15 @@ async function openTthtSyncModal() {
     const modeTag = compInfo?.ok
       ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">🟢 Companion Bridge Sẵn sàng (${_lcEsc(compInfo.host || 'Local')})</span>`
       : `<span class="px-2 py-0.5 rounded-full bg-blue-100 text-[#164397] font-bold">🟢 Đang chạy Local Server</span>`;
-    bridgeBanner = `<div class="bg-emerald-50/80 border border-emerald-200 rounded-xl p-3 space-y-2 text-[11px]">
+    bridgeBanner = `<div class="bg-emerald-50/90 border-2 border-emerald-300 rounded-xl p-3.5 space-y-2.5 text-[11px]">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>${modeTag} — Có thể bật Chrome 2FA và đồng bộ trực tiếp ngay trên máy này.</div>
-        <button id="tthtAutoLoginBtn" type="button" onclick="autoLoginTthtAction()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer whitespace-nowrap">🔐 Mở cửa sổ đăng nhập 2FA TTHT</button>
+        <div class="space-y-1">
+          <div>${modeTag}</div>
+          <div class="text-slate-700 font-medium"><b>Cầm tay chỉ việc:</b> 1️⃣ Bấm nút bên phải để bật ngay trang <b>ttht.cpc.vn</b> → 2️⃣ Đăng nhập SSO/2FA xong cửa sổ tự đóng → 3️⃣ Web <b>tự động đồng bộ dữ liệu</b> lên Cloud luôn!</div>
+        </div>
+        <button id="tthtAutoLoginBtn" type="button" onclick="autoLoginTthtAction()" class="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer whitespace-nowrap shadow-sm">🔐 Bấm Mở trang TTHT &amp; Tự Đồng bộ</button>
       </div>
-      <div id="tthtCompanionJobBox" class="text-[11px] text-slate-600 hidden"></div>
+      <div id="tthtCompanionJobBox" class="text-[11px] font-semibold text-[#164397] hidden"></div>
     </div>`;
   } else {
     const workerTag = hb.online
@@ -848,18 +851,21 @@ async function openTthtSyncModal() {
 
 async function autoLoginTthtAction() {
   const btn = document.getElementById('tthtAutoLoginBtn');
+  const jobBox = document.getElementById('tthtCompanionJobBox');
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang mở cửa sổ ttht.cpc.vn... (hãy đăng nhập xong)'; }
+  if (jobBox) { jobBox.classList.remove('hidden'); jobBox.textContent = '1️⃣ Cửa sổ đăng nhập ttht.cpc.vn đang bật lên — bạn chỉ cần đăng nhập xong, web sẽ tự bắt phiên và chạy Đồng bộ ngay...'; }
   try {
     const endpoint = window._tthtCompanionOk ? `${_COMPANION_URL}/ttht/auto-login` : '/api/ttht/auto-login';
     const res = await fetch(endpoint, { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Đăng nhập TTHT thất bại');
-    alert(`✅ Đã tự động bắt & đồng bộ Cookie TTHT lên Cloud thành công (${data.user?.username || ''} - ${data.feeder_count} xuất tuyến)!`);
-    openTthtSyncModal();
+    if (jobBox) { jobBox.classList.remove('hidden'); jobBox.textContent = `✅ Đã đăng nhập TTHT thành công (${data.user?.username || ''})! Đang tự động chuyển sang Đồng bộ Toàn lưới PC08EE...`; }
+    if (btn) { btn.textContent = '🔄 Đang tự động Đồng bộ TTHT...'; }
+    await runTthtGridSync('ttht');
   } catch (err) {
     alert('❌ ' + (err.message || err));
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '🔐 Mở cửa sổ đăng nhập 2FA TTHT'; }
+    if (btn) { btn.disabled = false; btn.textContent = '🔐 Bấm Mở trang TTHT & Tự Đồng bộ'; }
   }
 }
 
