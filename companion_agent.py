@@ -164,8 +164,20 @@ def _relay_poller_loop() -> None:
                 st = _cloud_api_get("/api/cloud/sync-status") or {}
                 job = st.get("job")
             if isinstance(job, dict) and job.get("status") == "pending" and not _JOB_STATE["running"]:
-                mode = str(job.get("mode") or "all").lower()
-                threading.Thread(target=_execute_sync, args=(mode, dict(job)), daemon=True).start()
+                # Peer-to-peer Claim-and-Verify across all 3 PCs so only 1 PC executes a job
+                import random
+                my_host = socket.gethostname()
+                time.sleep(random.uniform(0.15, 1.2))
+                chk_job = fb_get_json("sync_queue/latest") if fb_is_enabled() else (_cloud_api_get("/api/cloud/sync-status") or {}).get("job")
+                if isinstance(chk_job, dict) and chk_job.get("status") == "pending":
+                    mode = str(chk_job.get("mode") or "all").lower()
+                    claimed = dict(chk_job)
+                    claimed.update({"status": "running", "worker_host": my_host, "message": f"Máy {my_host} đang nhận lệnh ({mode.upper()})...", "updated_at": _now_str()})
+                    _push_job_state(claimed)
+                    time.sleep(0.6)
+                    verify = fb_get_json("sync_queue/latest") if fb_is_enabled() else (_cloud_api_get("/api/cloud/sync-status") or {}).get("job")
+                    if isinstance(verify, dict) and verify.get("worker_host") == my_host:
+                        threading.Thread(target=_execute_sync, args=(mode, claimed), daemon=True).start()
         except Exception:
             pass
         time.sleep(10)
