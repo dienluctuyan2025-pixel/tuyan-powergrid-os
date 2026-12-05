@@ -983,7 +983,30 @@ def _build_lv_tree_and_bfs(
     else:
         is_1p_station = bool(is_single_phase_station)
     v_root_pu = _calc_mba_vroot_pu(station_kva, sdm_val, cosfi)
-    pole_map = {p["so_cot"]: p for p in poles}
+    pole_map = {p["so_cot"]: dict(p) for p in poles}
+
+    # Load user-saved topology overrides (for TTHT field-entry mistakes)
+    topo_ov: Dict[str, Any] = {}
+    if conn is not None and ma_diem_do:
+        try:
+            ov_row = conn.execute("SELECT override_json, note, updated_at FROM lv_topology_overrides WHERE ma_diem_do=?", (ma_diem_do,)).fetchone()
+            if ov_row and ov_row["override_json"]:
+                topo_ov = json.loads(ov_row["override_json"]) or {}
+                topo_ov["_note"] = ov_row["note"] or ""
+                topo_ov["_updated_at"] = ov_row["updated_at"] or ""
+        except Exception:
+            topo_ov = {}
+    ov_root_pole = str(topo_ov.get("root_pole") or "").strip()
+    ov_pole_feeders: Dict[str, Set[str]] = {
+        str(k).strip(): {x.strip().upper() for x in str(v).split(",") if x.strip()}
+        for k, v in (topo_ov.get("pole_feeders") or {}).items()
+        if str(k).strip()
+    }
+    ov_connect_edges: List[Tuple[str, str]] = [
+        (str(pair[0]).strip(), str(pair[1]).strip())
+        for pair in (topo_ov.get("connect_edges") or [])
+        if isinstance(pair, (list, tuple)) and len(pair) == 2
+    ]
     total_weight = sum(float(l.get("load_weight") or 0) for l in loads.values())
     if total_weight <= 0:
         total_weight = float(max(1, len(poles)))
@@ -1068,6 +1091,15 @@ def _build_lv_tree_and_bfs(
         for sc, nb_sc, f_cur, f_nb in remaining_ties:
             tie_switches.append({"from": sc, "to": nb_sc, "feeders": f"{','.join(sorted(f_cur))}↔{','.join(sorted(f_nb))}"})
 
+    for sc_a, sc_b in ov_connect_edges:
+        if sc_a in pole_map and sc_b in pole_map and sc_a != sc_b:
+            ek = tuple(sorted((sc_a, sc_b)))
+            if ek not in seen_raw_edges:
+                seen_raw_edges.add(ek)
+                all_raw_edges.append((sc_a, sc_b))
+            undirected_adj[sc_a].append(sc_b)
+            undirected_adj[sc_b].append(sc_a)
+
     for k in list(undirected_adj.keys()):
         undirected_adj[k] = list(dict.fromkeys(undirected_adj[k]))
 
@@ -1075,6 +1107,17 @@ def _build_lv_tree_and_bfs(
     pole_feeder: Dict[str, str] = {}
     shared_poles_map: Dict[str, Set[str]] = {}
     for sc in pole_map:
+        if sc in ov_pole_feeders and ov_pole_feeders[sc]:
+            fset = set(ov_pole_feeders[sc])
+            if "TBA_TU" in fset or len(fset) >= 2:
+                if len(fset - {"TBA_TU"}) >= 2:
+                    shared_poles_map[sc] = set(fset - {"TBA_TU"})
+                    pole_feeder[sc] = sorted(shared_poles_map[sc])[0]
+                else:
+                    pole_feeder[sc] = next(iter(fset))
+                continue
+            pole_feeder[sc] = next(iter(fset))
+            continue
         fset = _get_pole_feeders(sc)
         if not sc.upper().startswith("R") and len(fset) >= 2:
             adj_f = {f for nb in undirected_adj.get(sc, []) for f in _get_pole_feeders(nb)}
@@ -1096,8 +1139,12 @@ def _build_lv_tree_and_bfs(
         sc for sc in pole_map
         if pole_feeder.get(sc) == "TBA_TU"
         or (pole_map[sc].get("feeder") or "").strip().upper() == "TBA_TU"
+        or (ov_root_pole and sc == ov_root_pole)
     ]
-    phys_seeds = list(tba_tu_poles)
+    if ov_root_pole and ov_root_pole in pole_map:
+        phys_seeds = [ov_root_pole] + [s for s in tba_tu_poles if s != ov_root_pole]
+    else:
+        phys_seeds = list(tba_tu_poles)
     if not phys_seeds and pole_map:
         if station_lat and station_lon:
             near_p = [
@@ -1242,11 +1289,20 @@ def _build_lv_tree_and_bfs(
             lat_c, lon_c = p_cur.get("lat"), p_cur.get("lon")
             if par and par in pole_map and pole_map[par].get("lat") and lat_c:
                 skm = haversine_km(pole_map[par]["lat"], pole_map[par]["lon"], lat_c, lon_c)
+                skm_clamped = max(0.015, min(0.3, skm))
+            elif par is None and (
+                cur in phys_seeds
+                or (ov_root_pole and cur == ov_root_pole)
+                or (pole_map[cur].get("feeder") or "").strip().upper() == "TBA_TU"
+                or _extract_feeder_name(cur) == "TBA_TU"
+            ):
+                # Root substation pole: only ~2m riser cable from transformer to LV cabinet (never add 15m GPS air gap)
+                skm_clamped = 0.002
             elif station_lat and station_lon and lat_c:
                 skm = haversine_km(station_lat, station_lon, lat_c, lon_c)
+                skm_clamped = max(0.015, min(0.3, skm))
             else:
-                skm = 0.04
-            skm_clamped = max(0.015, min(0.3, skm))
+                skm_clamped = 0.04
             span_km_map[cur] = skm_clamped
             span_km_map[(fd, cur)] = skm_clamped
             if feeder_specs and fd in feeder_specs:
@@ -1562,6 +1618,49 @@ def _build_lv_tree_and_bfs(
         for sc, p in pole_map.items()
     ]
 
+    # Audit raw TTHT topology anomalies so engineer sees and can override/fix field mistakes
+    topology_anomalies: List[Dict[str, Any]] = []
+    if phys_seeds and station_lat and station_lon:
+        hub0 = phys_seeds[0]
+        p_h0 = pole_map.get(hub0) or {}
+        if p_h0.get("lat") and p_h0.get("lon"):
+            gps_gap_m = round(haversine_km(station_lat, station_lon, float(p_h0["lat"]), float(p_h0["lon"])) * 1000.0, 1)
+            if gps_gap_m > 12.0:
+                topology_anomalies.append({
+                    "code": "GPS_OFFSET_HUB",
+                    "severity": "info",
+                    "title": f"Lệch tọa độ GPS Trạm ↔ Cột đầu ({hub0}) {gps_gap_m:.0f}m",
+                    "detail": f"Tọa độ TBA và cột đầu nguồn {hub0} trên TTHT lệch {gps_gap_m:.0f}m. Đã tự khóa cáp tổng = 2m để không cộng khống {gps_gap_m:.0f}m không khí.",
+                })
+    if len(phys_seeds) >= 2:
+        topology_anomalies.append({
+            "code": "MULTI_HUB_POLES",
+            "severity": "warning",
+            "title": f"Có {len(phys_seeds)} cột gắn đầu trạm: {', '.join(phys_seeds[:4])}",
+            "detail": "Trên TTHT có nhiều cột cùng khai báo gốc TBA. Bạn có thể chỉ định lại 1 cột đặt TBA chuẩn.",
+        })
+    for fd_chk, ord_chk in orders.items():
+        if fd_chk == "TBA_TU" or not ord_chk:
+            continue
+        fd_only = [c for c, _, _ in ord_chk if pole_feeder.get(c) == fd_chk and "/" not in c]
+        if fd_only:
+            first_c = fd_only[0]
+            m_num = re.search(r"(\d+)$", first_c)
+            if m_num and int(m_num.group(1)) >= 2 and f"{fd_chk}1" not in pole_map:
+                topology_anomalies.append({
+                    "code": "MISSING_FIRST_POLE",
+                    "severity": "warning",
+                    "title": f"Lộ {fd_chk} nhảy cóc từ {first_c} (thiếu cột {fd_chk}1)",
+                    "detail": f"Dữ liệu TTHT không có cột {fd_chk}1; nhân viên thu thập có thể đã nhập thiếu hoặc gộp vào tên cột chung.",
+                })
+    if tie_switches:
+        topology_anomalies.append({
+            "code": "FAKE_TIE_LOOP",
+            "severity": "warning",
+            "title": f"Phát hiện {len(tie_switches)} liên kết vòng/nhầm giữa các lộ",
+            "detail": ", ".join(f"{t['from']}↔{t['to']} ({t['feeders']})" for t in tie_switches[:4]),
+        })
+
     return {
         "feeders": feeder_summary,
         "pole_map": pole_map,
@@ -1585,6 +1684,8 @@ def _build_lv_tree_and_bfs(
         "wire_confidence_pct": resolved_cond.get("confidence_pct", 0.0),
         "tie_switches": tie_switches,
         "island_poles": island_poles,
+        "topology_anomalies": topology_anomalies,
+        "topology_override": topo_ov,
         "_bfs_ctx": {
             "children": children,
             "orders": orders,
@@ -4693,6 +4794,8 @@ def analyze_lv_transfer(
         "tie_switches": tree["tie_switches"] if tree else [],
         "island_poles": tree["island_poles"] if tree else [],
         "island_count": len(tree["island_poles"]) if tree else 0,
+        "topology_anomalies": tree.get("topology_anomalies", []) if tree else [],
+        "topology_override": tree.get("topology_override", {}) if tree else {},
         "temp_50c": True,
         "vt12_ratios": vt12_ratios,
         "vt12_equiv_hours": round(sum((r ** 2) * dur for r, (_, _, dur) in zip(vt12_ratios, VT12_SLOTS)) * 365.0, 1),
