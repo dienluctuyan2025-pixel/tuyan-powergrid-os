@@ -110,39 +110,70 @@ def _execute_sync(mode: str, fb_job: Dict[str, Any] | None = None) -> None:
 
         init_db()
         msgs = []
+        step_errors = []
         if mode in ("ttht", "all"):
-            _JOB_STATE.update({"message": "Đang đồng bộ lưới GIS & cột 0.4kV từ ttht.cpc.vn...", "updated_at": _now_str()})
-            res_ttht = sync_ttht_grid("PC08EE")
-            st_cnt = res_ttht.get("matched_stations", res_ttht.get("gis_count", 0))
-            ln_cnt = res_ttht.get("lines", res_ttht.get("line_count", 0))
-            poles_cnt = res_ttht.get("poles_scanned", 0)
-            msgs.append(f"TTHT: {st_cnt} trạm, {ln_cnt} đường dây, {poles_cnt} cột")
+            skip_ttht_now = False
+            if fb_job and fb_job.get("source") == "auto_watchdog":
+                # If TTHT already synced today, skip slow full TTHT re-pull in auto_watchdog so Doxa2 runs immediately
+                try:
+                    from datetime import datetime
+                    from app.db.database import get_conn
+                    c_chk = get_conn()
+                    try:
+                        r_ls = c_chk.execute("SELECT value_json FROM app_settings WHERE key='ttht_last_sync'").fetchone()
+                        if r_ls and str(r_ls[0] or "").startswith(datetime.now().strftime("%Y-%m-%d")):
+                            skip_ttht_now = True
+                    finally:
+                        c_chk.close()
+                except Exception:
+                    pass
+            if not skip_ttht_now:
+                try:
+                    _JOB_STATE.update({"message": "Đang đồng bộ lưới GIS & cột 0.4kV từ ttht.cpc.vn...", "updated_at": _now_str()})
+                    res_ttht = sync_ttht_grid("PC08EE")
+                    st_cnt = res_ttht.get("matched_stations", res_ttht.get("gis_count", 0))
+                    ln_cnt = res_ttht.get("lines", res_ttht.get("line_count", 0))
+                    poles_cnt = res_ttht.get("poles_scanned", 0)
+                    msgs.append(f"TTHT: {st_cnt} trạm, {ln_cnt} dây, {poles_cnt} cột")
+                except Exception as ex_tt:
+                    step_errors.append(f"TTHT: {ex_tt}")
+                    msgs.append("TTHT: lỗi timeout (bỏ qua sang Doxa2)")
+            else:
+                msgs.append("TTHT: đã có hôm nay")
 
         if mode in ("doxa2", "all"):
-            _JOB_STATE.update({"message": "Đang tải số liệu công tơ & TBA từ Doxa2...", "updated_at": _now_str()})
-            from app.main import _run_pipeline_bg, compute_smart_quick_range
-            s_dt, e_dt = compute_smart_quick_range(90)
-            _run_pipeline_bg(s_dt, e_dt, None, True)
-            msgs.append(f"Doxa2 TBA: {s_dt}→{e_dt}")
+            try:
+                _JOB_STATE.update({"message": "Đang tải số liệu công tơ & TBA từ Doxa2...", "updated_at": _now_str()})
+                from app.main import _run_pipeline_bg, compute_smart_quick_range
+                s_dt, e_dt = compute_smart_quick_range(90)
+                _run_pipeline_bg(s_dt, e_dt, None, True)
+                msgs.append(f"Doxa2 TBA: {s_dt}→{e_dt}")
+            except Exception as ex_dx:
+                step_errors.append(f"Doxa2 TBA: {ex_dx}")
+                msgs.append("Doxa2 TBA: lỗi")
 
         if mode in ("doxa2", "all", "lv_doxa2"):
-            _JOB_STATE.update({"message": "Đang kéo đo đếm công tơ KH 0.4kV từ Doxa2...", "updated_at": _now_str()})
-            from app.services.lv_doxa_loader import sync_all_lv_doxa2_customers
+            try:
+                _JOB_STATE.update({"message": "Đang kéo đo đếm công tơ KH 0.4kV từ Doxa2...", "updated_at": _now_str()})
+                from app.services.lv_doxa_loader import sync_all_lv_doxa2_customers
 
-            def _lv_prog(done: int, total: int, ok_c: int, fail_c: int) -> None:
-                pmsg = f"Đang kéo công tơ KH 0.4kV: {done}/{total} trạm (OK {ok_c}, lỗi {fail_c})..."
-                _JOB_STATE.update({"message": pmsg, "updated_at": _now_str()})
-                if fb_job:
-                    fb_job.update({"status": "running", "message": pmsg, "updated_at": _now_str()})
-                    _push_job_state(fb_job)
+                def _lv_prog(done: int, total: int, ok_c: int, fail_c: int) -> None:
+                    pmsg = f"Đang kéo công tơ KH 0.4kV: {done}/{total} trạm (OK {ok_c}, lỗi {fail_c})..."
+                    _JOB_STATE.update({"message": pmsg, "updated_at": _now_str()})
+                    if fb_job:
+                        fb_job.update({"status": "running", "message": pmsg, "updated_at": _now_str()})
+                        _push_job_state(fb_job)
 
-            stale_h = 3.5 if mode == "all" else 0.0
-            lv_res = sync_all_lv_doxa2_customers(madviqly="PC08EE", max_workers=6, only_stale_hours=stale_h, progress_cb=_lv_prog)
-            msgs.append(f"KH 0.4kV: {lv_res.get('synced', 0)}/{lv_res.get('attempted', 0)} trạm (lỗi {lv_res.get('failed_count', 0)})")
-            if lv_res.get("failed_count", 0) > 0:
-                _JOB_STATE["last_error"] = f"{lv_res['failed_count']} trạm KH 0.4kV lỗi Doxa2"
-            else:
-                _JOB_STATE["last_error"] = ""
+                stale_h = 3.5 if mode == "all" else 0.0
+                lv_res = sync_all_lv_doxa2_customers(madviqly="PC08EE", max_workers=4, only_stale_hours=stale_h, progress_cb=_lv_prog)
+                msgs.append(f"KH 0.4kV: {lv_res.get('synced', 0)}/{lv_res.get('attempted', 0)} trạm (lỗi {lv_res.get('failed_count', 0)})")
+                if lv_res.get("failed_count", 0) > 0:
+                    step_errors.append(f"{lv_res['failed_count']} trạm KH 0.4kV lỗi Doxa2")
+            except Exception as ex_lv:
+                step_errors.append(f"KH 0.4kV: {ex_lv}")
+                msgs.append("KH 0.4kV: lỗi")
+
+        _JOB_STATE["last_error"] = " | ".join(step_errors)[:200] if step_errors else ""
 
         _JOB_STATE.update({"message": "Đang nén & đẩy CSDL mới lên Cloud Vercel...", "updated_at": _now_str()})
         _push_db_to_vercel_release()
@@ -233,6 +264,7 @@ def _relay_poller_loop() -> None:
                     auto_job = {
                         "status": "running",
                         "mode": "all",
+                        "source": "auto_watchdog",
                         "worker_host": socket.gethostname(),
                         "message": f"Watchdog ({socket.gethostname()}): Phát hiện VPN online & dữ liệu cũ — tự động đồng bộ bù...",
                         "updated_at": _now_str(),
