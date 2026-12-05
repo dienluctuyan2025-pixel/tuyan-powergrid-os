@@ -509,13 +509,31 @@ def sync_lv_with_doxa2(
             from app.services.ttht_sync import haversine_km
             conn_nb = get_conn()
             try:
-                ga = conn_nb.execute("SELECT lat, lon FROM ttht_tba_gis WHERE ma_diem_do=?", (code,)).fetchone()
+                lv_coords: Dict[str, Tuple[float, float]] = {}
+                try:
+                    for r_lv in conn_nb.execute(
+                        "SELECT ma_diem_do, lat, lon FROM ttht_lv_poles WHERE lk_type IN ('SPUBLIC','SPRIVATE') AND lat IS NOT NULL AND lon IS NOT NULL"
+                    ).fetchall():
+                        if r_lv["ma_diem_do"] not in lv_coords:
+                            lv_coords[r_lv["ma_diem_do"]] = (float(r_lv["lat"]), float(r_lv["lon"]))
+                except Exception:
+                    pass
+
+                gis_coords: Dict[str, Tuple[float, float]] = {}
+                for gr in conn_nb.execute("SELECT ma_diem_do, lat, lon FROM ttht_tba_gis WHERE lat IS NOT NULL AND lon IS NOT NULL").fetchall():
+                    gis_coords[gr["ma_diem_do"]] = (float(gr["lat"]), float(gr["lon"]))
+                for _mc, (_tlat, _tlon) in lv_coords.items():
+                    gis_coords[_mc] = (_tlat, _tlon)
+
+                ga_coord = gis_coords.get(code)
                 nb_cands: List[Tuple[float, str]] = []
-                if ga and ga["lat"] and ga["lon"]:
-                    for gr in conn_nb.execute("SELECT ma_diem_do, lat, lon FROM ttht_tba_gis WHERE ma_diem_do!=? AND lat IS NOT NULL AND lon IS NOT NULL", (code,)).fetchall():
-                        dm = haversine_km(ga["lat"], ga["lon"], gr["lat"], gr["lon"]) * 1000.0
+                if ga_coord:
+                    for nb_mc, (nlat, nlon) in gis_coords.items():
+                        if nb_mc == code:
+                            continue
+                        dm = haversine_km(ga_coord[0], ga_coord[1], nlat, nlon) * 1000.0
                         if dm <= 1000.0:
-                            nb_cands.append((dm, gr["ma_diem_do"]))
+                            nb_cands.append((dm, nb_mc))
                     nb_cands.sort(key=lambda x: x[0])
             finally:
                 conn_nb.close()
