@@ -1021,7 +1021,15 @@ def _build_lv_tree_and_bfs(
     # already have a path to TBA_TU (i.e. it genuinely closes a loop, per PSSAdept-6).
     # Hub-fed links like CA1 <-> B2 or CA1 <-> B1/1 remain energized feed edges.
     if candidate_tie_edges:
-        tba_seeds = [sc for sc in pole_map if _extract_feeder_name(sc) == "TBA_TU"]
+        tba_seeds = [
+            sc for sc in pole_map
+            if (pole_map[sc].get("feeder") or "").strip().upper() == "TBA_TU"
+            or _extract_feeder_name(sc) == "TBA_TU"
+        ]
+        if not tba_seeds and pole_map and station_lat and station_lon:
+            gps_p = [sc for sc, po in pole_map.items() if po.get("lat") and po.get("lon")]
+            if gps_p:
+                tba_seeds = [min(gps_p, key=lambda sc: haversine_km(station_lat, station_lon, pole_map[sc]["lat"], pole_map[sc]["lon"]))]
         reach_set: Set[str] = set()
         if tba_seeds:
             tq: deque[str] = deque(tba_seeds)
@@ -1084,7 +1092,11 @@ def _build_lv_tree_and_bfs(
             pole_feeder[sc] = _extract_feeder_name(sc)
 
     # Global physical spanning tree from TBA seeds to get true distance-from-TBA depth & parent
-    tba_tu_poles = [sc for sc in pole_map if pole_feeder.get(sc) == "TBA_TU"]
+    tba_tu_poles = [
+        sc for sc in pole_map
+        if pole_feeder.get(sc) == "TBA_TU"
+        or (pole_map[sc].get("feeder") or "").strip().upper() == "TBA_TU"
+    ]
     phys_seeds = list(tba_tu_poles)
     if not phys_seeds and pole_map:
         if station_lat and station_lon:
@@ -1120,6 +1132,23 @@ def _build_lv_tree_and_bfs(
             for nb_r in undirected_adj.get(cur_r, []):
                 if nb_r not in tba_reachable:
                     rq.append((nb_r, cur_r, dpt_r + 1))
+
+    # Smart Hub Feeder Recovery: if a hub/shared pole (e.g. CB1, BC1, CA1) is the sole physical parent
+    # feeding a branch pole of another feeder (e.g. A2 when TTHT missed 'A' in 'CB1'), attach that feeder
+    # to shared_poles_map[hub] so the branch is fed directly from the hub instead of spawning a fake root!
+    for sc_c, par_h in phys_parent.items():
+        fd_c = pole_feeder.get(sc_c)
+        if not fd_c or fd_c == "TBA_TU" or sc_c.upper().startswith("R"):
+            continue
+        if par_h in shared_poles_map or (pole_map.get(par_h, {}).get("feeder") or "").strip().upper() == "TBA_TU":
+            if par_h in shared_poles_map:
+                shared_poles_map[par_h].add(fd_c)
+            elif phys_depth.get(par_h, 99) <= 1:
+                # Hub pole with db.feeder=='TBA_TU' feeding multiple feeders (e.g. CB1 -> A2, B2, C2)
+                child_fds = {pole_feeder.get(ch) for ch in undirected_adj.get(par_h, []) if phys_parent.get(ch) == par_h and pole_feeder.get(ch) not in (None, "TBA_TU")}
+                if len(child_fds) >= 2:
+                    shared_poles_map[par_h] = set(child_fds)
+                    pole_feeder[par_h] = sorted(child_fds)[0]
 
     children: Dict[str, List[str]] = defaultdict(list)
     roots_by_feeder: Dict[str, List[str]] = defaultdict(list)
