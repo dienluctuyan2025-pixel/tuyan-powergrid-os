@@ -6,7 +6,9 @@ and EVNCPC techno-economic appraisal (Suất đầu tư + 15-year NPV / B/C / FI
 
 from __future__ import annotations
 
+import json
 import math
+import os
 from collections import defaultdict, deque
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -51,6 +53,38 @@ INVESTMENT_UNIT_COSTS: Dict[str, Any] = {
     "price_esc_sell": 0.0495,        # Annual escalation of sell price
     "load_growth_rate": 0.05,        # Annual load growth (~5%/yr -> 2029 horizon)
 }
+
+
+_MV_NODES_CACHE: Dict[str, List[Tuple[float, float]]] = {}
+
+
+def _load_mv_line_nodes(xt_raw: str) -> List[Tuple[float, float]]:
+    """Load real 22kV line node coordinates (WGS84) from mv_22kv_snapshot.json for accurate MV spur distance."""
+    xt_key = (xt_raw or "").strip().upper().replace("/", "")
+    if not xt_key:
+        return []
+    if not _MV_NODES_CACHE:
+        snap_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data_static", "mv_22kv_snapshot.json")
+        if os.path.exists(snap_path):
+            try:
+                with open(snap_path, "r", encoding="utf-8") as f:
+                    snap = json.load(f)
+                det = snap.get("feeder_details") or {}
+                for fk, fobj in det.items():
+                    pts: List[Tuple[float, float]] = []
+                    seen: Set[Tuple[int, int]] = set()
+                    for seg in fobj.get("map_segments") or []:
+                        for lat_k, lon_k in (("lat1", "lon1"), ("lat2", "lon2")):
+                            la, lo = seg.get(lat_k), seg.get(lon_k)
+                            if la is not None and lo is not None:
+                                rk = (int(round(float(la) * 1e5)), int(round(float(lo) * 1e5)))
+                                if rk not in seen:
+                                    seen.add(rk)
+                                    pts.append((float(la), float(lo)))
+                    _MV_NODES_CACHE[fk.upper().replace("/", "")] = pts
+            except Exception:
+                pass
+    return _MV_NODES_CACHE.get(xt_key, [])
 
 
 def compute_feeder_radii_and_lengths(
@@ -575,16 +609,33 @@ def evaluate_tba_investment(
             (code,),
         ).fetchall()
         adj_rows = []
+        cluster_candidates: List[Dict[str, Any]] = []
         if st.get("lat") and st.get("lon"):
             for r in cand_nb_rows:
                 dkm = haversine_km(float(st["lat"]), float(st["lon"]), float(r["lat"]), float(r["lon"]))
+                if dkm <= 0.90 or r["ma_diem_do"] in adj_set:
+                    cluster_candidates.append({
+                        "ma_diem_do": r["ma_diem_do"],
+                        "ten_tba": r["ten_tba"],
+                        "sdm": float(r["sdm"] or 0.0),
+                        "xt": r["xt"] or "",
+                        "lat": float(r["lat"]),
+                        "lon": float(r["lon"]),
+                        "dist_orig_km": dkm,
+                    })
                 if dkm <= 0.65 or r["ma_diem_do"] in adj_set:
                     adj_rows.append({"neighbor_code": r["ma_diem_do"], "distance_km": dkm, "ten_tba": r["ten_tba"], "sdm": r["sdm"], "xt": r["xt"]})
             adj_rows.sort(key=lambda x: x["distance_km"])
             adj_rows = adj_rows[:5]
-        nb_codes = [r["neighbor_code"] for r in adj_rows]
+        nb_codes = list({r["ma_diem_do"] for r in cluster_candidates} | {r["neighbor_code"] for r in adj_rows})
         nb_peaks = _load_station_peaks(conn, eff_sd, eff_ed, cutoff_dates=cutoffs) if nb_codes else {}
-        nb_1p = _load_station_1p_map(conn, {r["neighbor_code"]: float(r["sdm"] or 0.0) for r in adj_rows}) if nb_codes else {}
+        nb_1p = _load_station_1p_map(conn, {r["ma_diem_do"]: float(r["sdm"] or 0.0) for r in cluster_candidates}) if nb_codes else {}
+        for cc in cluster_candidates:
+            nsdm_c = cc["sdm"]
+            npk_c = float(nb_peaks.get(cc["ma_diem_do"], 0.0))
+            cc["s_max_kva"] = round(npk_c, 1)
+            cc["load_pct"] = round(npk_c / nsdm_c * 100.0, 1) if nsdm_c > 0 else 0.0
+            cc["is_1p"] = nb_1p.get(cc["ma_diem_do"], False)
         transfer_neighbors: List[Dict[str, Any]] = []
         for r in adj_rows:
             nc = r["neighbor_code"]
@@ -606,7 +657,7 @@ def evaluate_tba_investment(
                     "spare_kva": spare_kva,
                 })
 
-        # Same-XT 22kV stations for realistic MV spur estimation
+        # Same-XT 22kV stations + real MV line nodes from PSSAdept snapshot for realistic MV spur estimation
         mv_pts = [
             (float(r["lat"]), float(r["lon"]))
             for r in conn.execute(
@@ -614,6 +665,7 @@ def evaluate_tba_investment(
                 (st.get("xt") or "", code),
             ).fetchall()
         ]
+        mv_pts.extend(_load_mv_line_nodes(st.get("xt") or ""))
 
         tree = _build_lv_tree_and_bfs(
             poles, loads, s_max, st.get("lat"), st.get("lon"),
@@ -637,7 +689,7 @@ def evaluate_tba_investment(
     options: List[Dict[str, Any]] = []
     f_params = {**INVESTMENT_UNIT_COSTS, **(financial_params or {}), "load_growth_rate": max(0.01, float(load_growth_pct or 5.0) / 100.0)}
 
-    # --- OPTION 1: Reconductoring / 2nd Circuit ABC (trace full trunk from root MBA to bottleneck nodes) ---
+    # --- OPTION 1: Reconductoring / 2nd Circuit ABC (Anti-fragmentation + Scenario Classification) ---
     up_spec = CONDUCTOR_SPECS.get(reconductor_wire, CONDUCTOR_SPECS["ABC95_70"])
     up_r1 = float(up_spec.get("r1") or 999.0)
     sp_map_rec = dict(ctx["span_spec_map"])
@@ -663,10 +715,30 @@ def evaluate_tba_investment(
             cur_k = (fd_t, par_p)
             guard += 1
 
+    # Anti-fragmentation & Scenario detection: check whether head-of-feeder trunk is already healthy
+    head_healthy_fds: Set[str] = set()
+    head_root_edges: Set[Tuple[str, str]] = set()
+    for fd_chk, ord_chk in (ctx.get("orders") or {}).items():
+        if fd_chk == "TBA_TU" or not ord_chk:
+            continue
+        for cur_c, _, dpt_c in ord_chk:
+            if dpt_c <= 2:
+                head_root_edges.add((fd_chk, cur_c))
+        head_edges = [edge_lookup.get((fd_chk, cur_c)) for cur_c, _, dpt_c in ord_chk if dpt_c <= 2 and (fd_chk, cur_c) in edge_lookup]
+        if head_edges and all(
+            float(he.get("loading_pct") or 0.0) < 28.0
+            and float(he.get("vdrop_to_pct") or 0.0) < 1.2
+            and (he.get("wire_type") or "") in ("ABC95", "ABC120", "ABC95_70", "ABC95_95")
+            for he in head_edges if he
+        ):
+            head_healthy_fds.add(fd_chk)
+
     rec_km = 0.0
     seen_rec_edges: Set[Tuple[str, str]] = set()
     rec_edges_list: List[List[str]] = []
     rec_spans_raw: List[Dict[str, Any]] = []
+    has_head_upgrade = False
+    has_parallel_express = False
     for fd_e, to_p in upgrade_keys:
         e = edge_lookup.get((fd_e, to_p))
         if not e:
@@ -681,8 +753,15 @@ def evaluate_tba_investment(
         # Only upgrade spans carrying meaningful load/drop (skip 0-15A dead-end tails where upgrading saves <0.05% Vd)
         i_e_val = float(e.get("i_amp") or 0.0)
         ld_e_val = float(e.get("loading_pct") or 0.0)
+        vd_e_val = float(e.get("vdrop_to_pct") or 0.0)
         if i_e_val < 18.0 and ld_e_val < 12.0:
             continue
+        if fd_e in head_healthy_fds and ld_e_val < 25.0 and vd_e_val < 1.5:
+            continue  # Scenario C: head trunk already healthy (>=ABC95, <28% load), upgrade bottleneck branch only
+        if is_par_step:
+            has_parallel_express = True
+        if (fd_e, to_p) in head_root_edges:
+            has_head_upgrade = True
         sp_map_rec[(fd_e, to_p)] = new_sp_e
         sp_map_rec[to_p] = new_sp_e
         rec_edges_list.append([from_p, to_p])
@@ -704,7 +783,7 @@ def evaluate_tba_investment(
                 "is_parallel": is_par_step,
                 "method": method_str,
                 "i_amp": round(i_e_val, 1),
-                "vdrop_before_pct": round(float(e.get("vdrop_to_pct") or 0.0), 2),
+                "vdrop_before_pct": round(vd_e_val, 2),
                 "_direct_tr": span_dir_tr,
                 "capex_tr": round(span_dir_tr * float(f_params["indirect_factor"]), 2),
             })
@@ -777,10 +856,19 @@ def evaluate_tba_investment(
             {"item": "Kẹp rẽ nhánh cách điện IPC", "unit": "cái", "qty": len(par_poles) * 4 if par_poles else max(4, n_segs * 4), "note": "Đấu lèo mạch 2 / rẽ nhánh 3P+N"},
             {"item": "Bộ tiếp địa lặp lại 0.4kV (R ≤ 10 Ω)", "unit": "bộ", "qty": max(1, int(total_m_net // 200)), "note": "Chu kỳ ~200m/điểm"},
         ])
+        rec_scenario = (
+            "Kịch bản B (Express Feeder / Mạch 2): Kéo mạch 2 từ Tủ tổng TBA đi song song tới nút chia tải (ưu tiên tách lèo giữa tuyến nếu cột chịu lực tốt)"
+            if (has_parallel_express and has_head_upgrade)
+            else (
+                "Kịch bản A (Nghẽn đầu nguồn): Kéo đồng bộ từ Tủ tổng TBA tới hết đoạn trục chính mang tải cao"
+                if has_head_upgrade
+                else "Kịch bản C (Đầu nguồn khỏe): Không kéo lại từ TBA, chỉ thay đồng bộ trọn nhánh rẽ bị nghẽn"
+            )
+        )
         rec_construction_note = (
-            "Kiểm tra khả năng chịu lực cột BTLT & tăng cường néo hãm tại cột đầu/cuối/góc trước khi căng thêm mạch 2; thu hồi dây cũ tại các đoạn thay thế."
+            f"{rec_scenario}. Gộp thành {n_segs} đoạn tuyến liên tục (tránh vá manh mún); kiểm tra khả năng chịu lực cột BTLT & tăng cường néo hãm tại cột đầu/cuối/góc trước khi căng mạch 2."
             if par_poles
-            else "Cắt điện từng lộ hoặc thi công thay dây có giá đỡ tạm, thu hồi dây cũ nhập kho."
+            else f"{rec_scenario}. Gộp thành {n_segs} đoạn tuyến liên tục; cắt điện từng lộ hoặc thi công thay dây có giá đỡ tạm, thu hồi dây cũ nhập kho."
         )
         loss_rec_kw = float(bfs_rec["total_loss_kw"])
         vdrop_rec = float(bfs_rec["max_vdrop_pct"])
@@ -794,6 +882,7 @@ def evaluate_tba_investment(
         options.append({
             "type": "RECONDUCTOR",
             "title": f"Nâng tiết diện / Kéo mạch 2 trục chính ĐZHA ({reconductor_wire}, {rec_km:.3f} km)",
+            "reconductor_scenario": rec_scenario,
             "reconductor_km": round(rec_km, 3),
             "reconductor_edges": rec_edges_list,
             "reconductor_spans": rec_spans_raw,
@@ -841,6 +930,8 @@ def evaluate_tba_investment(
                 bad_fds.add(fk)
         p_fd_map = tree.get("pole_feeder") or {}
         by_fd_cands: Dict[str, List[Tuple[float, str, List[str], float]]] = defaultdict(list)
+        # Dynamic balanced target cut: bring overloaded Old TBA down toward ~55% loading when possible
+        target_cut_kva = max(0.30 * s_max, min(0.60 * s_max, s_max - 0.55 * sdm)) if sdm > 0 else 0.40 * s_max
         for sc_p, ds_p in sub_list_map.items():
             fd_p = p_fd_map.get(sc_p) or ""
             if fd_p == "TBA_TU" or len(ds_p) < 3:
@@ -848,7 +939,7 @@ def evaluate_tba_investment(
             sk_v = float(sub_kva_map.get(sc_p, 0.0))
             if sk_v < max(10.0, 0.08 * s_max) or sk_v > 0.75 * s_max:
                 continue
-            score_c = abs(sk_v - 0.35 * s_max) + (15.0 if sc_p in sh_map else 0.0)
+            score_c = abs(sk_v - target_cut_kva) + (15.0 if sc_p in sh_map else 0.0)
             by_fd_cands[fd_p].append((score_c, sc_p, ds_p, sk_v))
         # Take top 6 balanced cuts from every violating feeder first, then others
         for fd_k in sorted(by_fd_cands.keys(), key=lambda x: (0 if x in bad_fds else 1, -float((geom_bef.get("feeder_radii_m") or {}).get(x, 0.0)))):
@@ -969,11 +1060,16 @@ def evaluate_tba_investment(
 
         if mv_pts:
             nearest_mv_km = min(haversine_km(cent_lat, cent_lon, mlat, mlon) for mlat, mlon in mv_pts)
-            mv_est_km = round(max(0.05, min(0.80, nearest_mv_km * 1.15)), 3)
+            mv_est_km = round(max(0.02, min(0.80, nearest_mv_km * 1.15)), 3)
         elif st.get("lat") and st.get("lon"):
             mv_est_km = round(max(0.05, min(0.80, haversine_km(cent_lat, cent_lon, float(st["lat"]), float(st["lon"])) * 1.15)), 3)
         else:
             mv_est_km = 0.25
+        mv_snap_note = (
+            f"Vị trí đặt gần trục 22kV hiện hữu (~{mv_est_km*1000:.0f}m), thuận lợi đấu nối trực tiếp giảm nhánh rẽ 22kV."
+            if mv_est_km <= 0.12
+            else f"Cần kéo nhánh rẽ 22kV khoảng {mv_est_km:.2f} km từ tuyến 22kV hiện hữu."
+        )
         sp_po = pmap.get(sp_pole) or {}
         if sp_po.get("lat") and sp_po.get("lon") and hub_pole != sp_pole:
             lv_est_km = round(max(0.06, min(0.25, haversine_km(cent_lat, cent_lon, float(sp_po["lat"]), float(sp_po["lon"])) * 1.15)), 3)
@@ -1000,7 +1096,52 @@ def evaluate_tba_investment(
             {"item": "Cáp hạ áp xuất tuyến mới ABC 4x95 đấu vào lưới tách", "unit": "m", "qty": round(lv_est_km * 1000.0 * 1.05, 0), "note": f"Cấp điện cho vùng {len(ds_p)} cột tách từ {sp_pole}"},
             {"item": "Bộ kẹp néo cắt tách ranh giới + tiếp địa trạm (R ≤ 4 Ω)", "unit": "bộ", "qty": 2, "note": f"Cắt lèo/tách lưới vĩnh viễn tại cột {sp_pole}"},
         ]
-        new_tba_note = f"Cắt tách {len(ds_p)} cột hạ lưu từ cột {sp_pole} ({sk_new:.1f} kVA) chuyển sang TBA mới {new_sdm} kVA đặt gần cột {hub_pole}; kiểm tra hành lang tuyến 22kV ({mv_est_km:.2f} km)."
+        # Future inter-station load transfer & Tie-Point plan (for Tab 9 post-investment balancing)
+        sp_fd = (tree.get("pole_feeder") or {}).get(sp_pole, "")
+        sp_parent = parent_lookup.get((sp_fd, sp_pole), "")
+        vd_old_at_parent = float((bfs_old_aft.get("vdrop_by_fd") or {}).get((sp_fd, sp_parent), (bfs_old_aft.get("vdrop_by_pole") or {}).get(sp_parent, 0.0))) if sp_parent else 0.0
+        vd_new_at_sp = float((bfs_new.get("vdrop_by_pole") or {}).get(sp_pole, 0.0))
+        old_ld_aft = round(rem_s_old / sdm * 100.0, 1) if sdm > 0 else 0.0
+        new_ld_aft = round(sk_new / new_sdm * 100.0, 1) if new_sdm > 0 else 0.0
+        new_spare_kva = round(max(0.0, 0.80 * new_sdm - sk_new), 1)
+        old_spare_kva = round(max(0.0, 0.80 * sdm - rem_s_old), 1)
+        hub_po = pmap.get(hub_pole) or {}
+        h_lat = float(hub_po.get("lat") or cent_lat)
+        h_lon = float(hub_po.get("lon") or cent_lon)
+        cluster_relief = []
+        for cc in cluster_candidates:
+            if (not is_1p) and cc.get("is_1p"):
+                continue
+            d_hub_m = round(haversine_km(h_lat, h_lon, cc["lat"], cc["lon"]) * 1000.0, 0)
+            if d_hub_m <= 480.0 and (cc["load_pct"] >= 65.0 or d_hub_m <= 350.0):
+                cluster_relief.append({
+                    "ma_diem_do": cc["ma_diem_do"],
+                    "ten_tba": _format_tba_display_name(cc["ten_tba"] or cc["ma_diem_do"], {"xt": cc["xt"]}),
+                    "dist_from_hub_m": d_hub_m,
+                    "load_pct": cc["load_pct"],
+                    "s_max_kva": cc["s_max_kva"],
+                    "sdm_kva": cc["sdm"],
+                })
+        cluster_relief.sort(key=lambda x: (-x["load_pct"], x["dist_from_hub_m"]))
+
+        tie_point_plan = {
+            "tie_pole_new_side": sp_pole,
+            "tie_pole_old_side": sp_parent or sp_pole,
+            "feeder": sp_fd,
+            "vdrop_diff_pct": round(abs(vd_old_at_parent - vd_new_at_sp), 2),
+            "old_spare_after_kva": old_spare_kva,
+            "new_spare_after_kva": new_spare_kva,
+            "load_balance_gap_pct": round(abs(old_ld_aft - new_ld_aft), 1),
+            "operation_note": (
+                f"Giữ dây liên thông đặt Điểm mở thường xuyên (Tie-Point) giữa cột {sp_parent or sp_pole} (Trạm cũ, dư {old_spare_kva:.0f} kVA) "
+                f"và cột {sp_pole} (Trạm mới {new_sdm} kVA, dư {new_spare_kva:.0f} kVA). Về sau có thể dịch điểm mở ±2 khoảng cột trên Tab 9 để san tải N-1 0 đồng."
+            ),
+        }
+
+        new_tba_note = (
+            f"Cắt tách {len(ds_p)} cột hạ lưu từ cột {sp_pole} ({sk_new:.1f} kVA) chuyển sang TBA mới {new_sdm} kVA đặt gần cột {hub_pole}. "
+            f"{mv_snap_note} {tie_point_plan['operation_note']}"
+        )
 
         cand_obj = {
             "type": "NEW_TBA",
@@ -1011,6 +1152,10 @@ def evaluate_tba_investment(
             "hub_lon": round(cent_lon, 6),
             "new_tba_sdm_kva": new_sdm,
             "split_poles_list": ds_p,
+            "mv_spur_km": mv_est_km,
+            "mv_snap_note": mv_snap_note,
+            "tie_point_plan": tie_point_plan,
+            "cluster_relief_neighbors": cluster_relief[:4],
             "design_bom": new_tba_bom,
             "construction_note": new_tba_note,
             "capex_tr": capex_new,
@@ -1025,9 +1170,9 @@ def evaluate_tba_investment(
             },
             "after": {
                 "old_sdm_kva": sdm, "old_s_max_kva": round(rem_s_old, 1), "old_p_max_kw": round(rem_s_old * cosphi, 1),
-                "old_load_pct": round(rem_s_old / sdm * 100.0, 1) if sdm > 0 else 0.0,
+                "old_load_pct": old_ld_aft,
                 "new_sdm_kva": new_sdm, "new_s_max_kva": round(sk_new, 1), "new_p_max_kw": round(sk_new * cosphi, 1),
-                "new_load_pct": round(sk_new / new_sdm * 100.0, 1) if new_sdm > 0 else 0.0,
+                "new_load_pct": new_ld_aft,
                 "max_radius_m": max_rad_aft, "vdrop_pct": max_vd_aft,
                 "grid_loss_kw": round(float(bfs_old_aft["total_loss_kw"]) + float(bfs_new["total_loss_kw"]), 3),
             },
@@ -1037,8 +1182,9 @@ def evaluate_tba_investment(
             "_new_loss_kw": float(bfs_new["total_loss_kw"]),
             "_new_vd_pct": float(bfs_new["max_vdrop_pct"]),
             "_rank_key": (
-                0 if (max_rad_aft <= 600.0 and max_vd_aft <= 5.0) else 1,
+                0 if (max_rad_aft <= 600.0 and max_vd_aft <= 5.0 and old_ld_aft <= 78.0 and new_ld_aft <= 78.0) else 1,
                 round(max_rad_aft / 50.0),
+                round(abs(old_ld_aft - new_ld_aft) / 10.0),
                 max_vd_aft,
                 -saved_kwh_net,
             ),
