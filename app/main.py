@@ -3585,21 +3585,32 @@ def api_save_lv_topology_override(req: LvTopologyOverrideRequest):
     }
     ov_json = json.dumps(ov_obj, ensure_ascii=False)
     now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn = get_conn()
     try:
-        conn.execute(
-            """
-            INSERT INTO lv_topology_overrides (ma_diem_do, override_json, note, updated_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(ma_diem_do) DO UPDATE SET
-                override_json=excluded.override_json, note=excluded.note, updated_at=excluded.updated_at
-            """,
-            (code, ov_json, req.note or "", now_iso),
-        )
-        log_audit("LV_TOPOLOGY_OVERRIDE", code, ov_obj, conn=conn)
-        conn.commit()
-    finally:
-        conn.close()
+        conn = get_conn()
+        try:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS lv_topology_overrides (
+                    ma_diem_do TEXT PRIMARY KEY,
+                    override_json TEXT NOT NULL,
+                    note TEXT,
+                    updated_at TEXT
+                )
+                """
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO lv_topology_overrides (ma_diem_do, override_json, note, updated_at) VALUES (?, ?, ?, ?)",
+                (code, ov_json, req.note or "", now_iso),
+            )
+            try:
+                log_audit("LV_TOPOLOGY_OVERRIDE", code, ov_obj, conn=conn)
+            except Exception:
+                pass
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi lưu DB đính chính Topo: {exc}")
     fb_put_record("lv_topology_overrides", code, {
         "ma_diem_do": code,
         "override_json": ov_json,
@@ -3613,11 +3624,24 @@ def api_save_lv_topology_override(req: LvTopologyOverrideRequest):
 def api_delete_lv_topology_override(ma_diem_do: str):
     from app.db.firebase_sync import fb_delete_record
     code = (ma_diem_do or "").strip()
-    conn = get_conn()
     try:
-        conn.execute("DELETE FROM lv_topology_overrides WHERE ma_diem_do=?", (code,))
-        conn.commit()
-    finally:
-        conn.close()
+        conn = get_conn()
+        try:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS lv_topology_overrides (
+                    ma_diem_do TEXT PRIMARY KEY,
+                    override_json TEXT NOT NULL,
+                    note TEXT,
+                    updated_at TEXT
+                )
+                """
+            )
+            conn.execute("DELETE FROM lv_topology_overrides WHERE ma_diem_do=?", (code,))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi xóa DB đính chính Topo: {exc}")
     fb_delete_record("lv_topology_overrides", code)
     return {"ok": True, "ma_diem_do": code}
