@@ -767,6 +767,16 @@ async function openTthtSyncModal() {
     : `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">🔴 Chưa có hoặc hết hạn Cookie phiên (24h)</span>`;
 
   const isConnected = Boolean(st.has_cookie && !st.expired);
+  const isCloudHost = !['localhost', '127.0.0.1'].includes(window.location.hostname);
+  const autoLoginBox = isCloudHost
+    ? `<div class="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-900">
+        <b>☁️ Đang chạy trên Cloud Vercel:</b> Máy chủ đám mây không có màn hình Chrome và không nằm trong VPN nội bộ EVNCPC. Để gia hạn TTHT, bạn hãy mở <b>ttht.cpc.vn</b> trên trình duyệt máy bạn (có VPN) → F12 → Network → copy <code>Cookie:</code> dán vào ô bên dưới, hoặc chạy <code>dong_bo_len_vercel.bat</code> tại máy chính.
+      </div>`
+    : `<div class="flex flex-wrap items-center justify-between gap-2 bg-emerald-50/70 border border-emerald-200 rounded-lg p-2.5 text-[11px] text-slate-700">
+        <div>Mở cửa sổ Chrome tại máy chủ để đăng nhập 2FA <b>ttht.cpc.vn</b> và tự động lưu Cookie:</div>
+        <button id="tthtAutoLoginBtn" type="button" onclick="autoLoginTthtAction()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer whitespace-nowrap" data-tip="Thực hiện thao tác: 🔐 Mở cửa sổ đăng nhập TTHT.">🔐 Mở cửa sổ đăng nhập TTHT</button>
+      </div>`;
+
   body.innerHTML = `
     <div class="space-y-3">
       <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2">
@@ -782,10 +792,7 @@ async function openTthtSyncModal() {
 
       <div id="tthtAdminAuthBox" class="${isConnected ? 'hidden' : ''} border border-slate-200 rounded-xl bg-white p-3.5 space-y-3">
         <div class="text-xs font-bold text-slate-700">⚙️ Gia hạn phiên đăng nhập TTHT (Quản trị viên)</div>
-        <div class="flex flex-wrap items-center justify-between gap-2 bg-emerald-50/70 border border-emerald-200 rounded-lg p-2.5 text-[11px] text-slate-700">
-          <div>Mở cửa sổ Chrome tại máy chủ để đăng nhập 2FA <b>ttht.cpc.vn</b> và tự động lưu Cookie:</div>
-          <button id="tthtAutoLoginBtn" type="button" onclick="autoLoginTthtAction()" class="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer whitespace-nowrap" data-tip="Thực hiện thao tác: 🔐 Mở cửa sổ đăng nhập TTHT.">🔐 Mở cửa sổ đăng nhập TTHT</button>
-        </div>
+        ${autoLoginBox}
         <div class="space-y-1.5 text-[11px] text-slate-700">
           <div class="font-semibold text-[#164397]">Hoặc dán chuỗi Cookie (từ F12 → Network → Request Headers → <code>Cookie:</code>):</div>
           <textarea id="tthtCookieInput" rows="2" placeholder="Dán chuỗi Cookie (_cpc=...; ttht_keycookies=...) vào đây..." class="w-full p-2 rounded-lg border border-slate-300 bg-white font-mono text-[11px]"></textarea>
