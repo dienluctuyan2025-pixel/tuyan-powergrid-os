@@ -57,10 +57,26 @@ def _ensure_remote_db_downloaded(force: bool = False) -> bool:
         settings.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         tmp_dl = Path(str(settings.DB_PATH) + ".dl")
         req = urllib.request.Request(remote_url, headers={"User-Agent": "PowerGridOS/3.0"})
-        with urllib.request.urlopen(req, timeout=60.0) as resp:
-            if not remote_sig:
-                remote_sig = f"{resp.headers.get('ETag', '')}|{resp.headers.get('Last-Modified', '')}|{resp.headers.get('Content-Length', '')}"
-            raw = resp.read()
+        raw = None
+        last_dl_err: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=60.0) as resp:
+                    if not remote_sig:
+                        remote_sig = f"{resp.headers.get('ETag', '')}|{resp.headers.get('Last-Modified', '')}|{resp.headers.get('Content-Length', '')}"
+                    raw = resp.read()
+                break
+            except Exception as exc_dl:
+                last_dl_err = exc_dl
+                code_err = getattr(exc_dl, "code", None)
+                if attempt < 2 and (code_err in (404, 429, 500, 502, 503, 504) or code_err is None):
+                    time.sleep(2.5)
+                    continue
+                raise
+        if raw is None:
+            if db_exists:
+                return False
+            raise last_dl_err or RuntimeError("Failed to download remote DB")
         if remote_url.split("?")[0].lower().endswith(".gz") or raw[:2] == b"\x1f\x8b":
             import gzip
             raw = gzip.decompress(raw)
