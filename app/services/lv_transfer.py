@@ -1341,6 +1341,12 @@ def _build_lv_tree_and_bfs(
     if ov_root_pole and ov_root_pole in pole_map:
         true_tba_nodes.add(ov_root_pole)
 
+    single_pole_feeders: Set[str] = {
+        _extract_feeder_name(k, (pole_map[k].get("lk_type") or ""))
+        for k in pole_map
+        if len(_get_pole_feeders(k)) == 1 and k not in true_tba_nodes
+    }
+
     # Resolve feeder of external 'R...' boundary poles and identify shared multi-feeder poles (>= 2 feeders, incl. ABC and R-prefixed)
     pole_feeder: Dict[str, str] = {}
     shared_poles_map: Dict[str, Set[str]] = {}
@@ -1362,9 +1368,22 @@ def _build_lv_tree_and_bfs(
         fset = _get_pole_feeders(sc)
         if len(fset) >= 2:
             adj_f = {f for nb in undirected_adj.get(sc, []) for f in _get_pole_feeders(nb)}
+            adj_real_f = adj_f - {"TBA_TU"}
             db_fd = (pole_map[sc].get("feeder") or "").strip().upper()
-            # Treat as shared multi-feeder pole if >= 2 feeders attach, 3-feeder prefix (e.g. ABC1..), or R-prefixed shared pole touching its branch
+            touches_tba_hub = any(nb in true_tba_nodes for nb in undirected_adj.get(sc, []))
+            missing_fset_letters = fset - adj_real_f
+            # Handle hub poles named e.g. CA1 connecting TBA -> A2 + B1/2 when feeder 'C' doesn't exist separately
             if (
+                touches_tba_hub
+                and len(adj_real_f) >= 2
+                and (fset & adj_real_f)
+                and missing_fset_letters
+                and not (missing_fset_letters & single_pole_feeders)
+            ):
+                shared_poles_map[sc] = set(adj_real_f)
+                pole_feeder[sc] = sorted(adj_real_f)[0]
+            # Treat as shared multi-feeder pole if >= 2 feeders attach, 3-feeder prefix (e.g. ABC1..), or R-prefixed shared pole touching its branch
+            elif (
                 len(fset & adj_f) >= 2
                 or len(fset) >= 3
                 or (sc.upper().startswith("R") and len(fset & adj_f) >= 1)
@@ -2274,16 +2293,21 @@ def _build_lv_tree_and_bfs(
         if fd_only:
             first_c = fd_only[0]
             m_num = re.search(r"(\d+)$", first_c)
-            has_tba_tu_parent = any(
-                pole_feeder.get(nb) == "TBA_TU" or (pole_map.get(nb, {}).get("feeder") or "").strip().upper() == "TBA_TU"
+            has_tba_or_shared_hub = any(
+                pole_feeder.get(nb) == "TBA_TU"
+                or (pole_map.get(nb, {}).get("feeder") or "").strip().upper() == "TBA_TU"
+                or (nb in shared_poles_map and any(
+                    pole_feeder.get(n2) == "TBA_TU" or n2 in true_tba_nodes
+                    for n2 in undirected_adj.get(nb, [])
+                ))
                 for nb in undirected_adj.get(first_c, [])
             )
-            if m_num and int(m_num.group(1)) >= 2 and f"{fd_chk}1" not in pole_map and not has_tba_tu_parent:
+            if m_num and int(m_num.group(1)) >= 2 and f"{fd_chk}1" not in pole_map and not has_tba_or_shared_hub:
                 topology_anomalies.append({
                     "code": "MISSING_FIRST_POLE",
-                    "severity": "warning",
-                    "title": f"Lộ {fd_chk} nhảy cóc từ {first_c} (thiếu cột {fd_chk}1)",
-                    "detail": f"Dữ liệu TTHT không có cột {fd_chk}1 và không thấy cột tủ tổng đầu nguồn; nhân viên thu thập có thể đã nhập thiếu.",
+                    "severity": "info",
+                    "title": f"Lộ {fd_chk} bắt đầu từ cột {first_c} (không thấy tên {fd_chk}1)",
+                    "detail": f"Cột đầu nhánh hiện mang ký hiệu {first_c}; kiểm tra lại nếu cần đánh số bổ sung cột {fd_chk}1.",
                 })
     if filtered_collision_edges:
         topology_anomalies.append({
@@ -2390,9 +2414,9 @@ def _build_lv_tree_and_bfs(
         _br_txt = (" • Gợi ý nối: " + "; ".join(b["label"] for b in disconnected_bridges[:2])) if disconnected_bridges else ""
         topology_anomalies.append({
             "code": "DISCONNECTED_POLES",
-            "severity": "warning",
+            "severity": "warning" if (disc_kva_total > 0 or len(_orphans) >= 2) else "info",
             "title": f"Có {len(_orphans)} cột đứt mạch không nối về TBA ({disc_kva_total} kVA): {', '.join(_orphans[:5])}",
-            "detail": f"Các cột này thiếu liên kết nối với mạch chính trên TTHT (đã vẽ nét đứt xám-đỏ trên bản đồ) nên chưa được tính I, ΔU, kVA.{_br_txt}",
+            "detail": f"Các cột này thiếu liên kết nối với mạch chính trên TTHT (đã vẽ nét đứt đỏ trên bản đồ) nên chưa được tính I, ΔU, kVA.{_br_txt}",
         })
     if chord_loop_edges:
         topology_anomalies.append({
@@ -2524,9 +2548,9 @@ def _build_lv_tree_and_bfs(
         _sh_part = f" (cột chung {', '.join(_sh_sample)})" if _sh_sample else ""
         topology_anomalies.append({
             "code": "FEEDER_COUNT_MISMATCH_BM2",
-            "severity": "warning",
-            "title": f"Vênh số lộ TTHT ({len(_ttht_fds_only)} lộ: {', '.join(_ttht_fds_only)}) vs BM2 2027 ({len(_bm2_fds_only)} lộ: {', '.join(_bm2_fds_only)})",
-            "detail": f"TTHT tách {len(_ttht_fds_only)} lộ{_sh_part} nhưng BM2 2027 chỉ khai báo [{_bm2_desc}]. Cần đối chiếu tủ phân phối 0.4kV thực tế tại trạm để xác nhận có lộ ảo hay thiếu lộ trên BM2.",
+            "severity": "info",
+            "title": f"Lệch tên lộ TTHT ({len(_ttht_fds_only)} lộ: {', '.join(_ttht_fds_only)}) vs BM2 ({len(_bm2_fds_only)} lộ: {', '.join(_bm2_fds_only)})",
+            "detail": f"TTHT tách {len(_ttht_fds_only)} lộ{_sh_part}, còn BM2 2027 ghi [{_bm2_desc}].",
         })
     # Mid-line hub branch warning (branch starting mid-line instead of TBA_TU)
     if midline_hub_children:
@@ -2578,8 +2602,8 @@ def _build_lv_tree_and_bfs(
             if _tri_warns:
                 topology_anomalies.append({
                     "code": "WIRE_TRIANGULATION_ANOMALY",
-                    "severity": "warning",
-                    "title": f"Cảnh báo đối soát tiết diện dây 4 nguồn ({len(_tri_warns)} lộ)",
+                    "severity": "info",
+                    "title": f"Gợi ý kiểm tra dây ({len(_tri_warns)} lộ theo đối soát đo xa)",
                     "detail": " | ".join(_tri_warns[:4]),
                 })
         except Exception:

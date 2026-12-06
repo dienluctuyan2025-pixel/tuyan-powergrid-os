@@ -23,6 +23,8 @@ const lvTabState = {
   mapPhase: 'before',
   rulerActive: false,
   rulerPts: [],
+  connectMode: false,
+  connectFirstPole: null,
   sciCharts: {},
   showLabels: false,
   showSpanLabels: false,
@@ -560,38 +562,45 @@ function renderLvTabContent(preserveScenario = false) {
       const anoms = d.topology_anomalies || [];
       const ov = d.topology_override || {};
       const hasOv = Boolean(ov.root_pole || (ov.pole_feeders && Object.keys(ov.pole_feeders).length) || (ov.connect_edges && ov.connect_edges.length));
-      if (!anoms.length && !hasOv) return '';
-      const topoAnoms = anoms.filter(a => !String(a.code || '').startsWith('WIRE_'));
-      const wireAnoms = anoms.filter(a => String(a.code || '').startsWith('WIRE_'));
-      const hasWarn = anoms.some(a => a.severity === 'warning');
-      const warnCount = anoms.filter(a => a.severity === 'warning').length;
-      const infoCount = anoms.length - warnCount;
-      const boxCls = hasOv && !wireAnoms.length
-        ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-        : (hasWarn ? 'bg-amber-50 border-amber-400 text-amber-950' : 'bg-sky-50 border-sky-200 text-slate-800');
-      const titleTxt = hasOv
-        ? `✅ Đã xác nhận Topo TTHT • Còn ${wireAnoms.length ? `${wireAnoms.length} ghi chú dây & ` : ''}${topoAnoms.length} ghi chú gốc để tham khảo`
-        : (hasWarn
-            ? `⚠️ Phát hiện ${warnCount} khiếm khuyết cần kiểm tra${infoCount ? ` (+ ${infoCount} ghi chú cấu trúc)` : ''}`
-            : `ℹ️ Ghi chú cấu trúc lưới TTHT (${infoCount} mục bình thường — không phải lỗi)`);
+      const realWarns = anoms.filter(a => a.severity === 'warning');
+      const topoWarns = realWarns.filter(a => !String(a.code || '').startsWith('WIRE_'));
+      const wireWarns = realWarns.filter(a => String(a.code || '').startsWith('WIRE_'));
+      const infoNotes = anoms.filter(a => a.severity !== 'warning');
+      const bridges = d.disconnected_bridges || [];
+      if (!realWarns.length && !infoNotes.length && !hasOv) return '';
       const renderAnomLi = (a) => {
         const icon = a.severity === 'warning' ? '⚠️' : 'ℹ️';
-        const tag = String(a.code || '').startsWith('WIRE_')
-          ? '<span class="px-1 py-0.2 rounded bg-rose-100 text-rose-800 font-bold text-[9px] mr-1">DÂY</span>'
-          : '<span class="px-1 py-0.2 rounded bg-amber-200/70 text-amber-950 font-bold text-[9px] mr-1">SƠ ĐỒ</span>';
-        return `<li>${tag}${icon} <b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`;
+        return `<li>${icon} <b>${_lvEsc(a.title)}:</b> <span class="opacity-90">${_lvEsc(a.detail)}</span></li>`;
       };
-      return `<div id="lvTopoAuditBanner" class="rounded-xl border-2 ${boxCls} p-3.5 shadow-sm space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="text-xs font-extrabold flex items-center gap-1.5">
-            <span>${titleTxt}</span>
+      if (!realWarns.length) {
+        return `<div id="lvTopoAuditBanner" class="rounded-xl border border-emerald-300 bg-emerald-50/90 px-3.5 py-2.5 text-emerald-950 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 text-xs font-bold">
+              <span>${hasOv ? '✅ Đã xác nhận sơ đồ TTHT' : '🟢 Sơ đồ cột & đường dây hợp lệ'}</span>
+              ${infoNotes.length ? `<details class="inline-block font-normal"><summary class="cursor-pointer text-[11px] text-slate-600 hover:text-slate-900 select-none">ℹ️ ${infoNotes.length} ghi chú tham khảo ▾</summary><ul class="mt-2 space-y-1 text-[11px] text-slate-700 list-none pl-1">${infoNotes.map(renderAnomLi).join('')}</ul></details>` : ''}
+            </div>
+            <div class="flex items-center gap-1.5">
+              ${d.has_lv_topology ? `<button type="button" onclick="openLvWireEditorModal()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer">🔌 Chỉnh dây</button>` : ''}
+              <button type="button" onclick="openLvTopologyOverrideModal()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer">🛠️ Sửa sơ đồ</button>
+            </div>
           </div>
+        </div>`;
+      }
+      const boxCls = topoWarns.length ? 'bg-amber-50 border-amber-400 text-amber-950' : 'bg-sky-50 border-sky-300 text-slate-900';
+      const titleParts = [];
+      if (topoWarns.length) titleParts.push(`${topoWarns.length} lỗi sơ đồ`);
+      if (wireWarns.length) titleParts.push(`${wireWarns.length} lưu ý dây`);
+      return `<div id="lvTopoAuditBanner" class="rounded-xl border-2 ${boxCls} p-3 shadow-sm space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs font-extrabold">⚠️ Cần kiểm tra: ${_lvEsc(titleParts.join(' • '))}</div>
           <div class="flex items-center gap-1.5 flex-wrap">
-            ${d.has_lv_topology ? `<button type="button" onclick="openLvWireEditorModal()" class="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer">🔌 Kiểm tra &amp; Chỉnh dây</button>` : ''}
-            <button type="button" onclick="openLvTopologyOverrideModal()" class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">🛠️ Kiểm tra &amp; Đính chính Topo</button>
+            ${d.has_lv_topology ? `<button type="button" onclick="openLvWireEditorModal()" class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer">🔌 Chỉnh dây</button>` : ''}
+            <button type="button" onclick="openLvTopologyOverrideModal()" class="px-3 py-1 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">🛠️ Sửa sơ đồ</button>
           </div>
         </div>
-        ${anoms.length ? `<ul class="space-y-1 text-[11px] list-none pl-1">${anoms.map(renderAnomLi).join('')}</ul>` : ''}
+        ${bridges.length ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[11px] font-bold text-rose-800">Nối nhanh đoạn đứt:</span>${bridges.slice(0, 3).map((b, bi) => `<button type="button" onclick="quickConnectLvBridge(${bi})" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer shadow-sm">⚡ Nối ${_lvEsc(b.from)} ↔ ${_lvEsc(b.to)} (${_lvEsc(b.cluster_kva)} kVA)</button>`).join('')}</div>` : ''}
+        <ul class="space-y-1 text-[11px] list-none pl-1">${realWarns.map(renderAnomLi).join('')}</ul>
+        ${infoNotes.length ? `<details class="pt-0.5"><summary class="cursor-pointer text-[11px] font-semibold text-slate-600 hover:text-slate-900 select-none">ℹ️ Xem thêm ${infoNotes.length} ghi chú kỹ thuật (máy đã tự xử lý) ▾</summary><ul class="mt-1.5 space-y-1 text-[11px] text-slate-700 list-none pl-1">${infoNotes.map(renderAnomLi).join('')}</ul></details>` : ''}
       </div>`;
     })()}
 
@@ -621,12 +630,17 @@ function renderLvTabContent(preserveScenario = false) {
             <button id="lvPhaseBtn_before" type="button" onclick="setLvMapPhase('before')" data-tip="Xem trạng thái lưới hiện trạng TRƯỚC khi thực hiện cắt chuyển san tải." class="px-2 py-0.5 font-semibold cursor-pointer ${lvTabState.mapPhase === 'before' ? 'bg-slate-800 text-white' : 'bg-white text-slate-700'}">Trước</button>
             <button id="lvPhaseBtn_after" type="button" onclick="setLvMapPhase('after')" data-tip="Xem mô phỏng trạng thái lưới SAU khi đã cắt mở lèo và đóng cầu nối sang trạm nhận." class="px-2 py-0.5 font-semibold cursor-pointer ${lvTabState.mapPhase === 'after' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700'}">Sau san tải</button>
           </div>
-          <button id="lvRulerBtn" type="button" onclick="toggleLvMapRuler()" data-tip="Bật thước đo khoảng cách tự động bắt dính vào các cột trên bản đồ (bấm liên tiếp nhiều cột để đo tổng chiều dài dây kéo mới)." class="px-2 py-0.5 rounded font-semibold cursor-pointer ${lvTabState.rulerActive ? 'bg-purple-600 text-white' : 'bg-slate-100 border border-slate-300 text-slate-700'}">📏 Đo khoảng cách</button>
+          <button id="lvConnectModeBtn" type="button" onclick="toggleLvConnectMode()" data-tip="Bấm liên tiếp 2 cột ngay trên bản đồ để nối thẳng đoạn bị đứt mạch mà không cần tìm tên cột trong danh sách." class="px-2 py-0.5 rounded font-semibold cursor-pointer ${lvTabState.connectMode ? 'bg-rose-600 text-white shadow' : 'bg-slate-100 border border-slate-300 text-slate-700 hover:bg-slate-200'}">🔗 Nối 2 cột</button>
+          <button id="lvRulerBtn" type="button" onclick="toggleLvMapRuler()" data-tip="Bấm thước đo khoảng cách tự động bắt dính vào các cột trên bản đồ (bấm liên tiếp nhiều cột để đo tổng chiều dài dây kéo mới)." class="px-2 py-0.5 rounded font-semibold cursor-pointer ${lvTabState.rulerActive ? 'bg-purple-600 text-white' : 'bg-slate-100 border border-slate-300 text-slate-700'}">📏 Đo khoảng cách</button>
           <button type="button" onclick="resetLvMapView()" data-tip="Đưa góc nhìn bản đồ quay về lại toàn cảnh trạm nguồn và toàn bộ các cột." class="px-2 py-0.5 rounded font-semibold cursor-pointer bg-slate-100 border border-slate-300 text-slate-700 hover:bg-slate-200">🎯 Về tâm</button>
         </div>
       </div>
       <div id="lvMapWrap" class="relative w-full h-[620px] ${lvTabState.rightView === 'map' ? '' : 'hidden'}">
         <div id="lvLeafletMap" class="w-full h-full bg-slate-100 flex items-center justify-center text-xs text-slate-500">Đang dựng bản đồ...</div>
+        <div id="lvConnectHint" class="${lvTabState.connectMode ? '' : 'hidden'} absolute top-2 left-1/2 -translate-x-1/2 z-[600] bg-rose-700 text-white text-xs font-bold px-3.5 py-1.5 rounded-full shadow-lg flex items-center gap-2">
+          <span id="lvConnectHintTxt">${lvTabState.connectFirstPole ? `🔗 Đã chọn cột <b>${_lvEsc(lvTabState.connectFirstPole)}</b> ➔ Bấm vào Cột thứ 2 trên bản đồ để nối` : '🔗 Chế độ Nối dây: Bấm vào Cột thứ 1 trên bản đồ'}</span>
+          <button type="button" onclick="toggleLvConnectMode()" class="px-1.5 py-0.5 rounded bg-white/20 hover:bg-white/30 text-[10px] cursor-pointer">Hủy</button>
+        </div>
         <div id="lvMapWireBadge" class="hidden md:flex flex-wrap items-center gap-1.5 absolute top-2 right-2 z-[500] bg-white/95 backdrop-blur-sm border border-slate-300 rounded-lg px-2.5 py-1 text-[10px] shadow-md pointer-events-none"></div>
         <div id="lvMapLegend" class="absolute bottom-2 left-2 z-[500] bg-white/95 backdrop-blur-sm border border-slate-300 rounded-lg px-2.5 py-1.5 text-[10px] shadow-md space-y-0.5 pointer-events-none"></div>
       </div>
@@ -974,16 +988,6 @@ function renderLvTabContent(preserveScenario = false) {
   _renderLvTopologyTree(d);
   _renderLvBranchInspector();
   _renderLvScientificReport();
-
-  const _anoms = d.topology_anomalies || [];
-  const _ov = d.topology_override || {};
-  const _hasOv = Boolean(_ov.root_pole || (_ov.pole_feeders && Object.keys(_ov.pole_feeders).length) || (_ov.connect_edges && _ov.connect_edges.length));
-  const _hasWarn = _anoms.some(a => a.severity === 'warning');
-  const _stCode = st?.ma_diem_do || d.ma_diem_do || '';
-  if (_hasWarn && !_hasOv && _stCode && !sessionStorage.getItem('lv_topo_prompt_' + _stCode)) {
-    sessionStorage.setItem('lv_topo_prompt_' + _stCode, '1');
-    setTimeout(() => openLvTopologyOverrideModal(), 180);
-  }
 }
 
 function switchLvRightView(view) {
@@ -2129,9 +2133,98 @@ function setLvMapPhase(phase) {
 function toggleLvMapRuler() {
   lvTabState.rulerActive = !lvTabState.rulerActive;
   lvTabState.rulerPts = [];
+  if (lvTabState.rulerActive) {
+    lvTabState.connectMode = false;
+    lvTabState.connectFirstPole = null;
+  }
   const btn = document.getElementById('lvRulerBtn');
   if (btn) btn.className = `px-2 py-0.5 rounded font-semibold cursor-pointer ${lvTabState.rulerActive ? 'bg-purple-600 text-white' : 'bg-slate-100 border border-slate-300 text-slate-700'}`;
+  const cBtn = document.getElementById('lvConnectModeBtn');
+  if (cBtn) cBtn.className = `px-2 py-0.5 rounded font-semibold cursor-pointer ${lvTabState.connectMode ? 'bg-rose-600 text-white shadow' : 'bg-slate-100 border border-slate-300 text-slate-700 hover:bg-slate-200'}`;
   _renderLvLeafletMap(lvTabState.data);
+}
+
+window.toggleLvConnectMode = function () {
+  lvTabState.connectMode = !lvTabState.connectMode;
+  lvTabState.connectFirstPole = null;
+  if (lvTabState.connectMode) {
+    lvTabState.rulerActive = false;
+    lvTabState.rulerPts = [];
+  }
+  const cBtn = document.getElementById('lvConnectModeBtn');
+  if (cBtn) cBtn.className = `px-2 py-0.5 rounded font-semibold cursor-pointer ${lvTabState.connectMode ? 'bg-rose-600 text-white shadow' : 'bg-slate-100 border border-slate-300 text-slate-700 hover:bg-slate-200'}`;
+  const rBtn = document.getElementById('lvRulerBtn');
+  if (rBtn) rBtn.className = `px-2 py-0.5 rounded font-semibold cursor-pointer ${lvTabState.rulerActive ? 'bg-purple-600 text-white' : 'bg-slate-100 border border-slate-300 text-slate-700'}`;
+  const hint = document.getElementById('lvConnectHint');
+  if (hint) hint.classList.toggle('hidden', !lvTabState.connectMode);
+  _renderLvLeafletMap(lvTabState.data);
+};
+
+async function _persistLvConnectPair(poleA, poleB, customNote = '') {
+  const d = lvTabState.data;
+  if (!d) return;
+  const maDiemDo = d.station?.ma_diem_do || d.ma_diem_do || '';
+  if (!maDiemDo || !poleA || !poleB || poleA === poleB) return;
+  if (_isLvGuestSimMode()) {
+    if (typeof openAdminPinModal === 'function') {
+      openAdminPinModal('Để lưu nối cột vĩnh viễn lên hệ thống, vui lòng nhập PIN Quản trị.');
+    } else {
+      alert('Chế độ Xem: Vui lòng mở khóa Quản trị ở góc trên trái trước khi lưu.');
+    }
+    return;
+  }
+  const ov = d.topology_override || {};
+  const nextEdges = (ov.connect_edges || []).map(p => [p[0], p[1]]);
+  const exists = nextEdges.some(p => (p[0] === poleA && p[1] === poleB) || (p[0] === poleB && p[1] === poleA));
+  if (!exists) nextEdges.push([poleA, poleB]);
+  const res = await fetch('/api/capacity/lv-topology-override', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ma_diem_do: maDiemDo,
+      root_pole: ov.root_pole || '',
+      pole_feeders: ov.pole_feeders || {},
+      connect_edges: nextEdges,
+      note: customNote || ov._note || `Nối trực tiếp ${poleA} ↔ ${poleB}`,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    return alert('❌ ' + (err.detail || 'Lỗi lưu nối cột'));
+  }
+  lvTabState.connectMode = false;
+  lvTabState.connectFirstPole = null;
+  await runLvTabAnalysis();
+}
+
+window.quickConnectLvBridge = async function (idx) {
+  const b = (lvTabState.data?.disconnected_bridges || [])[idx];
+  if (!b || !b.from || !b.to) return;
+  if (!confirm(`Xác nhận nối đoạn đứt ${b.from} ↔ ${b.to} (${b.cluster_poles} cột, ${b.cluster_kva} kVA) và tính lại?`)) return;
+  await _persistLvConnectPair(b.from, b.to, `Nối nhanh cụm đứt ${b.from} ↔ ${b.to}`);
+};
+
+async function _handleLvConnectPoleClick(poleName) {
+  if (!lvTabState.connectFirstPole) {
+    lvTabState.connectFirstPole = poleName;
+    const ht = document.getElementById('lvConnectHintTxt');
+    if (ht) ht.innerHTML = `🔗 Đã chọn cột <b>${_lvEsc(poleName)}</b> ➔ Bấm vào Cột thứ 2 trên bản đồ để nối`;
+    return;
+  }
+  const first = lvTabState.connectFirstPole;
+  if (first === poleName) {
+    lvTabState.connectFirstPole = null;
+    const ht = document.getElementById('lvConnectHintTxt');
+    if (ht) ht.innerHTML = '🔗 Chế độ Nối dây: Bấm vào Cột thứ 1 trên bản đồ';
+    return;
+  }
+  if (!confirm(`Nối thẳng ${first} ↔ ${poleName} và tính lại sơ đồ trạm?`)) {
+    lvTabState.connectFirstPole = null;
+    const ht = document.getElementById('lvConnectHintTxt');
+    if (ht) ht.innerHTML = '🔗 Chế độ Nối dây: Bấm vào Cột thứ 1 trên bản đồ';
+    return;
+  }
+  await _persistLvConnectPair(first, poleName);
 }
 
 function resetLvMapView() {
@@ -2427,7 +2520,7 @@ function _renderLvLeafletMap(d) {
           { sticky: true }
         );
       }
-      if (!lvTabState.rulerActive) {
+      if (!lvTabState.rulerActive && !lvTabState.connectMode) {
         pl.bindPopup(() => {
           const opts = ['ABC95_95', 'ABC95_70', 'ABC95_50', 'ABC120', 'ABC95', 'ABC70', 'ABC50', 'AV-120', 'AV-95', 'AV-70', 'AV-50', 'CV-95', 'CV-70', 'AUTO'];
           const dsSpans = _getLvSubtreeSpans(d.edges, e.from, e.to, isShared ? '' : fdName);
@@ -2560,7 +2653,7 @@ function _renderLvLeafletMap(d) {
           : `Cột ${p.so_cot} (${poleFdLabel}) | Tại cột: ${cLen} KH (${ownKva} kVA) | Nhánh: ${subCust} KH · ${p.subtree_kva} kVA · ΔU ${p.vdrop_pct ?? 0}%`
       );
     }
-    if (!lvTabState.rulerActive) {
+    if (!lvTabState.rulerActive && !lvTabState.connectMode) {
       mk.bindPopup(() => {
         const custRowsHtml = cLen
           ? `<div class="max-h-40 overflow-y-auto border-t pt-1 mt-1 space-y-0.5">${pCusts.map((cu, idx) => `<div class="flex items-center justify-between gap-2 text-[10px] py-0.5 border-b border-slate-100"><span><b>${idx + 1}.</b> ${_lvEsc(cu.ten_khang || cu.ma_ddo)} <span class="text-slate-500">(${cu.so_pha || 1}P·${_lvEsc(cu.gia_dien || 'SHBT')})</span></span><span class="font-semibold text-blue-800 whitespace-nowrap">${cu.kwh_period ? `${cu.kwh_period} kWh` : 'Ước lượng'}</span></div>`).join('')}</div>`
@@ -2573,7 +2666,10 @@ function _renderLvLeafletMap(d) {
       });
     }
     mk.on('click', ev => {
-      if (lvTabState.rulerActive) {
+      if (lvTabState.connectMode) {
+        L.DomEvent.stopPropagation(ev);
+        _handleLvConnectPoleClick(p.so_cot);
+      } else if (lvTabState.rulerActive) {
         L.DomEvent.stopPropagation(ev);
         _addRulerPoint(p.lat, p.lon, p.so_cot);
       } else {
@@ -2608,7 +2704,7 @@ function _renderLvLeafletMap(d) {
         } else {
           nbPl.bindTooltip(`${_lvEsc(ng.ten_tba)}: ${_lvEsc(e.from)} → ${_lvEsc(e.to)} | <b>${_lvEsc(nbW)}</b> · ${nbLenM}m`, { sticky: true });
         }
-        if (!lvTabState.rulerActive) {
+        if (!lvTabState.rulerActive && !lvTabState.connectMode) {
           nbPl.bindPopup(() => {
             const opts = ['ABC95_95', 'ABC95_70', 'ABC95_50', 'ABC120', 'ABC95', 'ABC70', 'ABC50', 'AV-120', 'AV-95', 'AV-70', 'AV-50', 'CV-95', 'CV-70', 'AUTO'];
             return `<div class="text-xs space-y-1.5 min-w-[230px]">
@@ -3264,6 +3360,8 @@ window.openLvTopologyOverrideModal = function () {
   const maDiemDo = st.ma_diem_do || d.ma_diem_do || '';
   const ov = d.topology_override || {};
   const anoms = d.topology_anomalies || [];
+  const realWarns = anoms.filter(a => a.severity === 'warning');
+  const infoNotes = anoms.filter(a => a.severity !== 'warning');
   const poles = Array.from(new Set((d.poles_detail || []).map(p => p.so_cot).filter(Boolean))).sort();
 
   const hubPoles = (d.poles_detail || []).filter(p => p.feeder === 'TBA_TU' && !p.is_disconnected).map(p => p.so_cot);
@@ -3277,6 +3375,9 @@ window.openLvTopologyOverrideModal = function () {
   const discCount = (d.poles_detail || []).filter(p => p.is_disconnected).length;
   const discKva = Number(d.disconnected_kva || 0);
   const bridges = d.disconnected_bridges || [];
+  const isGuestLocked = _isLvGuestSimMode();
+  const hasPfEdits = Boolean(ov.pole_feeders && Object.keys(ov.pole_feeders).length);
+  const hasMultiHubWarn = realWarns.some(w => w.code === 'MULTI_HUB_POLES');
 
   window._lvOvState = {
     poleFeeders: { ...(ov.pole_feeders || {}) },
@@ -3284,90 +3385,86 @@ window.openLvTopologyOverrideModal = function () {
     autoHub: autoHubList[0] || '',
   };
 
-  const rootOpts = [`<option value="" ${!ov.root_pole ? 'selected' : ''}>-- Giữ tự động (hiện tại: ${_lvEsc(autoHub || 'Chưa rõ')}) --</option>`].concat(
+  const rootOpts = [`<option value="" ${!ov.root_pole ? 'selected' : ''}>-- Giữ mặc định (${_lvEsc(autoHub || 'Tự động')}) --</option>`].concat(
     poles.map(sc => `<option value="${_lvEsc(sc)}" ${ov.root_pole === sc ? 'selected' : ''}>${_lvEsc(sc)}</option>`)
   ).join('');
   const poleOpts = ['<option value="">-- Chọn cột --</option>'].concat(
     poles.map(sc => `<option value="${_lvEsc(sc)}">${_lvEsc(sc)}</option>`)
   ).join('');
 
-  const warnAnoms = anoms.filter(a => a.severity === 'warning');
-  const infoAnoms = anoms.filter(a => a.severity !== 'warning');
-  const anomHtml = anoms.length ? `
-    <div class="rounded-xl border ${warnAnoms.length ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-sky-200 bg-sky-50 text-slate-800'} p-3 text-[11px] space-y-1.5 max-h-40 overflow-y-auto">
-      <div class="font-extrabold">${warnAnoms.length ? `⚠️ Vì sao hộp này hiện lên? Phát hiện ${warnAnoms.length} cảnh báo/khiếm khuyết trên TTHT${infoAnoms.length ? ` (+ ${infoAnoms.length} ghi chú cấu trúc)` : ''}:` : `ℹ️ Ghi chú cấu trúc lưới bình thường (${infoAnoms.length} mục — không phải lỗi):`}</div>
-      <ul class="list-disc pl-4 space-y-1">${anoms.map(a => `<li>${a.severity === 'warning' ? '⚠️' : 'ℹ️'} <b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul>
-    </div>` : '';
-
   const modal = document.createElement('div');
   modal.id = 'lvTopoOverrideModal';
   modal.className = 'fixed inset-0 z-[10050] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4';
   modal.innerHTML = `
-    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full p-5 space-y-3.5 text-xs max-h-[92vh] overflow-y-auto">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full p-5 space-y-3 text-xs max-h-[92vh] overflow-y-auto">
       <div class="flex items-start justify-between border-b pb-2.5 gap-2">
         <div>
-          <h3 class="font-extrabold text-[#164397] text-sm">🛠️ Kiểm tra &amp; Đính chính Sơ đồ TTHT — ${_lvEsc(stName)} (${_lvEsc(maDiemDo)})</h3>
-          <p class="text-[11px] text-slate-500 mt-0.5">Nếu dữ liệu TTHT nhập thiếu/sai cột, anh chỉnh nhanh bên dưới (không cần gõ tay). Nếu bản đồ đang nối đúng rồi, bấm nút Xác nhận bên dưới.</p>
+          <h3 class="font-extrabold text-[#164397] text-sm">🛠️ Sửa Sơ đồ Cột — ${_lvEsc(stName)}</h3>
+          <div class="text-[11px] text-slate-600 mt-0.5">TBA đặt tại <b>${_lvEsc(autoHub || 'chưa rõ')}</b> • ${feederSummary || 'Chưa có lộ'}</div>
         </div>
         <button type="button" onclick="document.getElementById('lvTopoOverrideModal')?.remove()" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 font-bold cursor-pointer">✕</button>
       </div>
 
-      <div class="rounded-xl border border-sky-200 bg-sky-50 p-3 text-[11px] text-slate-800 space-y-1">
-        <div class="font-extrabold text-[#164397]">📌 Hệ thống đang hiểu sơ đồ trạm này như sau:</div>
-        <div>• <b>Cột đầu gắn trực tiếp TBA (cáp tổng = 2m):</b> <span class="px-1.5 py-0.5 rounded bg-white border border-sky-200 font-bold text-[#164397]">${_lvEsc(autoHub || 'Chưa xác định')}</span></div>
-        <div>• <b>Các xuất tuyến đang nhận diện:</b> ${feederSummary || 'Chưa có'}</div>
-        ${discCount > 0 ? `<div class="text-rose-800 font-bold">• ⚠️ Đang bị đứt mạch khỏi TBA: ${discCount} cột (${discKva} kVA chưa vào tính toán)</div>` : ''}
+      ${isGuestLocked ? `
+      <div class="flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+        <span>🔒 Đang ở <b>Chế độ Xem</b> — cần mở khóa để lưu sửa đổi.</span>
+        <button type="button" onclick="document.getElementById('lvTopoOverrideModal')?.remove(); if(typeof openAdminPinModal==='function') openAdminPinModal('Nhập PIN Quản trị để lưu sửa sơ đồ');" class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer whitespace-nowrap">🔓 Mở khóa PIN</button>
+      </div>` : ''}
+
+      ${discCount > 0 ? `<div class="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-[11px] text-rose-900 font-bold">⚠️ Đang đứt mạch ${discCount} cột (${discKva} kVA chưa cộng tải về TBA).</div>` : ''}
+
+      ${realWarns.length ? `
+      <div class="rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-950 space-y-1">
+        <div class="font-bold">Việc cần kiểm tra (${realWarns.length}):</div>
+        <ul class="list-disc pl-4 space-y-0.5">${realWarns.map(a => `<li><b>${_lvEsc(a.title)}</b></li>`).join('')}</ul>
+      </div>` : `<div class="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-950 font-semibold">🟢 Sơ đồ trạm hiện tại không phát hiện lỗi đứt mạch hay chéo dây.</div>`}
+
+      <div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-1.5">
+          <span class="font-bold text-slate-800">1. Nối 2 cột bị đứt mạch</span>
+          <button type="button" onclick="document.getElementById('lvTopoOverrideModal')?.remove(); if(!lvTabState.connectMode) toggleLvConnectMode();" class="px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 border border-rose-300 text-rose-900 font-bold text-[10px] cursor-pointer">🗺️ Bấm 2 cột trên bản đồ</button>
+        </div>
+        ${bridges.length ? `<div class="flex flex-wrap items-center gap-1.5">${bridges.map((b, bi) => `<button type="button" onclick="_applyLvOvBridge(${bi})" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] cursor-pointer">⚡ + ${_lvEsc(b.label)}</button>`).join('')}</div>` : ''}
+        <div class="flex flex-wrap items-center gap-1.5">
+          <select id="lvOvCeFromSel" class="rounded-lg border border-slate-300 px-2 py-1 bg-white min-w-[120px]">${poleOpts}</select>
+          <span class="font-bold text-slate-500">➔</span>
+          <select id="lvOvCeToSel" class="rounded-lg border border-slate-300 px-2 py-1 bg-white min-w-[120px]">${poleOpts}</select>
+          <button type="button" onclick="_addLvOvConnectEdge()" class="px-2.5 py-1 rounded-lg bg-[#164397] text-white font-bold cursor-pointer">+ Nối</button>
+        </div>
+        <div id="lvOvCeList" class="flex flex-wrap gap-1.5"></div>
       </div>
 
-      ${anomHtml}
-
-      <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3">
-        <div class="text-[11px] text-emerald-950">
-          <b>Nhìn bản đồ thấy đúng thực tế rồi?</b> Bấm xác nhận để lưu &amp; ẩn cảnh báo cho trạm này.
-        </div>
-        <button type="button" onclick="saveLvTopologyOverride(true)" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer whitespace-nowrap">✅ Sơ đồ đã đúng thực tế</button>
-      </div>
-
-      <div class="space-y-3 border-t pt-3">
-        <div class="font-extrabold text-slate-700">Hoặc chọn chỉnh sửa thực tế lưới (nếu TTHT bị sai):</div>
-        <div>
-          <label class="block font-bold text-slate-700 mb-1">1. Chọn Cột đặt TBA thực tế (nếu không phải ${_lvEsc(autoHub || 'cột đầu hiện tại')}):</label>
-          <select id="lvOvRootPole" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white">${rootOpts}</select>
-        </div>
-
-        <div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2">
-          <label class="block font-bold text-slate-700">2. Sửa Lộ đi qua một cột (ví dụ cột đầu đi chung nhiều lộ A, B, C):</label>
+      <details class="rounded-xl border border-slate-200 bg-slate-50 p-2.5" ${hasPfEdits ? 'open' : ''}>
+        <summary class="font-bold text-slate-700 cursor-pointer select-none">2. Sửa màu Lộ của 1 cột (ví dụ cột đầu đi chung nhiều lộ) ▾</summary>
+        <div class="mt-2 space-y-2">
           <div class="flex flex-wrap items-center gap-2">
-            <select id="lvOvPfPoleSel" class="rounded-lg border border-slate-300 px-2 py-1 bg-white min-w-[140px]">${poleOpts}</select>
+            <select id="lvOvPfPoleSel" class="rounded-lg border border-slate-300 px-2 py-1 bg-white min-w-[130px]">${poleOpts}</select>
             <div class="flex items-center gap-2 flex-wrap">
               ${feederList.map(fd => `<label class="inline-flex items-center gap-1 cursor-pointer font-semibold"><input type="checkbox" class="lvOvFdChk" value="${_lvEsc(fd)}"> Lộ ${_lvEsc(fd)}</label>`).join('')}
             </div>
             <button type="button" onclick="_addLvOvPoleFeeder()" class="px-2.5 py-1 rounded-lg bg-[#164397] text-white font-bold cursor-pointer">+ Áp dụng</button>
           </div>
-          <div id="lvOvPfList" class="flex flex-wrap gap-1.5 pt-1"></div>
+          <div id="lvOvPfList" class="flex flex-wrap gap-1.5"></div>
         </div>
+      </details>
 
-        <div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2">
-          <label class="block font-bold text-slate-700">3. Nối thẳng 2 cột bị đứt mạch / nhảy cóc do thiếu cột:</label>
-          ${bridges.length ? `<div class="flex flex-wrap items-center gap-1.5 pb-1"><span class="text-[10px] font-bold text-rose-800">⚡ Gợi ý nối nhanh:</span>${bridges.map((b, bi) => `<button type="button" onclick="_applyLvOvBridge(${bi})" class="px-2 py-0.5 rounded-md bg-rose-100 hover:bg-rose-200 border border-rose-300 text-rose-900 font-bold text-[10px] cursor-pointer">+ ${_lvEsc(b.label)}</button>`).join('')}</div>` : ''}
-          <div class="flex flex-wrap items-center gap-2">
-            <select id="lvOvCeFromSel" class="rounded-lg border border-slate-300 px-2 py-1 bg-white min-w-[130px]">${poleOpts}</select>
-            <span class="font-bold text-slate-500">➔</span>
-            <select id="lvOvCeToSel" class="rounded-lg border border-slate-300 px-2 py-1 bg-white min-w-[130px]">${poleOpts}</select>
-            <button type="button" onclick="_addLvOvConnectEdge()" class="px-2.5 py-1 rounded-lg bg-[#164397] text-white font-bold cursor-pointer">+ Thêm đoạn nối</button>
-          </div>
-          <div id="lvOvCeList" class="flex flex-wrap gap-1.5 pt-1"></div>
+      <details class="rounded-xl border border-slate-200 bg-slate-50 p-2.5" ${(ov.root_pole || hasMultiHubWarn) ? 'open' : ''}>
+        <summary class="font-bold text-slate-700 cursor-pointer select-none">3. Đổi cột đặt Trạm Biến Áp (chỉ dùng nếu đặt nhầm cột) ▾</summary>
+        <div class="mt-2">
+          <select id="lvOvRootPole" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white">${rootOpts}</select>
         </div>
+      </details>
 
-        <div>
-          <label class="block font-bold text-slate-700 mb-1">Ghi chú lý do (tuỳ chọn):</label>
-          <input id="lvOvNote" type="text" value="${_lvEsc(ov._note || '')}" placeholder="VD: Cột đầu CB1 đi chung A+B+C, thực tế nối thẳng ra A2" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5">
-        </div>
-      </div>
+      ${infoNotes.length ? `<details class="text-[11px] text-slate-600 px-1"><summary class="cursor-pointer select-none">ℹ️ Ghi chú kỹ thuật (${infoNotes.length}) ▾</summary><ul class="mt-1 list-disc pl-4 space-y-0.5">${infoNotes.map(a => `<li><b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul></details>` : ''}
+
+      <input id="lvOvNote" type="text" value="${_lvEsc(ov._note || '')}" placeholder="Ghi chú ngắn (tuỳ chọn)..." class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5">
 
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t">
-        <button type="button" onclick="resetLvTopologyOverride()" class="px-3 py-1.5 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold cursor-pointer">🗑️ Xóa đính chính</button>
-        <button type="button" onclick="saveLvTopologyOverride(false)" class="px-4 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white font-bold cursor-pointer">💾 Lưu đính chính &amp; Tính lại</button>
+        <button type="button" onclick="resetLvTopologyOverride()" class="px-2.5 py-1.5 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold cursor-pointer">🗑️ Về gốc TTHT</button>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          ${realWarns.length ? `<button type="button" onclick="saveLvTopologyOverride(true)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer">✅ Đúng rồi (ẩn cảnh báo)</button>` : ''}
+          <button type="button" onclick="saveLvTopologyOverride(false)" class="px-4 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white font-bold cursor-pointer">💾 Lưu &amp; Tính lại</button>
+        </div>
       </div>
     </div>`;
   document.body.appendChild(modal);
