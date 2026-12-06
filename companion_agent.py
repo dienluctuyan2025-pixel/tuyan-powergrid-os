@@ -177,6 +177,7 @@ def _execute_sync(mode: str, fb_job: Dict[str, Any] | None = None) -> None:
 
         _JOB_STATE.update({"message": "Đang nén & đẩy CSDL mới lên Cloud Vercel...", "updated_at": _now_str()})
         _push_db_to_vercel_release()
+        _cloud_api_post("/api/cloud/reload-db", {})
         done_msg = "Hoàn tất đồng bộ lên Cloud! (" + " | ".join(msgs) + ")"
         _JOB_STATE.update({"running": False, "status": "done", "message": done_msg, "updated_at": _now_str()})
         if fb_job:
@@ -202,11 +203,13 @@ def _check_vpn_online() -> bool:
 
 def _get_db_freshness() -> Dict[str, Any]:
     from datetime import datetime
+    from app.services.lv_doxa_loader import CURRENT_LV_SYNC_VER
     today_str = datetime.now().strftime("%Y-%m-%d")
     info: Dict[str, Any] = {
         "doxa2_last_date": "",
         "lv_pole_tbas": 0,
         "lv_doxa_tbas": 0,
+        "lv_sync_ver_tbas": 0,
         "lv_doxa_last_at": "",
         "needs_auto_sync": False,
     }
@@ -220,7 +223,17 @@ def _get_db_freshness() -> Dict[str, Any]:
             info["lv_pole_tbas"] = int(r2[0] or 0) if r2 else 0
             r3 = conn.execute("SELECT COUNT(DISTINCT ma_diem_do), MAX(updated_at) FROM lv_customer_loads WHERE is_actual=1").fetchone()
             info["lv_doxa_tbas"] = int(r3[0] or 0) if r3 else 0
-            info["lv_doxa_last_at"] = str(r3[1] or "") if r3 else ""
+            r4 = conn.execute(
+                """
+                SELECT COUNT(DISTINCT p.ma_diem_do), COALESCE(MAX(s.updated_at), '')
+                FROM ttht_lv_poles p
+                JOIN lv_doxa_sync_log s ON s.ma_diem_do = p.ma_diem_do
+                WHERE s.sync_ver >= ?
+                """,
+                (CURRENT_LV_SYNC_VER,),
+            ).fetchone()
+            info["lv_sync_ver_tbas"] = int(r4[0] or 0) if r4 else 0
+            info["lv_doxa_last_at"] = str((r4[1] if r4 and r4[1] else (r3[1] if r3 else "")) or "")
         finally:
             conn.close()
     except Exception:
@@ -229,7 +242,7 @@ def _get_db_freshness() -> Dict[str, Any]:
     stale = False
     if info["doxa2_last_date"] and info["doxa2_last_date"] < today_str:
         stale = True
-    if info["lv_pole_tbas"] > 0 and info["lv_doxa_tbas"] < info["lv_pole_tbas"]:
+    if info["lv_pole_tbas"] > 0 and info["lv_sync_ver_tbas"] < info["lv_pole_tbas"]:
         stale = True
     if info["lv_doxa_last_at"]:
         try:

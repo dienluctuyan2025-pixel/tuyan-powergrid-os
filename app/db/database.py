@@ -2,6 +2,8 @@ import io
 import json
 import os
 import sqlite3
+import threading
+import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -13,22 +15,85 @@ from app.core.config import BASE_DIR, settings
 from app.db.firebase_sync import fb_hydrate_sqlite, fb_is_enabled
 from app.db.turso_adapter import TursoConnection
 
+_REMOTE_DB_LOCK = threading.Lock()
+_LAST_REMOTE_CHK_TS = 0.0
 
-def _ensure_remote_db_downloaded() -> bool:
+
+def _probe_remote_db_sig(remote_url: str) -> str:
+    req = urllib.request.Request(remote_url, headers={"User-Agent": "PowerGridOS/3.0"}, method="HEAD")
+    with urllib.request.urlopen(req, timeout=2.5) as resp:
+        return f"{resp.headers.get('ETag', '')}|{resp.headers.get('Last-Modified', '')}|{resp.headers.get('Content-Length', '')}"
+
+
+def _ensure_remote_db_downloaded(force: bool = False) -> bool:
+    global _LAST_REMOTE_CHK_TS
     remote_url = os.getenv("REMOTE_DB_URL", "").strip()
-    if not remote_url or settings.DB_PATH.exists():
+    if not remote_url:
         return False
-    settings.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp_dl = Path(str(settings.DB_PATH) + ".dl")
-    req = urllib.request.Request(remote_url, headers={"User-Agent": "PowerGridOS/3.0"})
-    with urllib.request.urlopen(req, timeout=60.0) as resp:
-        raw = resp.read()
-    if remote_url.split("?")[0].lower().endswith(".gz") or raw[:2] == b"\x1f\x8b":
-        import gzip
-        raw = gzip.decompress(raw)
-    tmp_dl.write_bytes(raw)
-    tmp_dl.replace(settings.DB_PATH)
-    return True
+
+    db_exists = settings.DB_PATH.exists()
+    now_ts = time.time()
+    if db_exists and not force and (now_ts - _LAST_REMOTE_CHK_TS) < 90.0:
+        return False
+
+    with _REMOTE_DB_LOCK:
+        now_ts = time.time()
+        db_exists = settings.DB_PATH.exists()
+        if db_exists and not force and (now_ts - _LAST_REMOTE_CHK_TS) < 90.0:
+            return False
+        _LAST_REMOTE_CHK_TS = now_ts
+
+        meta_path = Path(str(settings.DB_PATH) + ".meta")
+        cur_sig = meta_path.read_text(encoding="utf-8").strip() if meta_path.exists() else ""
+        remote_sig = ""
+        if db_exists and not force:
+            try:
+                remote_sig = _probe_remote_db_sig(remote_url)
+            except Exception:
+                return False
+            if remote_sig and cur_sig == remote_sig:
+                return False
+
+        settings.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp_dl = Path(str(settings.DB_PATH) + ".dl")
+        req = urllib.request.Request(remote_url, headers={"User-Agent": "PowerGridOS/3.0"})
+        with urllib.request.urlopen(req, timeout=60.0) as resp:
+            if not remote_sig:
+                remote_sig = f"{resp.headers.get('ETag', '')}|{resp.headers.get('Last-Modified', '')}|{resp.headers.get('Content-Length', '')}"
+            raw = resp.read()
+        if remote_url.split("?")[0].lower().endswith(".gz") or raw[:2] == b"\x1f\x8b":
+            import gzip
+            raw = gzip.decompress(raw)
+        tmp_dl.write_bytes(raw)
+        for suffix in ("-wal", "-shm"):
+            side = Path(str(settings.DB_PATH) + suffix)
+            if side.exists():
+                try:
+                    side.unlink()
+                except OSError:
+                    pass
+        tmp_dl.replace(settings.DB_PATH)
+        if remote_sig:
+            try:
+                meta_path.write_text(remote_sig, encoding="utf-8")
+            except OSError:
+                pass
+        return True
+
+
+def reload_remote_db_now() -> bool:
+    """Force-refresh cached remote DB on Cloud serverless instances."""
+    global _LAST_REMOTE_CHK_TS
+    _LAST_REMOTE_CHK_TS = 0.0
+    changed = _ensure_remote_db_downloaded(force=True)
+    if changed:
+        conn = get_conn()
+        try:
+            if fb_is_enabled():
+                fb_hydrate_sqlite(conn)
+        finally:
+            conn.close()
+    return changed
 
 
 def get_conn() -> Any:
@@ -36,10 +101,11 @@ def get_conn() -> Any:
     turso_token = os.getenv("TURSO_AUTH_TOKEN", "").strip()
     if turso_url and turso_token:
         return TursoConnection(turso_url, turso_token)
+    remote_mode = bool(os.getenv("REMOTE_DB_URL", "").strip())
     just_downloaded = _ensure_remote_db_downloaded()
     conn = sqlite3.connect(settings.DB_PATH, check_same_thread=False, timeout=15.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA journal_mode=DELETE;" if remote_mode else "PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA synchronous=NORMAL;")
     conn.execute("PRAGMA busy_timeout=5000;")
     if just_downloaded and fb_is_enabled():
@@ -507,6 +573,28 @@ def init_db() -> None:
             sample_count INTEGER DEFAULT 0,
             updated_at TEXT DEFAULT '',
             PRIMARY KEY (ma_diem_do, feeder)
+        );
+
+        CREATE TABLE IF NOT EXISTS lv_pole_vdrop_obs (
+            ma_diem_do TEXT NOT NULL,
+            feeder TEXT NOT NULL,
+            so_cot TEXT NOT NULL,
+            vdrop_peak_pct REAL DEFAULT 0.0,
+            vdrop_sample_v REAL DEFAULT 0.0,
+            tba_kw_at_sample REAL DEFAULT 0.0,
+            sample_count INTEGER DEFAULT 0,
+            updated_at TEXT DEFAULT '',
+            PRIMARY KEY (ma_diem_do, feeder, so_cot)
+        );
+
+        CREATE TABLE IF NOT EXISTS lv_doxa_sync_log (
+            ma_diem_do TEXT PRIMARY KEY,
+            sync_ver INTEGER DEFAULT 0,
+            updated_at TEXT DEFAULT '',
+            actual_count INTEGER DEFAULT 0,
+            pole_vdrop_count INTEGER DEFAULT 0,
+            feeder_vdrop_count INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'ok'
         );
         """
     )

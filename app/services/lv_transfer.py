@@ -1383,7 +1383,11 @@ def _build_lv_tree_and_bfs(
         except Exception:
             pole_vd_by_fd = defaultdict(list)
 
-        _wire_rank_idx = {"ABC50": 1, "AV-50": 1, "ABC70": 2, "AV-70": 2, "ABC95": 3, "AV-95": 3, "ABC120": 4, "AV-120": 4, "ABC95_2": 5, "ABC120_2": 6}
+        _wire_rank_idx = {
+            "ABC50": 1, "AV-50": 1, "ABC70": 2, "AV-70": 2,
+            "ABC95": 3, "AV-95": 3, "ABC120": 4, "AV-120": 4,
+            "ABC95_50": 5, "ABC95_70": 6, "ABC95_95": 7, "ABC95_2": 7, "ABC120_2": 8,
+        }
         v_denom_v = 230.0 if is_1p_station else (math.sqrt(3.0) * 400.0)
         for fd in all_feeders:
             fd_poles_all = [cur for cur, _, _ in orders[fd]]
@@ -1413,14 +1417,23 @@ def _build_lv_tree_and_bfs(
                 if vpct >= 0.8 and fd_kva_est > 5.0 and ((spole and spole in pole_map) or len(p_vd_pts) >= 3):
                     best_cand = None
                     best_err = 1e9
+                    best_rmse = None
+                    best_slope_ok = False
                     bm2_sim_pct = None
+                    bm2_rmse = None
                     bm2_w_fd = bm2_ref_map.get(fd, {}).get("wire_type")
                     fd_orders = {fd: orders[fd]}
                     cal_ratio = (vdrop_cal_kva / station_kva) if (vdrop_cal_kva > 0 and station_kva > 0) else 1.0
                     cal_kva_map = {k: v * cal_ratio for k, v in base_kva.items()} if abs(cal_ratio - 1.0) > 1e-3 else base_kva
                     use_multipoint = len(p_vd_pts) >= 3
-                    slope_r2_ok = False
-                    for cand in AUTO_ABC_CANDIDATES:
+                    y_spread = (max(float(pt["vdrop_peak_pct"]) for pt in p_vd_pts) - min(float(pt["vdrop_peak_pct"]) for pt in p_vd_pts)) if use_multipoint else 0.0
+                    cand_pool = list(AUTO_ABC_CANDIDATES)
+                    if bm2_w_fd and bm2_w_fd in CONDUCTOR_SPECS and bm2_w_fd not in cand_pool:
+                        cand_pool.append(bm2_w_fd)
+                    for cand in cand_pool:
+                        # Do not hallucinate parallel double cables on lightly loaded feeders (<180A) unless BM2 specifies double cable
+                        is_parallel_cand = cand in ("ABC95_50", "ABC95_70", "ABC95_95")
+                        allow_cand_eval = (not is_parallel_cand) or i_fd >= 180.0 or cand == bm2_w_fd
                         cand_sp = {
                             c: (CONDUCTOR_SPECS["ABC50"] if "/" in c else CONDUCTOR_SPECS[cand])
                             for c in fd_poles_all
@@ -1433,39 +1446,59 @@ def _build_lv_tree_and_bfs(
                         )
                         if bm2_w_fd and cand == bm2_w_fd and spole:
                             bm2_sim_pct = bfs_c["vdrop_by_pole"].get(spole, 0.0)
+                        cand_slope_ok = False
+                        cand_rmse = None
                         if use_multipoint:
                             xs = [float(bfs_c["vdrop_by_pole"].get(pt["so_cot"], 0.0)) for pt in p_vd_pts]
                             ys = [float(pt["vdrop_peak_pct"]) for pt in p_vd_pts]
+                            # Anchor near origin with bounded customer drop-wire offset [0, 0.8%] so level matches Ohm's law
+                            diffs_sorted = sorted(y - x for x, y in zip(xs, ys))
+                            med_diff = diffs_sorted[len(diffs_sorted) // 2]
+                            c_drop = min(0.8, max(0.0, med_diff))
+                            cand_rmse = math.sqrt(sum(((x + c_drop) - y) ** 2 for x, y in zip(xs, ys)) / len(xs))
+                            err = cand_rmse
                             mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
                             sxx = sum((x - mx) ** 2 for x in xs)
                             sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
                             syy = sum((y - my) ** 2 for y in ys)
-                            if sxx > 1e-6 and syy > 1e-6:
+                            if y_spread >= 0.8 and sxx > 1e-6 and syy > 1e-6:
                                 slope_b = sxy / sxx
                                 r2 = (sxy * sxy) / (sxx * syy)
-                                err = abs(slope_b - 1.0) + (0.5 if r2 < 0.65 else 0.0)
-                                if r2 >= 0.70:
-                                    slope_r2_ok = True
-                            else:
-                                err = 1e6
+                                if r2 >= 0.60:
+                                    err += 0.35 * abs(slope_b - 1.0)
+                                if r2 >= 0.70 and 0.65 <= slope_b <= 1.50:
+                                    cand_slope_ok = True
                         else:
                             calc_pct = bfs_c["vdrop_by_pole"].get(spole, 0.0)
-                            err = abs(calc_pct - vpct)
-                        if err < best_err:
+                            cand_rmse = abs(calc_pct - vpct)
+                            err = cand_rmse
+                        if bm2_w_fd and cand == bm2_w_fd:
+                            bm2_rmse = cand_rmse
+                        if allow_cand_eval and err < best_err:
                             best_err = err
                             best_cand = cand
-                    allow_ov_bm2 = True
-                    if bm2_w_fd and best_cand and best_cand != bm2_w_fd:
-                        cand_is_smaller = _wire_rank_idx.get(best_cand, 2) < _wire_rank_idx.get(bm2_w_fd, 2)
-                        if cand_is_smaller:
-                            if use_multipoint and slope_r2_ok:
+                            best_rmse = cand_rmse
+                            best_slope_ok = cand_slope_ok
+                    allow_ov_bm2 = False
+                    if not bm2_w_fd:
+                        allow_ov_bm2 = True
+                    elif best_cand and best_cand != bm2_w_fd:
+                        rk_best = _wire_rank_idx.get(best_cand, 2)
+                        rk_bm2 = _wire_rank_idx.get(bm2_w_fd, 2)
+                        if rk_best < rk_bm2:
+                            if use_multipoint and best_slope_ok and vpct >= 3.0 and bm2_rmse is not None and (bm2_rmse - (best_rmse or 0.0)) >= 1.0:
                                 allow_ov_bm2 = True
                                 wire_suspect_notes.append((fd, bm2_w_fd, best_cand, vpct))
                             elif bm2_sim_pct is not None and vpct >= 4.5 and (vpct - bm2_sim_pct) >= 2.0:
                                 allow_ov_bm2 = True
                                 wire_suspect_notes.append((fd, bm2_w_fd, best_cand, vpct))
-                            else:
-                                allow_ov_bm2 = False
+                        elif rk_best > rk_bm2:
+                            if use_multipoint and best_slope_ok and bm2_rmse is not None and (bm2_rmse - (best_rmse or 0.0)) >= 1.2 and (best_rmse or 9.0) <= 1.2:
+                                allow_ov_bm2 = True
+                                wire_suspect_notes.append((fd, bm2_w_fd, best_cand, vpct))
+                            elif bm2_sim_pct is not None and bm2_sim_pct >= 4.0 and (bm2_sim_pct - vpct) >= 2.0:
+                                allow_ov_bm2 = True
+                                wire_suspect_notes.append((fd, bm2_w_fd, best_cand, vpct))
                     if best_cand:
                         feeder_vdrop_inputs[fd] = (fd_kva_est * cosfi, trunk_len_km, (vpct / 100.0) * (230.0 if is_1p_station else 400.0), best_cand, allow_ov_bm2)
                 elif vpct >= 0.8 and fd_kva_est > 5.0 and trunk_len_km > 0.02:

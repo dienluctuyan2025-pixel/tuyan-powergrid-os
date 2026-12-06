@@ -3598,6 +3598,13 @@ def api_cloud_worker_job(payload: Dict[str, Any]):
     return {"ok": fb_put_json("sync_queue/latest", payload)}
 
 
+@app.post("/api/cloud/reload-db")
+def api_cloud_reload_db():
+    from app.db.database import reload_remote_db_now
+    ok = reload_remote_db_now()
+    return {"ok": True, "reloaded": ok}
+
+
 class LvTopologyOverrideRequest(BaseModel):
     ma_diem_do: str
     root_pole: str = ""

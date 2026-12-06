@@ -10,6 +10,9 @@ from app.db.database import get_conn, log_audit
 from app.services.evn_fetcher import EvnFetcherService
 from app.services.lv_transfer import _extract_feeder_name, sync_lv_topology_for_station
 
+# Bump whenever Doxa2 sync gains new fields/tables (v3 = RFSPIDER ACTIVE_POWER + master_tba.hsn scaling + 1P TBAs)
+CURRENT_LV_SYNC_VER = 3
+
 
 def _parse_ts(val: Any) -> Optional[datetime]:
     if not val:
@@ -313,30 +316,51 @@ def sync_lv_with_doxa2(
         # Support 203 RFSPIDER TBAs: fetch TBA hourly TSVH and normalize VOL_PHASE_A/B/C & AP_T
         rf_tba_rows = fetcher.fetch_spider_tsvh([code], start_dt, end_dt).get(code, [])
         if rf_tba_rows:
-            norm_tba_rows: List[Dict[str, Any]] = []
-            # Scale RF TBA secondary currents if CT ratio > 1 (deduce from sdm / nominal secondary ratio or TI_EX)
+            hsn_db, sdm_db = 1.0, 100.0
+            try:
+                conn_h = get_conn()
+                try:
+                    rm_h = conn_h.execute("SELECT hsn, sdm FROM master_tba WHERE ma_diem_do=?", (code,)).fetchone()
+                    if rm_h:
+                        hsn_db = float(rm_h["hsn"] or 1.0)
+                        sdm_db = float(rm_h["sdm"] or 100.0)
+                finally:
+                    conn_h.close()
+            except Exception:
+                pass
+            raw_norm: List[Tuple[Any, Optional[float], Optional[float], Optional[float], float, bool]] = []
             for rr in rf_tba_rows:
                 va = _to_f(rr.get("VOL_PHASE_A") or rr.get("V_A"))
                 vb = _to_f(rr.get("VOL_PHASE_B") or rr.get("V_B"))
                 vc = _to_f(rr.get("VOL_PHASE_C") or rr.get("V_C"))
                 apt = _to_f(rr.get("AP_T") or rr.get("P_TONG") or rr.get("IMPORTKW"))
-                if apt is None or apt <= 0.5:
-                    pa = _to_f(rr.get("P_PHASE_A")) or 0.0
-                    pb = _to_f(rr.get("P_PHASE_B")) or 0.0
-                    pc = _to_f(rr.get("P_PHASE_C")) or 0.0
-                    if pa + pb + pc > 0.5:
+                used_tu_ti = False
+                if apt is None or apt <= 0.05:
+                    pa = _to_f(rr.get("ACTIVE_POWER_PHASE_A") or rr.get("P_PHASE_A")) or 0.0
+                    pb = _to_f(rr.get("ACTIVE_POWER_PHASE_B") or rr.get("P_PHASE_B")) or 0.0
+                    pc = _to_f(rr.get("ACTIVE_POWER_PHASE_C") or rr.get("P_PHASE_C")) or 0.0
+                    if pa + pb + pc > 0.05:
                         apt = pa + pb + pc
-                if apt is None or apt <= 0.5:
+                if apt is None or apt <= 0.05:
                     ia = _to_f(rr.get("CUR_PHASE_A") or rr.get("CURRENT_PHASE_A") or rr.get("I_A")) or 0.0
                     ib = _to_f(rr.get("CUR_PHASE_B") or rr.get("CURRENT_PHASE_B") or rr.get("I_B")) or 0.0
                     ic = _to_f(rr.get("CUR_PHASE_C") or rr.get("CURRENT_PHASE_C") or rr.get("I_C")) or 0.0
                     tu_ex = _to_f(rr.get("TU_EX") or rr.get("HS_TU")) or 1.0
                     ti_ex = _to_f(rr.get("TI_EX") or rr.get("HS_TI")) or 1.0
                     hsn_t = max(1.0, tu_ex * ti_ex)
-                    if ia + ib + ic > 1.0:
+                    if hsn_t > 1.0:
+                        used_tu_ti = True
+                    if ia + ib + ic > 0.1:
                         apt = ((ia * (va or 230.0) + ib * (vb or 230.0) + ic * (vc or 230.0)) * hsn_t * 0.92) / 1000.0
-                if va and vb and vc and (apt or 0.0) > 1.0:
-                    norm_tba_rows.append({"NGAYGIO": rr.get("NGAYGIO") or rr.get("TIME"), "V_A": va, "V_B": vb, "V_C": vc, "AP_T": apt})
+                if max(va or 0.0, vb or 0.0, vc or 0.0) > 150.0 and (apt or 0.0) > 0.05:
+                    raw_norm.append((rr.get("NGAYGIO") or rr.get("TIME"), va, vb, vc, float(apt or 0.0), used_tu_ti))
+            max_apt_raw = max([x[4] for x in raw_norm], default=0.0)
+            need_hsn_scale = hsn_db > 1.0 and max_apt_raw > 0.0 and max_apt_raw < max(6.0, sdm_db * 0.08)
+            norm_tba_rows: List[Dict[str, Any]] = []
+            for ng, va, vb, vc, apt, used_tu_ti in raw_norm:
+                apt_scaled = apt * (hsn_db if (need_hsn_scale and not used_tu_ti) else 1.0)
+                if apt_scaled > 1.0:
+                    norm_tba_rows.append({"NGAYGIO": ng, "V_A": va or 0.0, "V_B": vb or 0.0, "V_C": vc or 0.0, "AP_T": apt_scaled})
             tba_op_rows = norm_tba_rows
     if custs and not cso_by_ddo and not dspm_cso_by_ddo and not any(dspm_cust_data.values()) and not any(rf_data.values()) and not tba_op_rows:
         raise RuntimeError(
@@ -511,7 +535,7 @@ def sync_lv_with_doxa2(
         p_tba_peak = max([_to_f(r.get("AP_T")) or 0.0 for r in tba_op_rows], default=0.0)
         try:
             stat_row = conn.execute(
-                "SELECT MAX(p_max_kw) AS pm, MAX(s_max_kva) AS sm FROM tba_daily_stats WHERE ma_diem_do=?",
+                "SELECT MAX(p_max) AS pm, MAX(s_max) AS sm FROM tba_daily_stats WHERE ma_diem_do=?",
                 (code,),
             ).fetchone()
             if stat_row:
@@ -576,14 +600,45 @@ def sync_lv_with_doxa2(
                 (code, fd_p, sc_p, obp["vdrop_peak_pct"], obp["vdrop_sample_v"], obp["tba_kw_at_sample"], obp["sample_count"], now),
             )
 
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS lv_doxa_sync_log (
+                ma_diem_do TEXT PRIMARY KEY,
+                sync_ver INTEGER DEFAULT 0,
+                updated_at TEXT DEFAULT '',
+                actual_count INTEGER DEFAULT 0,
+                pole_vdrop_count INTEGER DEFAULT 0,
+                feeder_vdrop_count INTEGER DEFAULT 0,
+                status TEXT DEFAULT 'ok'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO lv_doxa_sync_log
+                (ma_diem_do, sync_ver, updated_at, actual_count, pole_vdrop_count, feeder_vdrop_count, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(ma_diem_do) DO UPDATE SET
+                sync_ver=excluded.sync_ver,
+                updated_at=excluded.updated_at,
+                actual_count=excluded.actual_count,
+                pole_vdrop_count=excluded.pole_vdrop_count,
+                feeder_vdrop_count=excluded.feeder_vdrop_count,
+                status=excluded.status
+            """,
+            (code, CURRENT_LV_SYNC_VER, now, len(actual_map), len(pole_vdrop_obs), len(vdrop_obs), "ok"),
+        )
+
         log_audit(
             "LV_DOXA2_SYNC",
             code,
             {
+                "sync_ver": CURRENT_LV_SYNC_VER,
                 "total_customers": len(custs),
                 "actual_doxa2": len(actual_map),
                 "reversed_cti_count": len(anomalies),
                 "vdrop_feeders": list(vdrop_obs.keys()),
+                "pole_vdrop_count": len(pole_vdrop_obs),
                 "start_date": sd_str,
                 "end_date": ed_str,
             },
@@ -668,17 +723,20 @@ def _collect_vdrop_samples_from_tsvh(
     p_peak_kw: float,
 ) -> Dict[str, List[Tuple[float, float, float, str]]]:
     """Collect matched TBA vs Customer voltage drop samples (prefer peak load >=35% peak)."""
-    if not tba_op_rows or not rf_data or p_peak_kw <= 10.0:
+    if not tba_op_rows or not rf_data or p_peak_kw <= 3.0:
         return {}
 
     tba_by_hr: Dict[str, Tuple[float, float, float, float]] = {}
     tba_high_hr: Dict[str, Tuple[float, float, float, float]] = {}
-    min_high_kw = max(15.0, p_peak_kw * 0.35)
+    min_sample_kw = max(2.0, min(12.0, p_peak_kw * 0.20))
+    min_high_kw = max(3.5, p_peak_kw * 0.35)
     for r in tba_op_rows:
         ng = str(r.get("NGAYGIO") or "")[:13]
-        va, vb, vc = _to_f(r.get("V_A")), _to_f(r.get("V_B")), _to_f(r.get("V_C"))
+        va = _to_f(r.get("V_A")) or 0.0
+        vb = _to_f(r.get("V_B")) or 0.0
+        vc = _to_f(r.get("V_C")) or 0.0
         apt = _to_f(r.get("AP_T")) or 0.0
-        if ng and va and vb and vc and va > 150 and vb > 150 and vc > 150 and apt >= 15.0:
+        if ng and max(va, vb, vc) > 150.0 and apt >= min_sample_kw:
             tba_by_hr[ng] = (va, vb, vc, apt)
             if apt >= min_high_kw:
                 tba_high_hr[ng] = (va, vb, vc, apt)
@@ -706,10 +764,13 @@ def _collect_vdrop_samples_from_tsvh(
                 ta, tb, tc, apt = use_map[ng]
             t_map = {"A": ta, "B": tb, "C": tc}
             for ph in ("A", "B", "C"):
+                ta_ph = t_map[ph]
+                if ta_ph <= 150.0:
+                    continue
                 vc = _to_f(r.get(f"VOL_PHASE_{ph}"))
                 if vc is None or vc <= 150.0:
                     continue
-                dv_v = t_map[ph] - vc
+                dv_v = ta_ph - vc
                 if 1.0 <= dv_v <= 45.0:
                     scaled_pct = (dv_v / 230.0) * 100.0 * (p_peak_kw / apt)
                     if 0.4 <= scaled_pct <= 25.0:
@@ -786,9 +847,12 @@ def sync_all_lv_doxa2_customers(
     try:
         rows = conn.execute(
             """
-            SELECT DISTINCT p.ma_diem_do, COALESCE(MAX(l.updated_at), '') AS last_upd
+            SELECT DISTINCT p.ma_diem_do,
+                   COALESCE(s.sync_ver, 0) AS sync_ver,
+                   COALESCE(NULLIF(s.updated_at, ''), MAX(l.updated_at), '') AS last_upd
             FROM ttht_lv_poles p
-            LEFT JOIN lv_customer_loads l ON l.ma_diem_do = p.ma_diem_do AND l.is_actual = 1
+            LEFT JOIN lv_doxa_sync_log s ON s.ma_diem_do = p.ma_diem_do
+            LEFT JOIN lv_customer_loads l ON l.ma_diem_do = p.ma_diem_do
             GROUP BY p.ma_diem_do
             ORDER BY p.ma_diem_do
             """
@@ -800,7 +864,8 @@ def sync_all_lv_doxa2_customers(
     targets: List[str] = []
     for r in rows:
         ma = r["ma_diem_do"]
-        if only_stale_hours > 0 and r["last_upd"]:
+        sv = int(r["sync_ver"] or 0)
+        if only_stale_hours > 0 and sv >= CURRENT_LV_SYNC_VER and r["last_upd"]:
             try:
                 dt_upd = datetime.strptime(str(r["last_upd"])[:19], "%Y-%m-%dT%H:%M:%S")
                 if (now_dt - dt_upd).total_seconds() < only_stale_hours * 3600.0:
