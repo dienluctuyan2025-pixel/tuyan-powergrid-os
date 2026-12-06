@@ -81,7 +81,11 @@ async function loadSystemStatus() {
     if (lvMiss > 0) issues.push(`Còn ${lvMiss} trạm chưa có đo đếm KH 0.4kV`);
     if (h.pending_failures > 0) issues.push(`${h.pending_failures} luồng Doxa2 TBA lỗi chờ bù`);
     if (!ttOk) issues.push('Cookie TTHT hết hạn');
-    if (hb.last_error) issues.push(hb.last_error);
+    const rawHbErr = String(hb.last_error || '').trim();
+    const friendlyHbErr = rawHbErr.startsWith('Command ') || rawHbErr.includes('gh.exe')
+      ? 'Đẩy DB lên Cloud gặp lỗi mạng tạm thời (máy đang tự đồng bộ lại)'
+      : rawHbErr;
+    if (friendlyHbErr) issues.push(friendlyHbErr);
 
     linesEl.innerHTML = `
       <div class="flex justify-between items-center"><span class="font-semibold">Doxa2 TBA:</span><span class="num">${doxaDot} ${doxaTxt}</span></div>
@@ -164,7 +168,7 @@ window.showMissingLvModal = function () {
         </div>
         <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
           <div class="font-bold text-slate-800">4. Máy chủ Đồng bộ tự động &amp; VPN EVNCPC</div>
-          <div class="text-slate-600 mt-0.5">Host: <b>${hb.host || 'Chưa rõ'}</b> • VPN: <b>${hb.vpn_online ? 'Online' : 'Offline'}</b> • Nhịp cuối: <b>${hb.updated_at || '—'}</b>${hb.last_error ? ` • <span class="text-rose-700 font-bold">${hb.last_error}</span>` : ''}</div>
+          <div class="text-slate-600 mt-0.5">Host: <b>${hb.host || 'Chưa rõ'}</b> • VPN: <b>${hb.vpn_online ? 'Online' : 'Offline'}</b> • Nhịp cuối: <b>${hb.updated_at || '—'}</b>${hb.last_error ? ` • <span class="text-rose-700 font-bold">${(String(hb.last_error).startsWith('Command ') || String(hb.last_error).includes('gh.exe')) ? 'Đẩy DB lên Cloud gặp lỗi mạng tạm' : hb.last_error}</span>` : ''}</div>
         </div>
       </div>
       <div>

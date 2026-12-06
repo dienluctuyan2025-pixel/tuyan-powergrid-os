@@ -92,11 +92,21 @@ def _push_db_to_vercel_release() -> None:
     ]
     gh_bin = next((p for p in gh_candidates if p == "gh" or os.path.exists(p)), "gh")
     db_gz = os.path.join(BASE_DIR, "data", "sieu_web_app.db.gz")
-    subprocess.run(
-        [gh_bin, "release", "upload", "v1.0-db", db_gz, "--clobber", "-R", "dienluctuyan2025-pixel/tuyan-powergrid-os"],
-        cwd=BASE_DIR,
-        check=True,
-    )
+    last_err = ""
+    for attempt in range(2):
+        res = subprocess.run(
+            [gh_bin, "release", "upload", "v1.0-db", db_gz, "--clobber", "-R", "dienluctuyan2025-pixel/tuyan-powergrid-os"],
+            cwd=BASE_DIR,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        if res.returncode == 0:
+            return
+        last_err = (res.stderr or res.stdout or f"exit {res.returncode}").strip().splitlines()[-1]
+        if attempt == 0:
+            time.sleep(3)
+    raise RuntimeError(f"Đẩy CSDL lên Cloud tạm lỗi: {last_err[:140]}")
 
 
 def _execute_sync(mode: str, fb_job: Dict[str, Any] | None = None) -> None:
