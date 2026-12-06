@@ -641,6 +641,11 @@ def sync_ttht_grid(madviqly: str = "PC08EE") -> Dict[str, Any]:
                 srec,
             )
 
+        try:
+            from app.services.lv_transfer import reconcile_tba_gis_from_04kv
+            reconcile_tba_gis_from_04kv(conn)
+        except Exception:
+            pass
         _set_setting(conn, "ttht_last_sync", now)
         log_audit(
             "TTHT_GRID_SYNC",

@@ -114,6 +114,72 @@ def _extract_feeder_name(so_cot: str, lk_type: str = "") -> str:
     return "TBA_TU"
 
 
+def resolve_station_04kv_gps(
+    poles: List[Dict[str, Any]],
+    fallback_lat: Optional[float] = None,
+    fallback_lon: Optional[float] = None,
+) -> Tuple[Optional[float], Optional[float]]:
+    """Prefer verified 0.4kV TBA symbol node (SPUBLIC/SPRIVATE + TBA_TU) on the LV pole cluster
+    over stale/colliding 22kV coordinates (e.g. T.649 Tân Long 4 vs Mỹ Long 3)."""
+    cands: List[Tuple[float, float]] = []
+    other_pts: List[Tuple[float, float]] = []
+    for p in poles or []:
+        lat, lon = p.get("lat"), p.get("lon")
+        if lat in (None, "") or lon in (None, ""):
+            continue
+        try:
+            plat, plon = float(lat), float(lon)
+        except (TypeError, ValueError):
+            continue
+        sc = str(p.get("so_cot") or "").strip().upper()
+        lk = str(p.get("lk_type") or "").strip().upper()
+        if lk in ("SPUBLIC", "SPRIVATE") and _extract_feeder_name(sc, lk) == "TBA_TU":
+            cands.append((plat, plon))
+        else:
+            other_pts.append((plat, plon))
+    for plat, plon in cands:
+        if not other_pts:
+            return plat, plon
+        d_near_m = min(haversine_km(plat, plon, olat, olon) * 1000.0 for olat, olon in other_pts)
+        if d_near_m <= 150.0:
+            return plat, plon
+    return fallback_lat, fallback_lon
+
+
+def reconcile_tba_gis_from_04kv(conn: Any, ma_diem_do: Optional[str] = None) -> int:
+    """Update ttht_tba_gis.lat/lon from verified 0.4kV SPUBLIC/SPRIVATE root poles when MV GIS drifted."""
+    where_sql = "WHERE ma_diem_do=?" if ma_diem_do else ""
+    params = (ma_diem_do.strip(),) if ma_diem_do else ()
+    poles_by_st: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for pr in conn.execute(
+        f"SELECT ma_diem_do, so_cot, feeder, lk_type, lat, lon FROM ttht_lv_poles {where_sql}",
+        params,
+    ).fetchall():
+        poles_by_st[str(pr["ma_diem_do"] or "")].append(dict(pr))
+
+    updated = 0
+    for gr in conn.execute(
+        f"SELECT ma_diem_do, lat, lon FROM ttht_tba_gis {where_sql}",
+        params,
+    ).fetchall():
+        code = str(gr["ma_diem_do"] or "")
+        p_list = poles_by_st.get(code)
+        if not p_list:
+            continue
+        new_lat, new_lon = resolve_station_04kv_gps(p_list, gr["lat"], gr["lon"])
+        if new_lat is None or new_lon is None:
+            continue
+        if gr["lat"] is not None and gr["lon"] is not None:
+            if haversine_km(float(gr["lat"]), float(gr["lon"]), float(new_lat), float(new_lon)) * 1000.0 < 5.0:
+                continue
+        conn.execute(
+            "UPDATE ttht_tba_gis SET lat=?, lon=? WHERE ma_diem_do=?",
+            (float(new_lat), float(new_lon), code),
+        )
+        updated += 1
+    return updated
+
+
 def _format_tba_display_name(ten_tba: str, gis_row: Optional[Dict[str, Any]] = None) -> str:
     """Prefix station name with its dispatch T.xxx code (e.g. 'T.457 Hội Tín 4') when available."""
     base = (ten_tba or "").strip()
@@ -308,6 +374,7 @@ def sync_lv_topology_for_station(ma_diem_do: str, madviqly: str = "PC08EE") -> D
 
         log_audit("TTHT_LV_SYNC", code, {"ttht_ma_tram": ttht_ma_tram, "poles": pole_count, "customers": len(customers)}, conn=conn)
         try:
+            reconcile_tba_gis_from_04kv(conn, code)
             reconcile_overrides_with_ttht(conn, code)
             refresh_lv_diagnostic_index(conn, code, commit=False)
         except Exception:
@@ -1680,9 +1747,20 @@ def _build_lv_tree_and_bfs(
         for cur, par, _ in order:
             p_cur = pole_map[cur]
             lat_c, lon_c = p_cur.get("lat"), p_cur.get("lon")
-            eff_par = par or (phys_parent.get(cur) if (phys_parent.get(cur) and phys_parent.get(cur) not in true_tba_nodes) else None)
+            _phys_p = phys_parent.get(cur)
+            eff_par = par or (_phys_p if (_phys_p and _phys_p not in true_tba_nodes) else None)
             if eff_par and eff_par in pole_map and pole_map[eff_par].get("lat") and lat_c:
                 skm = _exact_gps_dist_km(pole_map[eff_par]["lat"], pole_map[eff_par]["lon"], lat_c, lon_c)
+                skm_clamped = max(0.002, min(0.5, skm))
+            elif (
+                par is None
+                and _phys_p
+                and _phys_p in true_tba_nodes
+                and _phys_p in pole_map
+                and pole_map[_phys_p].get("lat")
+                and lat_c
+            ):
+                skm = _exact_gps_dist_km(pole_map[_phys_p]["lat"], pole_map[_phys_p]["lon"], lat_c, lon_c)
                 skm_clamped = max(0.002, min(0.5, skm))
             elif par is None and (
                 cur in phys_seeds
@@ -3001,17 +3079,20 @@ def analyze_lv_transfer(
             for r in conn.execute("SELECT * FROM ttht_tba_gis WHERE lat IS NOT NULL AND lon IS NOT NULL").fetchall()
         }
         try:
-            for r_tc in conn.execute(
-                "SELECT ma_diem_do, lat, lon FROM ttht_lv_poles WHERE lk_type IN ('SPUBLIC','SPRIVATE') AND lat IS NOT NULL AND lon IS NOT NULL"
+            _poles_for_gps: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+            for _pr in conn.execute(
+                "SELECT ma_diem_do, so_cot, lk_type, lat, lon FROM ttht_lv_poles WHERE lat IS NOT NULL AND lon IS NOT NULL"
             ).fetchall():
-                _mc = r_tc["ma_diem_do"]
-                _tlat, _tlon = float(r_tc["lat"]), float(r_tc["lon"])
-                g_cur = gis_map.get(_mc)
-                if not g_cur:
-                    gis_map[_mc] = {"ma_diem_do": _mc, "lat": _tlat, "lon": _tlon}
-                else:
-                    g_cur["lat"] = _tlat
-                    g_cur["lon"] = _tlon
+                _poles_for_gps[str(_pr["ma_diem_do"] or "")].append(dict(_pr))
+            for _mc, _plist in _poles_for_gps.items():
+                _cur_g = gis_map.get(_mc, {})
+                _tlat, _tlon = resolve_station_04kv_gps(_plist, _cur_g.get("lat"), _cur_g.get("lon"))
+                if _tlat is not None and _tlon is not None:
+                    if not _cur_g:
+                        gis_map[_mc] = {"ma_diem_do": _mc, "lat": _tlat, "lon": _tlon}
+                    else:
+                        _cur_g["lat"] = _tlat
+                        _cur_g["lon"] = _tlon
         except Exception:
             pass
         gis_a = gis_map.get(code, {})

@@ -331,7 +331,8 @@ def resolve_effective_station_poles_and_loads(
 
     Returns: `(eff_poles, eff_loads, eff_lat, eff_lon, naming_errors, stale_notes)`.
     """
-    eff_lat, eff_lon = station_lat, station_lon
+    from app.services.lv_transfer import resolve_station_04kv_gps
+    eff_lat, eff_lon = resolve_station_04kv_gps(raw_poles, station_lat, station_lon)
     tba_c = topo_ov.get("tba_coords")
     if isinstance(tba_c, dict) and _is_valid_tuy_an_coord(tba_c["lat"], tba_c["lon"], raw_poles):
         eff_lat = float(tba_c["lat"])
@@ -1086,6 +1087,7 @@ def refresh_lv_diagnostic_index(
         _load_station_peaks,
         _resolve_rolling_30d_window,
         CONDUCTOR_SPECS,
+        resolve_station_04kv_gps,
     )
 
     ensure_repair_tables(conn)
@@ -1098,6 +1100,11 @@ def refresh_lv_diagnostic_index(
     st_d = dict(st)
     gis = conn.execute("SELECT lat, lon, ttht_ma_tram FROM ttht_tba_gis WHERE ma_diem_do=?", (code,)).fetchone()
     poles, loads, _ = load_station_poles_and_loads(conn, code)
+    st_lat, st_lon = resolve_station_04kv_gps(
+        poles,
+        gis["lat"] if gis else None,
+        gis["lon"] if gis else None,
+    )
     if _preloaded is not None:
         eff_sd, eff_ed, cutoffs, peaks = _preloaded
     else:
@@ -1123,8 +1130,8 @@ def refresh_lv_diagnostic_index(
             poles,
             loads,
             skva,
-            gis["lat"] if gis else None,
-            gis["lon"] if gis else None,
+            st_lat,
+            st_lon,
             CONDUCTOR_SPECS["ABC70"],
             branch_spec=CONDUCTOR_SPECS["ABC50"],
             conn=conn,
@@ -1434,8 +1441,12 @@ def preview_lv_repair(
         p95 = _load_station_p95_peak(conn, code, sd_a, eff_ed) or skva
         cosphi = _load_station_cosphi(conn, code, sd_a, eff_ed)
         kkcb = _load_station_k_kcb(conn, code, sd_a, eff_ed)
-        lat_raw = gis["lat"] if gis else None
-        lon_raw = gis["lon"] if gis else None
+        from app.services.lv_transfer import resolve_station_04kv_gps
+        lat_raw, lon_raw = resolve_station_04kv_gps(
+            raw_poles,
+            gis["lat"] if gis else None,
+            gis["lon"] if gis else None,
+        )
         ttht_tram = (gis["ttht_ma_tram"] if gis else "") or ""
 
         tree_before = _build_lv_tree_and_bfs(

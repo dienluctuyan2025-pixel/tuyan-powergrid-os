@@ -96,17 +96,18 @@ def test_real_station_previews_no_db_mutation():
     assert pv_tan_an_after["ok"] is True
     assert not any(it["code"] == "FAKE_TIE_LOOP" for it in pv_tan_an_after["diagnostic_items"])
 
-    # 2. Tan Long 4: GPS_CLUSTER_OFFSET + tba_coords rescue
+    # 2. Tan Long 4: auto-resolved from verified 0.4kV SPUBLIC pole (T649), zero GPS_CLUSTER_OFFSET & zero VDROP mismatch
     pv_tl4 = preview_lv_repair(ma_diem_do="PC08EET000039001")
-    assert any(it["code"] == "GPS_CLUSTER_OFFSET" for it in pv_tl4["diagnostic_items"])
+    assert not any(it["code"] in ("GPS_CLUSTER_OFFSET", "GPS_OUTLIER_POLE", "VDROP_OBS_MISMATCH") for it in pv_tl4["diagnostic_items"])
+    assert pv_tl4["metrics_after"]["vdrop_max_pct"] < 4.5
     pm = pv_tl4["tree"]["pole_map"]
     a1 = pm["A1"]
-    pv_tl4_fixed = preview_lv_repair(
+    pv_tl4_ov = preview_lv_repair(
         ma_diem_do="PC08EET000039001",
         topo_override={"tba_coords": {"lat": a1["lat"], "lon": a1["lon"]}},
     )
-    assert pv_tl4_fixed["ok"] is True
-    assert not any(it["code"] in ("GPS_CLUSTER_OFFSET", "GPS_OUTLIER_POLE") for it in pv_tl4_fixed["diagnostic_items"])
+    assert pv_tl4_ov["ok"] is True
+    assert not any(it["code"] in ("GPS_CLUSTER_OFFSET", "GPS_OUTLIER_POLE") for it in pv_tl4_ov["diagnostic_items"])
 
     # 3. Phu Quy 4: Both DISCONNECTED_POLES (singleton C4) & OVERLAP_POLES (B6 / C4) detected + connect_edge rescue clears island
     pv_pq4 = preview_lv_repair(ma_diem_do="PC08EE000299001")
