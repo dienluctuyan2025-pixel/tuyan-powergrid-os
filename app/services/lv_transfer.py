@@ -1153,12 +1153,19 @@ def _build_lv_tree_and_bfs(
         return None
 
     raw_nb_lookup: Dict[str, List[str]] = {}
+    raw_nb_sets: Dict[str, Set[str]] = {}
     for sc, p in pole_map.items():
         neighbors_raw = []
         for col_field in ("lk_prev", "lk_next"):
             raw = (p.get(col_field) or "").strip()
             neighbors_raw.extend(x.strip() for x in raw.split("$") if x.strip() and x.strip() in pole_map and x.strip() != sc)
         raw_nb_lookup[sc] = list(dict.fromkeys(neighbors_raw))
+        raw_nb_sets[sc] = set(raw_nb_lookup[sc])
+
+    def _span_cost(u: str, v: str) -> Tuple[int, float]:
+        recip = (v in raw_nb_sets.get(u, ())) and (u in raw_nb_sets.get(v, ()))
+        dm = _raw_pair_dist_m(u, v)
+        return (0 if recip else 1, round(dm if dm is not None else 40.0, 2))
 
     def _has_other_local_nb(u: str, exclude_v: str, max_local_m: float = 150.0) -> bool:
         for cand in raw_nb_lookup.get(u, []):
@@ -1354,13 +1361,19 @@ def _build_lv_tree_and_bfs(
                     phys_seeds = [min(gps_poles, key=lambda sc: haversine_km(station_lat, station_lon, pole_map[sc]["lat"], pole_map[sc]["lon"]))]
         if not phys_seeds:
             phys_seeds = [next(iter(pole_map.keys()))]
+    import heapq
     tba_reachable: Set[str] = set()
     phys_depth: Dict[str, int] = {}
     phys_parent: Dict[str, str] = {}
     if phys_seeds:
-        rq: deque[Tuple[str, Optional[str], int]] = deque((s_p, None, 0) for s_p in phys_seeds)
-        while rq:
-            cur_r, par_r, dpt_r = rq.popleft()
+        # Shortest reciprocal-span Dijkstra from true TBA seeds so one-way bypass shortcuts (e.g. RA7->A9 84m over RA7->A8->A9) never beat real local spans
+        rq_h: List[Tuple[int, float, int, str, Optional[str], int]] = []
+        _seq_r = 0
+        for s_p in phys_seeds:
+            _seq_r += 1
+            heapq.heappush(rq_h, (0, 0.0, _seq_r, s_p, None, 0))
+        while rq_h:
+            ow_sum, dist_sum, _, cur_r, par_r, dpt_r = heapq.heappop(rq_h)
             if cur_r in tba_reachable:
                 continue
             tba_reachable.add(cur_r)
@@ -1371,7 +1384,9 @@ def _build_lv_tree_and_bfs(
                     pole_map[cur_r]["_phys_parent"] = par_r
             for nb_r in undirected_adj.get(cur_r, []):
                 if nb_r not in tba_reachable:
-                    rq.append((nb_r, cur_r, dpt_r + 1))
+                    ew_r, ed_r = _span_cost(cur_r, nb_r)
+                    _seq_r += 1
+                    heapq.heappush(rq_h, (ow_sum + ew_r, dist_sum + ed_r, _seq_r, nb_r, cur_r, dpt_r + 1))
 
     # Smart Hub Feeder Recovery: if a line hub/shared pole (e.g. CB1, BC1, CA6) is the physical parent
     # feeding a branch pole of another feeder, attach that feeder to shared_poles_map[hub] ONLY on
@@ -1470,9 +1485,13 @@ def _build_lv_tree_and_bfs(
         for r_root in fd_roots:
             if r_root in visited:
                 continue
-            q: deque[Tuple[str, Optional[str], int]] = deque([(r_root, None, 1)])
-            while q:
-                cur, par, dpt = q.popleft()
+            # Prim's minimum-span tree prioritized by (reciprocity, span length, parent depth)
+            # so real pole-to-pole chains (e.g. RA7->A8->A9, A1/8->AA1/8->A1/8/1->A1/8/2) always win over bypass chords.
+            qh: List[Tuple[int, float, int, int, str, Optional[str], int]] = []
+            _seq_f = 0
+            heapq.heappush(qh, (0, 0.0, 0, _seq_f, r_root, None, 1))
+            while qh:
+                _, _, _, _, cur, par, dpt = heapq.heappop(qh)
                 if cur in visited:
                     continue
                 visited.add(cur)
@@ -1480,16 +1499,17 @@ def _build_lv_tree_and_bfs(
                     children[par].append(cur)
                 pole_depth[cur] = dpt
                 order.append((cur, par, dpt))
-                # Expand outward away from TBA first (higher phys_depth) to prevent reverse tree growth
                 nbs_fd = [
                     ch for ch in undirected_adj.get(cur, [])
                     if ch not in visited
                     and (fd == "TBA_TU" or ch not in true_tba_nodes)
                     and (pole_feeder.get(ch) == fd or fd in shared_poles_map.get(ch, set()))
                 ]
-                nbs_fd.sort(key=lambda ch: (0 if phys_depth.get(ch, 999) >= phys_depth.get(cur, 0) else 1, phys_depth.get(ch, 999)))
                 for ch in nbs_fd:
-                    q.append((ch, cur, dpt + 1))
+                    ow_c, dm_c = _span_cost(cur, ch)
+                    dir_pen = 0 if phys_depth.get(ch, 999) >= phys_depth.get(cur, 0) else 1
+                    _seq_f += 1
+                    heapq.heappush(qh, (ow_c, dm_c, dir_pen, _seq_f, ch, cur, dpt + 1))
         for leftover in fd_poles:
             if leftover not in visited:
                 visited.add(leftover)
