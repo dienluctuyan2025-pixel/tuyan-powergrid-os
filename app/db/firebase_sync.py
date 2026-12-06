@@ -4,6 +4,7 @@ import json
 import os
 import re
 import urllib.request
+from datetime import datetime
 from typing import Any, Dict
 
 
@@ -134,11 +135,13 @@ def fb_hydrate_sqlite(conn: Any) -> None:
 
     ttht_sess = (state.get("ttht_session") or {}).get("current")
     if isinstance(ttht_sess, dict) and ttht_sess.get("ttht_cookie"):
+        sess_ts = ttht_sess.get("updated_at") or datetime.now().isoformat(timespec="seconds")
         for k in ("ttht_cookie", "ttht_user_info"):
             if ttht_sess.get(k):
                 conn.execute(
-                    "INSERT INTO app_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
-                    (k, ttht_sess[k]),
+                    "INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
+                    (k, ttht_sess[k], sess_ts),
                 )
 
     topo_ovs = state.get("lv_topology_overrides") or {}

@@ -24,7 +24,7 @@ const lvTabState = {
   rulerActive: false,
   rulerPts: [],
   sciCharts: {},
-  showLabels: true,
+  showLabels: false,
   showSpanLabels: false,
   showCustLoad: false,
   satellite: false,
@@ -2587,14 +2587,12 @@ function _renderLvLeafletMap(d) {
           _addRulerPoint(p.lat, p.lon, p.so_cot);
         }
       });
-      if (lvTabState.showLabels) {
+      if (lvTabState.showLabels && isTieB) {
         nbMk.bindTooltip(`${_lvEsc(p.so_cot)}`, {
           permanent: true,
           direction: 'right',
           offset: [4, 0],
-          className: isTieB
-            ? 'text-[10px] font-bold text-emerald-950 bg-emerald-100 border border-emerald-500 px-1 rounded shadow'
-            : 'text-[9px] font-semibold text-emerald-900 bg-white/90 border border-emerald-200 px-1 rounded',
+          className: 'text-[10px] font-bold text-emerald-950 bg-emerald-100 border border-emerald-500 px-1 rounded shadow',
         });
       } else {
         nbMk.bindTooltip(`Trạm ${_lvEsc(ng.ten_tba)} • Cột ${_lvEsc(p.so_cot)}`);
@@ -2616,7 +2614,12 @@ function _renderLvLeafletMap(d) {
       zIndexOffset: isActTgt ? 850 : (isFull ? 400 : 650),
     }).addTo(map)
       .bindPopup(`<b>${isActTgt ? '🎯 Trạm nhận đang chọn:' : '🏭 TBA lân cận:'} ${_lvEsc(nb.ten_tba)}</b><br>Mã ĐĐ: ${_lvEsc(nb.ma_diem_do)} • S<sub>đm</sub>: ${nb.sdm} kVA (${nbIs1p ? '1P' : '3P'})<br>Tải: <b>${nb.cur_pct}%</b> • Dư: <b>${nb.headroom_kva} kVA</b> • Cách ${nb.distance_m} m`)
-      .bindTooltip(`${isActTgt ? '🎯' : (isFull ? '⚪' : '🟢')} ${_lvEsc(nb.ten_tba)} (${nb.cur_pct}% • dư ${nb.headroom_kva} kVA)`, { permanent: true, direction: 'bottom', offset: [0, 14], className: isActTgt ? 'text-[10px] font-extrabold text-emerald-950 bg-emerald-50 border-2 border-emerald-500 px-1.5 py-0.5 rounded shadow-md' : (isFull ? 'text-[9px] font-semibold text-slate-600 bg-white/90 border border-slate-300 px-1 py-0.5 rounded' : 'text-[10px] font-bold text-emerald-900 bg-white/95 border border-emerald-400 px-1.5 py-0.5 rounded shadow') });
+      .bindTooltip(`${isActTgt ? '🎯' : (isFull ? '⚪' : '🟢')} ${_lvEsc(nb.ten_tba)} (${nb.cur_pct}% • dư ${nb.headroom_kva} kVA)`, {
+        permanent: isActTgt,
+        direction: 'bottom',
+        offset: [0, 14],
+        className: isActTgt ? 'text-[10px] font-extrabold text-emerald-950 bg-emerald-50 border-2 border-emerald-500 px-1.5 py-0.5 rounded shadow-md' : 'text-[10px] font-bold text-emerald-900 bg-white/95 border border-emerald-400 px-1.5 py-0.5 rounded shadow',
+      });
   });
 
   // Dashed jumper lines for ALL active cuts (or Domino 2-step plan when selected)
