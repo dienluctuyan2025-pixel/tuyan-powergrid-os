@@ -1301,11 +1301,11 @@ def _build_lv_tree_and_bfs(
         else:
             pole_feeder[sc] = _extract_feeder_name(sc, (pole_map[sc].get("lk_type") or ""))
 
-    # Global physical spanning tree from TBA seeds to get true distance-from-TBA depth & parent
+    # Global physical spanning tree from true TBA seeds (avoid mistaking line shared poles like CB4 with db.feeder='TBA_TU' as TBA hubs)
     tba_tu_poles = [
         sc for sc in pole_map
-        if pole_feeder.get(sc) == "TBA_TU"
-        or (pole_map[sc].get("feeder") or "").strip().upper() == "TBA_TU"
+        if sc in true_tba_nodes
+        or (not true_tba_nodes and pole_feeder.get(sc) == "TBA_TU")
         or (ov_root_pole and sc == ov_root_pole)
     ]
     # Prioritize true TTHT substation symbol node (SPUBLIC/SPRIVATE) closest to station GPS at front of tba_tu_poles
@@ -2633,11 +2633,11 @@ def analyze_lv_transfer(
         try:
             has_cookie = bool(_get_setting(conn2, "ttht_cookie"))
             for nbc in nb_codes:
-                nb_poles = [dict(r) for r in conn2.execute("SELECT so_cot, feeder, lat, lon, lk_prev, lk_next FROM ttht_lv_poles WHERE ma_diem_do=?", (nbc,)).fetchall()]
+                nb_poles = [dict(r) for r in conn2.execute("SELECT so_cot, feeder, lat, lon, lk_prev, lk_next, lk_type FROM ttht_lv_poles WHERE ma_diem_do=?", (nbc,)).fetchall()]
                 if not nb_poles and has_cookie and len(neighbor_poles_map) < 5:
                     try:
                         sync_lv_topology_for_station(nbc)
-                        nb_poles = [dict(r) for r in conn2.execute("SELECT so_cot, feeder, lat, lon, lk_prev, lk_next FROM ttht_lv_poles WHERE ma_diem_do=?", (nbc,)).fetchall()]
+                        nb_poles = [dict(r) for r in conn2.execute("SELECT so_cot, feeder, lat, lon, lk_prev, lk_next, lk_type FROM ttht_lv_poles WHERE ma_diem_do=?", (nbc,)).fetchall()]
                     except Exception:
                         pass
                 if nb_poles:
@@ -2806,23 +2806,33 @@ def analyze_lv_transfer(
         for sc, p_obj in pmap.items():
             if sc in true_tba_set_a:
                 continue
-            sh_fds = sorted(sh_map_a.get(sc, set()))
+            ds_poles = tree["pole_subtree_list"].get(sc, [sc])
+            ds_set = set(ds_poles)
+            ds_fd_union: Set[str] = set()
+            for dp_u in ds_poles:
+                if dp_u in sh_map_a:
+                    ds_fd_union |= {f for f in sh_map_a[dp_u] if f and f not in ("TBA_TU", "TIE")}
+                else:
+                    fd_u = resolved_pf.get(dp_u) or (pmap.get(dp_u) or {}).get("feeder") or _extract_feeder_name(dp_u)
+                    if fd_u and fd_u not in ("TBA_TU", "TIE"):
+                        ds_fd_union.add(fd_u)
+            sh_fds = sorted(ds_fd_union)
             if len(sh_fds) >= 2:
                 is_shared_cut = True
                 fd_sc = "+".join(sh_fds)
                 cut_feeders = sh_fds
+                shared_cut_feeders_out = sh_fds
             else:
                 is_shared_cut = False
-                fd_sc = resolved_pf.get(sc) or p_obj.get("feeder") or _extract_feeder_name(sc)
+                fd_sc = (sh_fds[0] if sh_fds else (resolved_pf.get(sc) or p_obj.get("feeder") or _extract_feeder_name(sc)))
                 cut_feeders = [fd_sc]
+                shared_cut_feeders_out = []
             if fd_sc == "TBA_TU":
                 continue
             sub_kva = tree["pole_subtree_kva"].get(sc, 0.0)
             if sub_kva < 1.5:
                 continue
             p_lat, p_lon = p_obj.get("lat"), p_obj.get("lon")
-            ds_poles = tree["pole_subtree_list"].get(sc, [sc])
-            ds_set = set(ds_poles)
             # Evaluate ALL valid neighboring TBAs for this branch using ONLY real boundary tie poles when present
             valid_nb_ties: List[Tuple[Dict[str, Any], float, Dict[str, Any]]] = []
             for nb in neighbors:
@@ -2978,7 +2988,7 @@ def analyze_lv_transfer(
                         "so_cot": sc,
                         "parent_pole": parent_of_map.get(sc) or p_obj.get("parent") or "TBA_TU",
                         "feeder": fd_sc,
-                        "shared_cut_feeders": sh_fds,
+                        "shared_cut_feeders": shared_cut_feeders_out,
                         "is_shared_pole_cut": is_shared_cut,
                         "pole_lat": p_lat,
                         "pole_lon": p_lon,
@@ -3740,7 +3750,13 @@ def analyze_lv_transfer(
             if t in (1, 2):
                 return (t, still_over100, tie_band, sh_pen, -round(net_econ, 2), k_cnt, xt_pen, vd_b_pen, -lp_yr, -lp_kw, max_ab_pct, tie_m)
             if t == 3:
-                return (t, still_over100, tie_band, sh_pen, a_gap, -round(net_econ, 2), k_cnt, xt_pen, vd_b_pen, -lp_yr, max_ab_pct, tie_m)
+                tech_viol = 1 if (
+                    float(sc_item.get("max_vdrop_b_after_pct") or 0.0) > 10.0
+                    or float(sc_item.get("vdrop_a_after_pct") or 0.0) > 10.0
+                    or float(sc_item.get("max_line_worst_phase_pct") or 0.0) > 100.0
+                    or float(sc_item.get("max_b_after_pct") or 0.0) > 95.0
+                ) else 0
+                return (t, still_over100, tech_viol, tie_band, sh_pen, a_gap, -round(net_econ, 2), k_cnt, xt_pen, vd_b_pen, -lp_yr, max_ab_pct, tie_m)
             return (t, still_over100, tie_band, sh_pen, -round(net_econ, 2), k_cnt, xt_pen, vd_b_pen, -lp_yr, -lp_kw, max_ab_pct, tie_m)
 
         all_scenarios.sort(key=_scenario_sort_key)
@@ -5896,7 +5912,7 @@ def build_lv_scenario_docx_bytes(detail_data: Dict[str, Any]) -> bytes:
 
     _add_h(f"BÁO CÁO KIỂM TOÁN PHƯƠNG ÁN SAN TẢI HẠ THẾ 0.4KV — {st['ten_tba']} ({st['ma_diem_do']})", size=14.5, center=True)
     _add_p(f"Sđm = {st['sdm']} kVA | XT: {st['xt']} | cosφ = {plan.get('cosphi_a')} | k_kcb = {plan.get('k_kcb_a')} | MAX = {st['cur_kva']} kVA ({st['cur_pct']}%) | P95 = {st.get('typical_kva')} kVA ({st.get('typical_pct')}%)", "Thông số nguồn: ")
-    _add_p(f"A_TBA = {ec.get('tba_kwh', 0)} kWh | ∑A_KH = {ec.get('kh_kwh', 0)} kWh | Khép kín = {ec.get('closure_pct', 0)}% ({plan.get('doxa2_actual_count')}/{plan.get('total_cust_count')} KH) | auto_scale_kp = {plan.get('auto_scale_kp')}", "Kiểm toán đo đếm: ")
+    _add_p(f"A_TBA = {ec.get('tba_kwh', 0)} kWh | ∑A_KH = {ec.get('cust_kwh', 0)} kWh | Khép kín = {ec.get('closure_pct', 0)}% ({plan.get('doxa2_actual_count')}/{plan.get('total_cust_count')} KH) | auto_scale_kp = {plan.get('auto_scale_kp')}", "Kiểm toán đo đếm: ")
 
     if sc:
         _add_h(f"1. KẾT LUẬN & DIỄN GIẢI PHƯƠNG ÁN #{sc.get('rank', 1)} — {sc.get('priority_label', '')}", size=12.0)

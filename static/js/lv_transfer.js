@@ -1957,21 +1957,41 @@ function _renderLvBranchInspector() {
   }
   const poleObj = (d.poles_detail || []).find(p => p.so_cot === sc);
   const cutObj = (d.cut_options || []).find(c => c.so_cot === sc);
-  const dsPoles = (cutObj?.downstream_poles || poleObj?.downstream_poles || [sc]);
+  const activeSc = _getLvActiveScenario(d);
+  const matchedSc = (activeSc && (activeSc.cuts || []).length === 1 && activeSc.cuts[0].so_cot === sc) ? activeSc : null;
+  const scCut = matchedSc ? matchedSc.cuts[0] : null;
+  const dsPoles = (scCut?.downstream_poles || cutObj?.downstream_poles || poleObj?.downstream_poles || [sc]);
   const dsSet = new Set(dsPoles);
   const custMap = d.customers_by_pole || {};
   const custList = [];
   dsPoles.forEach(pCode => {
-    (custMap[pCode] || []).forEach(cu => custList.push(cu));
+    const pKey = String(pCode || '').trim().toUpperCase();
+    (custMap[pKey] || custMap[pCode] || []).forEach(cu => custList.push(cu));
   });
 
-  const breakdownHtml = cutObj ? `
+  const breakdownSrc = matchedSc || cutObj;
+  let breakdownHtml = '';
+  if (breakdownSrc) {
+    const sb = breakdownSrc.station_breakdown || [];
+    const srcSb = sb.find(r => r.role === 'source');
+    const tgtSb = sb.find(r => r.role === 'target');
+    const lAb = srcSb ? srcSb.grid_loss_before_kw : breakdownSrc.loss_a_before_kw;
+    const lAa = srcSb ? srcSb.grid_loss_after_kw : breakdownSrc.loss_a_after_kw;
+    const lBb = tgtSb ? tgtSb.grid_loss_before_kw : breakdownSrc.loss_b_before_kw;
+    const lBa = tgtSb ? tgtSb.grid_loss_after_kw : breakdownSrc.loss_b_after_kw;
+    const lTie = tgtSb ? (tgtSb.tr_branch_loss_kw ?? tgtSb.tie_loss_kw ?? 0) : (breakdownSrc.loss_tie_kw ?? 0);
+    const vdTie = scCut ? (scCut.tie_vdrop_pct ?? breakdownSrc.tie_vdrop_pct ?? 0) : (breakdownSrc.tie_vdrop_pct ?? 0);
+    const lSavKw = Number(breakdownSrc.loss_saved_kw || 0);
+    const lSavKwh = Number(breakdownSrc.loss_saved_kwh_year || 0);
+    const tgtLbl = (scCut?.target_name || cutObj?.target_name || tgtSb?.ten_tba || 'lân cận');
+    breakdownHtml = `
     <div class="grid grid-cols-4 gap-1.5 bg-emerald-50/70 border border-emerald-200 rounded-lg p-2 text-[10px]">
-      <div><div class="text-slate-500">Lưới Trạm A</div><b>${cutObj.loss_a_before_kw} → ${cutObj.loss_a_after_kw} kW</b></div>
-      <div><div class="text-slate-500">Dây nối mới</div><b>+${cutObj.loss_tie_kw ?? 0} kW</b><div class="text-slate-500">ΔU: ${cutObj.tie_vdrop_pct}%</div></div>
-      <div><div class="text-slate-500">Trạm nhận (${_lvEsc(cutObj.target_name || 'lân cận')})</div><b>${cutObj.loss_b_before_kw} → ${cutObj.loss_b_after_kw} kW</b></div>
-      <div><div class="text-slate-500">Ròng (giờ đỉnh / năm)</div><b class="${cutObj.loss_saved_kw >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${cutObj.loss_saved_kw >= 0 ? 'Giảm' : 'Tăng'} ${Math.abs(cutObj.loss_saved_kw)} kW</b><div class="${(cutObj.loss_saved_kwh_year || 0) >= 0 ? 'text-emerald-800' : 'text-rose-700'} font-semibold">${(cutObj.loss_saved_kwh_year || 0) >= 0 ? 'Tiết kiệm' : 'Tăng'} ${Math.abs(cutObj.loss_saved_kwh_year || 0).toLocaleString('vi-VN')} kWh/năm</div></div>
-    </div>` : '';
+      <div><div class="text-slate-500">Lưới Trạm A</div><b>${lAb} → ${lAa} kW</b></div>
+      <div><div class="text-slate-500">Nhánh/Cầu nối sang B</div><b>+${lTie} kW</b><div class="text-slate-500">ΔU cầu: ${vdTie}%</div></div>
+      <div><div class="text-slate-500">Trạm nhận (${_lvEsc(tgtLbl)})</div><b>${lBb} → ${lBa} kW</b></div>
+      <div><div class="text-slate-500">Ròng (giờ đỉnh / năm)</div><b class="${lSavKw >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${lSavKw >= 0 ? 'Giảm' : 'Tăng'} ${Math.abs(lSavKw)} kW</b><div class="${lSavKwh >= 0 ? 'text-emerald-800' : 'text-rose-700'} font-semibold">${lSavKwh >= 0 ? 'Tiết kiệm' : 'Tăng'} ${Math.abs(lSavKwh).toLocaleString('vi-VN')} kWh/năm</div></div>
+    </div>`;
+  }
 
   box.innerHTML = `
     <div class="bg-white rounded-xl border border-amber-200 shadow-sm overflow-hidden">
