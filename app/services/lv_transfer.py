@@ -1925,21 +1925,27 @@ def _build_lv_tree_and_bfs(
     edge_by_pair: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for fd in all_feeders:
         for cur, par, _ in orders[fd]:
+            _phys_p = phys_parent.get(cur)
+            _edge_par = par or (
+                _phys_p
+                if (fd != "TBA_TU" and _phys_p and _phys_p not in true_tba_nodes and _phys_p != cur)
+                else None
+            )
             if par:
                 parent_of[cur] = par
-            elif cur not in parent_of and phys_parent.get(cur):
-                parent_of[cur] = phys_parent[cur]
-            if par:
-                ek = tuple(sorted((par, cur)))
-                sw = span_wire_meta.get((par, cur)) or span_wire_meta.get((cur, par)) or {}
+            elif cur not in parent_of and _phys_p:
+                parent_of[cur] = _phys_p
+            if _edge_par:
+                ek = tuple(sorted((_edge_par, cur)))
+                sw = span_wire_meta.get((_edge_par, cur)) or span_wire_meta.get((cur, _edge_par)) or {}
                 e_wire = sw.get("wire_type", default_trunk_wire)
                 e_ampacity = float((sw.get("spec") or CONDUCTOR_SPECS.get(e_wire, spec)).get("ampacity") or 210.0)
                 e_i_amp = float((bfs_final.get("branch_currents_by_fd") or {}).get((fd, cur), bfs_final.get("branch_currents_a", {}).get(cur, 0.0)))
                 e_load_pct = round((e_i_amp / e_ampacity * 100.0), 1) if e_ampacity > 0 else 0.0
                 e_vd_pct = round((bfs_final.get("vdrop_by_fd") or {}).get((fd, cur), bfs_final["vdrop_by_pole"].get(cur, 0.0)), 2)
-                sh_par = shared_poles_map.get(par, set()) or (_get_pole_feeders(par) if len(_get_pole_feeders(par)) >= 2 else set())
+                sh_par = shared_poles_map.get(_edge_par, set()) or (_get_pole_feeders(_edge_par) if len(_get_pole_feeders(_edge_par)) >= 2 else set())
                 sh_cur = shared_poles_map.get(cur, set()) or (_get_pole_feeders(cur) if len(_get_pole_feeders(cur)) >= 2 else set())
-                sh_both = sorted(sh_par & sh_cur) if (sh_par and sh_cur) else sorted(sh_cur if len(sh_cur) >= 2 and pole_feeder.get(par) == "TBA_TU" else set())
+                sh_both = sorted(sh_par & sh_cur) if (sh_par and sh_cur) else sorted(sh_cur if len(sh_cur) >= 2 and pole_feeder.get(_edge_par) == "TBA_TU" else set())
                 if ek in edge_by_pair:
                     ex_e = edge_by_pair[ek]
                     cd = ex_e.setdefault("circuit_details", {})
@@ -1953,7 +1959,7 @@ def _build_lv_tree_and_bfs(
                     continue
                 seen_map_edges.add(ek)
                 edge_obj = {
-                    "from": par,
+                    "from": _edge_par,
                     "to": cur,
                     "feeder": fd,
                     "shared_feeders": sh_both if len(sh_both) >= 2 else [],
@@ -1962,6 +1968,7 @@ def _build_lv_tree_and_bfs(
                     },
                     "total_i_amp": round(e_i_amp, 1),
                     "is_tie": False,
+                    "is_disconnected": False,
                     "wire_type": e_wire,
                     "wire_source": sw.get("source", "Mặc định"),
                     "wire_tier": sw.get("tier", 4),
@@ -1978,8 +1985,9 @@ def _build_lv_tree_and_bfs(
     for ts in tie_switches:
         ek = tuple(sorted((ts["from"], ts["to"])))
         seen_map_edges.add(ek)
-        edges.append({"from": ts["from"], "to": ts["to"], "feeder": "TIE", "is_tie": True, "wire_type": default_trunk_wire, "wire_source": "Đấu nối dự phòng", "wire_tier": 4})
-    # Ensure ALL physical TTHT spans (e.g. E463<->CB1, T457<->AB1) are drawn & have valid length/current/loading
+        edges.append({"from": ts["from"], "to": ts["to"], "feeder": "TIE", "is_tie": True, "is_disconnected": False, "wire_type": default_trunk_wire, "wire_source": "Đấu nối dự phòng", "wire_tier": 4})
+    # Ensure physical TBA riser spans (e.g. E463<->CB1, T457<->AB1) are drawn, track disconnected island spans,
+    # and quarantine redundant cyclic triangle/chord edges inside the already-connected tree into chord_loop_edges.
     _real_fds_on_node: Dict[str, Set[str]] = defaultdict(set)
     _fd_head_i_map: Dict[str, float] = {f["feeder"]: float(f.get("i_head_a") or 0.0) for f in feeder_summary}
     _fd_wire_map: Dict[str, str] = {f["feeder"]: str(f.get("wire_type") or default_trunk_wire) for f in feeder_summary}
@@ -1992,85 +2000,139 @@ def _build_lv_tree_and_bfs(
                 if _sf and _sf not in ("TBA_TU", "TIE"):
                     _real_fds_on_node[_e_ex["from"]].add(_sf)
                     _real_fds_on_node[_e_ex["to"]].add(_sf)
+
+    def _append_raw_edge_to_map(u: str, v: str, is_disconnected_span: bool = False) -> None:
+        fu = pole_feeder.get(u, "TBA_TU")
+        fv = pole_feeder.get(v, "TBA_TU")
+        _lk_u = (pole_map.get(u, {}).get("lk_type") or "").strip().upper()
+        _lk_v = (pole_map.get(v, {}).get("lk_type") or "").strip().upper()
+        _shared_fds: List[str] = []
+        _hub_node = v if (_lk_u in ("SPUBLIC", "SPRIVATE") or fu == "TBA_TU") else u
+        if _lk_u in ("SPUBLIC", "SPRIVATE") or _lk_v in ("SPUBLIC", "SPRIVATE") or fu == "TBA_TU" or fv == "TBA_TU":
+            _cand_fds = sorted(_real_fds_on_node.get(_hub_node, set()))
+            if not _cand_fds:
+                _other_node = u if _hub_node == v else v
+                _cand_fds = sorted(_real_fds_on_node.get(_other_node, set()))
+            if len(_cand_fds) >= 2:
+                _shared_fds = _cand_fds
+        _edge_fd = _shared_fds[0] if _shared_fds else (fv if fu == "TBA_TU" else fu)
+        _is_tba_riser = _lk_u in ("SPUBLIC", "SPRIVATE") or _lk_v in ("SPUBLIC", "SPRIVATE")
+        if _is_tba_riser:
+            _len_m = 2.0
+        else:
+            _pu, _pv = pole_map.get(u, {}), pole_map.get(v, {})
+            if _pu.get("lat") and _pv.get("lat"):
+                _len_m = round(max(5.0, min(300.0, haversine_km(float(_pu["lat"]), float(_pu["lon"]), float(_pv["lat"]), float(_pv["lon"])) * 1000.0)), 1)
+            else:
+                _len_m = 25.0
+        _ew = _fd_wire_map.get(_edge_fd, default_trunk_wire)
+        _ew_spec = CONDUCTOR_SPECS.get(_ew, spec)
+        _e_amp_base = float(_ew_spec.get("ampacity") or 210.0)
+        if _shared_fds and not is_disconnected_span:
+            _bc_by_fd = bfs_final.get("branch_currents_by_fd") or {}
+            _hub_cd = {}
+            for _sf in _shared_fds:
+                _sf_i = float(_bc_by_fd.get((_sf, _hub_node), _fd_head_i_map.get(_sf, 0.0)))
+                _sf_w = _fd_wire_map.get(_sf, default_trunk_wire)
+                _sf_amp = float(CONDUCTOR_SPECS.get(_sf_w, _ew_spec).get("ampacity") or _e_amp_base)
+                _hub_cd[_sf] = {
+                    "i_amp": round(_sf_i, 1),
+                    "loading_pct": round((_sf_i / _sf_amp * 100.0), 1) if _sf_amp > 0 else 0.0,
+                    "vdrop_to_pct": round(float((bfs_final.get("vdrop_by_fd") or {}).get((_sf, _hub_node), 0.0)), 2),
+                    "wire_type": _sf_w,
+                }
+            _e_i = round(max((val["i_amp"] for val in _hub_cd.values()), default=0.0), 1)
+            _e_amp = round(sum(float(CONDUCTOR_SPECS.get(_fd_wire_map.get(_sf, default_trunk_wire), _ew_spec).get("ampacity") or _e_amp_base) for _sf in _shared_fds) / float(len(_shared_fds)), 1)
+            _e_cd = _hub_cd
+            _e_tot_i = round(sum(val["i_amp"] for val in _hub_cd.values()), 1)
+        elif is_disconnected_span:
+            _e_i = 0.0
+            _e_amp = _e_amp_base
+            _e_cd = {_edge_fd: {"i_amp": 0.0, "loading_pct": 0.0, "vdrop_to_pct": 0.0, "wire_type": _ew}}
+            _e_tot_i = 0.0
+        else:
+            _sub_u = (pole_subtree_by_fd.get((_edge_fd, u)) or {}).get("kva", 0.0)
+            _sub_v = (pole_subtree_by_fd.get((_edge_fd, v)) or {}).get("kva", 0.0)
+            _sub_k = max(_sub_u, _sub_v)
+            if _sub_k <= 0.0 and _edge_fd in _fd_head_i_map and (_lk_u in ("SPUBLIC", "SPRIVATE") or _lk_v in ("SPUBLIC", "SPRIVATE") or fu == "TBA_TU" or fv == "TBA_TU"):
+                _e_i = round(_fd_head_i_map.get(_edge_fd, 0.0), 1)
+            else:
+                _e_i = round((_sub_k * 1000.0) / v_denom_sum, 1) if _sub_k > 0 else 0.0
+            _e_amp = _e_amp_base
+            _e_cd = {_edge_fd: {"i_amp": _e_i, "loading_pct": round((_e_i / _e_amp * 100.0), 1) if _e_amp > 0 else 0.0, "vdrop_to_pct": round(float(bfs_final["vdrop_by_pole"].get(_hub_node if (_lk_u in ("SPUBLIC","SPRIVATE") or _lk_v in ("SPUBLIC","SPRIVATE")) else v, 0.0)), 2), "wire_type": _ew}}
+            _e_tot_i = _e_i
+        _vd_u = 0.0 if is_disconnected_span else float(bfs_final["vdrop_by_pole"].get(u, 0.0))
+        _vd_v = 0.0 if is_disconnected_span else float(bfs_final["vdrop_by_pole"].get(v, 0.0))
+        edges.append({
+            "from": u,
+            "to": v,
+            "feeder": _edge_fd,
+            "shared_feeders": _shared_fds,
+            "circuit_details": _e_cd,
+            "total_i_amp": _e_tot_i,
+            "is_tie": False,
+            "is_disconnected": bool(is_disconnected_span),
+            "wire_type": _ew,
+            "wire_source": "Đứt mạch khỏi TBA" if is_disconnected_span else ("Xuất tuyến tổng (" + "+".join(_shared_fds) + ")" if _shared_fds else "Liên kết GIS"),
+            "wire_tier": 2 if (_shared_fds and _edge_fd in _fd_wire_map and not is_disconnected_span) else 4,
+            "length_m": _len_m,
+            "i_amp": _e_i,
+            "ampacity": _e_amp,
+            "loading_pct": round((_e_i / _e_amp * 100.0), 1) if _e_amp > 0 else 0.0,
+            "vdrop_to_pct": round(max(_vd_u, _vd_v), 2),
+        })
+
+    # Pass 1: add missing TBA_TU risers connected to true substation hubs
     for u, v in all_raw_edges:
         ek = tuple(sorted((u, v)))
-        if ek not in seen_map_edges:
+        if ek in seen_map_edges:
+            continue
+        _lk_u = (pole_map.get(u, {}).get("lk_type") or "").strip().upper()
+        _lk_v = (pole_map.get(v, {}).get("lk_type") or "").strip().upper()
+        _is_hub_link = (
+            pole_feeder.get(u) == "TBA_TU" or pole_feeder.get(v) == "TBA_TU"
+            or _lk_u in ("SPUBLIC", "SPRIVATE") or _lk_v in ("SPUBLIC", "SPRIVATE")
+            or u in true_tba_nodes or v in true_tba_nodes
+        )
+        if _is_hub_link:
             seen_map_edges.add(ek)
-            fu = pole_feeder.get(u, "TBA_TU")
-            fv = pole_feeder.get(v, "TBA_TU")
-            _lk_u = (pole_map.get(u, {}).get("lk_type") or "").strip().upper()
-            _lk_v = (pole_map.get(v, {}).get("lk_type") or "").strip().upper()
-            _shared_fds: List[str] = []
-            if _lk_u in ("SPUBLIC", "SPRIVATE") or _lk_v in ("SPUBLIC", "SPRIVATE") or fu == "TBA_TU" or fv == "TBA_TU":
-                _hub_node = v if (_lk_u in ("SPUBLIC", "SPRIVATE") or fu == "TBA_TU") else u
-                _cand_fds = sorted(_real_fds_on_node.get(_hub_node, set()))
-                if not _cand_fds:
-                    _other_node = u if _hub_node == v else v
-                    _cand_fds = sorted(_real_fds_on_node.get(_other_node, set()))
-                if len(_cand_fds) >= 2:
-                    _shared_fds = _cand_fds
-            _edge_fd = _shared_fds[0] if _shared_fds else (fv if fu == "TBA_TU" else fu)
-            _is_tba_riser = _lk_u in ("SPUBLIC", "SPRIVATE") or _lk_v in ("SPUBLIC", "SPRIVATE")
-            if _is_tba_riser:
-                _len_m = 2.0
-            else:
-                _pu, _pv = pole_map.get(u, {}), pole_map.get(v, {})
-                if _pu.get("lat") and _pv.get("lat"):
-                    _len_m = round(max(5.0, min(300.0, haversine_km(float(_pu["lat"]), float(_pu["lon"]), float(_pv["lat"]), float(_pv["lon"])) * 1000.0)), 1)
-                else:
-                    _len_m = 25.0
-            _ew = _fd_wire_map.get(_edge_fd, default_trunk_wire)
-            _ew_spec = CONDUCTOR_SPECS.get(_ew, spec)
-            _e_amp_base = float(_ew_spec.get("ampacity") or 210.0)
-            if _shared_fds:
-                # Multi-circuit riser cable carries each feeder through the hub node; compute per-circuit detail from BFS at hub
-                _bc_by_fd = bfs_final.get("branch_currents_by_fd") or {}
-                _hub_cd = {}
-                for _sf in _shared_fds:
-                    _sf_i = float(_bc_by_fd.get((_sf, _hub_node), _fd_head_i_map.get(_sf, 0.0)))
-                    _sf_w = _fd_wire_map.get(_sf, default_trunk_wire)
-                    _sf_amp = float(CONDUCTOR_SPECS.get(_sf_w, _ew_spec).get("ampacity") or _e_amp_base)
-                    _hub_cd[_sf] = {
-                        "i_amp": round(_sf_i, 1),
-                        "loading_pct": round((_sf_i / _sf_amp * 100.0), 1) if _sf_amp > 0 else 0.0,
-                        "vdrop_to_pct": round(float((bfs_final.get("vdrop_by_fd") or {}).get((_sf, _hub_node), 0.0)), 2),
-                        "wire_type": _sf_w,
-                    }
-                _e_i = round(max((v["i_amp"] for v in _hub_cd.values()), default=0.0), 1)
-                _e_amp = round(sum(float(CONDUCTOR_SPECS.get(_fd_wire_map.get(_sf, default_trunk_wire), _ew_spec).get("ampacity") or _e_amp_base) for _sf in _shared_fds) / float(len(_shared_fds)), 1)
-                _e_cd = _hub_cd
-                _e_tot_i = round(sum(v["i_amp"] for v in _hub_cd.values()), 1)
-            else:
-                _sub_u = (pole_subtree_by_fd.get((_edge_fd, u)) or {}).get("kva", 0.0)
-                _sub_v = (pole_subtree_by_fd.get((_edge_fd, v)) or {}).get("kva", 0.0)
-                _sub_k = max(_sub_u, _sub_v)
-                if _sub_k <= 0.0 and _edge_fd in _fd_head_i_map and (_lk_u in ("SPUBLIC", "SPRIVATE") or _lk_v in ("SPUBLIC", "SPRIVATE") or fu == "TBA_TU" or fv == "TBA_TU"):
-                    _e_i = round(_fd_head_i_map.get(_edge_fd, 0.0), 1)
-                else:
-                    _e_i = round((_sub_k * 1000.0) / v_denom_sum, 1) if _sub_k > 0 else 0.0
-                _e_amp = _e_amp_base
-                _e_cd = {_edge_fd: {"i_amp": _e_i, "loading_pct": round((_e_i / _e_amp * 100.0), 1) if _e_amp > 0 else 0.0, "vdrop_to_pct": round(float(bfs_final["vdrop_by_pole"].get(_hub_node if (_lk_u in ("SPUBLIC","SPRIVATE") or _lk_v in ("SPUBLIC","SPRIVATE")) else v, 0.0)), 2), "wire_type": _ew}}
-                _e_tot_i = _e_i
-            _vd_u = float(bfs_final["vdrop_by_pole"].get(u, 0.0))
-            _vd_v = float(bfs_final["vdrop_by_pole"].get(v, 0.0))
-            edges.append({
-                "from": u,
-                "to": v,
-                "feeder": _edge_fd,
-                "shared_feeders": _shared_fds,
-                "circuit_details": _e_cd,
-                "total_i_amp": _e_tot_i,
-                "is_tie": False,
-                "wire_type": _ew,
-                "wire_source": "Liên kết GIS" if not _shared_fds else f"Xuất tuyến tổng ({'+'.join(_shared_fds)})",
-                "wire_tier": 2 if _shared_fds and _edge_fd in _fd_wire_map else 4,
-                "length_m": _len_m,
-                "i_amp": _e_i,
-                "ampacity": _e_amp,
-                "loading_pct": round((_e_i / _e_amp * 100.0), 1) if _e_amp > 0 else 0.0,
-                "vdrop_to_pct": round(max(_vd_u, _vd_v), 2),
-            })
+            _append_raw_edge_to_map(u, v, is_disconnected_span=False)
 
+    # Determine nodes reachable from active feeder/TBA roots via main non-tie tree edges
+    _conn_roots = {f.get("root_pole") for f in feeder_summary if f.get("root_pole")}
+    _vis_e: Set[str] = set(_conn_roots)
+    if _conn_roots:
+        _adj_e: Dict[str, Set[str]] = defaultdict(set)
+        for _e in edges:
+            if _e.get("is_tie"):
+                continue
+            _u, _v = _e.get("from"), _e.get("to")
+            if _u and _v:
+                _adj_e[_u].add(_v)
+                _adj_e[_v].add(_u)
+        _stk_e = list(_conn_roots)
+        while _stk_e:
+            _cur_e = _stk_e.pop()
+            for _nxt_e in _adj_e[_cur_e]:
+                if _nxt_e not in _vis_e:
+                    _vis_e.add(_nxt_e)
+                    _stk_e.append(_nxt_e)
+
+    # Pass 2: quarantine redundant cyclic chords inside _vis_e; draw disconnected island spans with dashed red-gray flag
+    chord_loop_edges: List[Tuple[str, str, float]] = []
+    for u, v in all_raw_edges:
+        ek = tuple(sorted((u, v)))
+        if ek in seen_map_edges:
+            continue
+        seen_map_edges.add(ek)
+        if _vis_e and u in _vis_e and v in _vis_e:
+            _pu, _pv = pole_map.get(u, {}), pole_map.get(v, {})
+            _dm = round(haversine_km(float(_pu["lat"]), float(_pu["lon"]), float(_pv["lat"]), float(_pv["lon"])) * 1000.0, 1) if (_pu.get("lat") and _pv.get("lat")) else 25.0
+            chord_loop_edges.append((u, v, _dm))
+        else:
+            _append_raw_edge_to_map(u, v, is_disconnected_span=bool(_vis_e))
+
+    _orphan_set: Set[str] = {sc for sc in pole_map if (_vis_e and sc not in _vis_e)}
     poles_detail = [
         {
             "so_cot": sc,
@@ -2087,6 +2149,7 @@ def _build_lv_tree_and_bfs(
             "vdrop_pct": round(bfs_final["vdrop_by_pole"].get(sc, 0.0), 2),
             "depth": pole_depth.get(sc, 1),
             "downstream_poles": pole_subtree_list.get(sc, [sc]),
+            "is_disconnected": (sc in _orphan_set),
         }
         for sc, p in pole_map.items()
     ]
@@ -2161,31 +2224,200 @@ def _build_lv_tree_and_bfs(
             "title": f"Phát hiện {len(tie_switches)} liên kết vòng/nhầm giữa các lộ",
             "detail": ", ".join(f"{t['from']}↔{t['to']} ({t['feeders']})" for t in tie_switches[:4]),
         })
-    # Check disconnected/orphan poles not reachable from any feeder root
-    _conn_roots = {f.get("root_pole") for f in feeder_summary if f.get("root_pole")}
-    if _conn_roots:
-        _adj_e: Dict[str, Set[str]] = defaultdict(set)
+    # Disconnected/orphan poles & smart bridge suggestions
+    _orphans = sorted(_orphan_set)
+    disconnected_bridges: List[Dict[str, Any]] = []
+    disc_kva_total = round(sum(own_kva.get(sc, 0.0) for sc in _orphans), 2)
+    if _orphans:
+        # Group orphans into connected island clusters so 1 suggestion fixes each island (e.g. An Linh 21 poles)
+        _isl_adj: Dict[str, Set[str]] = defaultdict(set)
         for _e in edges:
-            _u, _v = _e.get("from"), _e.get("to")
-            if _u and _v:
-                _adj_e[_u].add(_v)
-                _adj_e[_v].add(_u)
-        _vis_e = set(_conn_roots)
-        _stk_e = list(_conn_roots)
-        while _stk_e:
-            _cur_e = _stk_e.pop()
-            for _nxt_e in _adj_e[_cur_e]:
-                if _nxt_e not in _vis_e:
-                    _vis_e.add(_nxt_e)
-                    _stk_e.append(_nxt_e)
-        _orphans = sorted(sc for sc in pole_map if sc not in _vis_e)
-        if _orphans:
-            topology_anomalies.append({
-                "code": "DISCONNECTED_POLES",
-                "severity": "warning",
-                "title": f"Có {len(_orphans)} cột đứt mạch không nối về TBA: {', '.join(_orphans[:5])}",
-                "detail": "Các cột này thiếu liên kết nối với mạch chính trên TTHT nên chưa được tính sụt áp/cắt chuyển. Bạn có thể nối lại trực tiếp bằng mục 3.",
-            })
+            if _e.get("is_disconnected"):
+                _isl_adj[_e["from"]].add(_e["to"])
+                _isl_adj[_e["to"]].add(_e["from"])
+        _isl_vis: Set[str] = set()
+        _isl_clusters: List[List[str]] = []
+        for _o in _orphans:
+            if _o in _isl_vis:
+                continue
+            _cl = []
+            _q_cl = [_o]
+            _isl_vis.add(_o)
+            while _q_cl:
+                _xc = _q_cl.pop()
+                _cl.append(_xc)
+                for _xn in _isl_adj[_xc]:
+                    if _xn in _orphan_set and _xn not in _isl_vis:
+                        _isl_vis.add(_xn)
+                        _q_cl.append(_xn)
+            _isl_clusters.append(sorted(_cl))
+
+        def _pole_num_key(name_s: str) -> Tuple[str, int]:
+            m_n = re.match(r"^[A-Z]+(\d+)", str(name_s or "").upper())
+            return (_extract_feeder_name(name_s), int(m_n.group(1)) if m_n else -999)
+
+        _conn_coords = [(sc_c, pole_map[sc_c]) for sc_c in _vis_e if pole_map.get(sc_c, {}).get("lat") and pole_map.get(sc_c, {}).get("lon")]
+        for _cl in sorted(_isl_clusters, key=lambda x: -len(x)):
+            _cl_kva = round(sum(own_kva.get(x, 0.0) for x in _cl), 2)
+            _cl_set = set(_cl)
+            _best_cand = None
+            for dp in _cl:
+                p_dp = pole_map.get(dp) or {}
+                if not (p_dp.get("lat") and p_dp.get("lon")):
+                    continue
+                fd_dp, num_dp = _pole_num_key(dp)
+                for cp, p_cp in _conn_coords:
+                    dist_bc = round(haversine_km(float(p_dp["lat"]), float(p_dp["lon"]), float(p_cp["lat"]), float(p_cp["lon"])) * 1000.0, 1)
+                    if dist_bc > 150.0:
+                        continue
+                    fd_cp, num_cp = _pole_num_key(cp)
+                    same_fd = (fd_dp == fd_cp and fd_dp != "TBA_TU") or (fd_dp in shared_poles_map.get(cp, set()))
+                    consec = (num_dp >= 0 and num_cp >= 0 and abs(num_dp - num_cp) <= 1 and same_fd)
+                    prefix_sub = (same_fd and (dp.startswith(cp + "/") or cp.startswith(dp + "/")))
+                    score_b = dist_bc - (100.0 if same_fd else 0.0) - (80.0 if consec else 0.0) - (60.0 if prefix_sub else 0.0)
+                    cand = (score_b, cp, dp, dist_bc, same_fd, consec)
+                    if _best_cand is None or cand[0] < _best_cand[0]:
+                        _best_cand = cand
+            # Detect blank single-pole relay (e.g. B5 --35m-- B5B --20m-- B6) sitting collinearly between connected pole and larger island
+            if _best_cand and len(_cl) == 1 and _conn_coords:
+                _solo = _cl[0]
+                _p_solo = pole_map.get(_solo) or {}
+                _other_islands = [c2 for c2 in _isl_clusters if c2 is not _cl]
+                for _cl2 in _other_islands:
+                    for dp2 in _cl2:
+                        _p_dp2 = pole_map.get(dp2) or {}
+                        if not (_p_solo.get("lat") and _p_dp2.get("lat")):
+                            continue
+                        d_sd = round(haversine_km(float(_p_solo["lat"]), float(_p_solo["lon"]), float(_p_dp2["lat"]), float(_p_dp2["lon"])) * 1000.0, 1)
+                        if d_sd <= 60.0 and _extract_feeder_name(_solo) == _extract_feeder_name(dp2):
+                            disconnected_bridges.append({
+                                "from": _best_cand[1],
+                                "via": _solo,
+                                "to": dp2,
+                                "pairs": [[_best_cand[1], _solo], [_solo, dp2]],
+                                "dist_m": round(_best_cand[3] + d_sd, 1),
+                                "cluster_poles": len(_cl2) + 1,
+                                "cluster_kva": round(_cl_kva + sum(own_kva.get(x, 0.0) for x in _cl2), 2),
+                                "label": f"{_best_cand[1]} ↔ {_solo} ↔ {dp2} ({_best_cand[3]:.0f}m + {d_sd:.0f}m • {len(_cl2)+1} cột)",
+                            })
+                            break
+            elif _best_cand:
+                disconnected_bridges.append({
+                    "from": _best_cand[1],
+                    "to": _best_cand[2],
+                    "pairs": [[_best_cand[1], _best_cand[2]]],
+                    "dist_m": _best_cand[3],
+                    "cluster_poles": len(_cl),
+                    "cluster_kva": _cl_kva,
+                    "label": f"{_best_cand[1]} ↔ {_best_cand[2]} ({_best_cand[3]:.0f}m • {len(_cl)} cột / {_cl_kva} kVA)",
+                })
+        disconnected_bridges.sort(key=lambda b: (-int(b.get("cluster_poles") or 0), float(b.get("dist_m") or 9999.0)))
+        _br_txt = (" • Gợi ý nối: " + "; ".join(b["label"] for b in disconnected_bridges[:2])) if disconnected_bridges else ""
+        topology_anomalies.append({
+            "code": "DISCONNECTED_POLES",
+            "severity": "warning",
+            "title": f"Có {len(_orphans)} cột đứt mạch không nối về TBA ({disc_kva_total} kVA): {', '.join(_orphans[:5])}",
+            "detail": f"Các cột này thiếu liên kết nối với mạch chính trên TTHT (đã vẽ nét đứt xám-đỏ trên bản đồ) nên chưa được tính I, ΔU, kVA.{_br_txt}",
+        })
+    if chord_loop_edges:
+        topology_anomalies.append({
+            "code": "TTHT_CHORD_LOOP",
+            "severity": "info",
+            "title": f"Đã ẩn {len(chord_loop_edges)} cạnh vòng/tam giác thừa từ TTHT khỏi sơ đồ tia chính",
+            "detail": "Các liên kết nối tắt tạo tam giác kín/chéo giữa các cột đã có mạch về TBA: " + ", ".join(f"{u}↔{v} ({dm:.0f}m)" for u, v, dm in chord_loop_edges[:5]) + ".",
+        })
+    # Geometric wire crossings & sharp fold-backs (<15 deg on spans >25m) & high-degree hubs (>=5)
+    def _seg_ccw(ax: float, ay: float, bx: float, by: float, cx: float, cy: float) -> bool:
+        return (cy - ay) * (bx - ax) > (by - ay) * (cx - ax)
+
+    def _seg_cross(a1: Tuple[float, float], b1: Tuple[float, float], a2: Tuple[float, float], b2: Tuple[float, float]) -> bool:
+        if a1 == a2 or a1 == b2 or b1 == a2 or b1 == b2:
+            return False
+        return (_seg_ccw(*a1, *a2, *b2) != _seg_ccw(*b1, *a2, *b2)) and (_seg_ccw(*a1, *b1, *a2) != _seg_ccw(*a1, *b1, *b2))
+
+    _geom_segs: List[Tuple[str, str, Tuple[float, float], Tuple[float, float], float]] = []
+    _deg_map: Dict[str, List[str]] = defaultdict(list)
+    for _e in edges:
+        if _e.get("is_tie") or _e.get("is_disconnected"):
+            continue
+        _u, _v = _e.get("from"), _e.get("to")
+        if not (_u and _v):
+            continue
+        _deg_map[_u].append(_v)
+        _deg_map[_v].append(_u)
+        _pu, _pv = pole_map.get(_u), pole_map.get(_v)
+        if _pu and _pv and _pu.get("lat") and _pu.get("lon") and _pv.get("lat") and _pv.get("lon"):
+            _dm_g = float(_e.get("length_m") or 0.0)
+            if _dm_g > 3.0 and pole_feeder.get(_u) != "TBA_TU" and pole_feeder.get(_v) != "TBA_TU":
+                _geom_segs.append((_u, _v, (float(_pu["lat"]), float(_pu["lon"])), (float(_pv["lat"]), float(_pv["lon"])), _dm_g))
+
+    _cross_pairs: List[str] = []
+    for _i in range(len(_geom_segs)):
+        _u1, _v1, _a1, _b1, _ = _geom_segs[_i]
+        for _j in range(_i + 1, len(_geom_segs)):
+            _u2, _v2, _a2, _b2, _ = _geom_segs[_j]
+            if _u1 in (_u2, _v2) or _v1 in (_u2, _v2):
+                continue
+            if _seg_cross(_a1, _b1, _a2, _b2):
+                _cross_pairs.append(f"{_u1}–{_v1} × {_u2}–{_v2}")
+    if _cross_pairs:
+        topology_anomalies.append({
+            "code": "WIRE_CROSSING",
+            "severity": "warning",
+            "title": f"Phát hiện {len(_cross_pairs)} vị trí dây đan chéo cắt nhau trên mặt bằng",
+            "detail": f"Kiểm tra khả năng TTHT nhập nhảy cóc/ngược thứ tự cột tại: {'; '.join(_cross_pairs[:4])}. Có thể sửa lại thứ tự nối trong mục Đính chính Topo.",
+        })
+
+    _fold_notes: List[str] = []
+    for _sc_f, _nbs_f in _deg_map.items():
+        if len(_nbs_f) < 2 or pole_feeder.get(_sc_f) == "TBA_TU":
+            continue
+        _p0 = pole_map.get(_sc_f)
+        if not (_p0 and _p0.get("lat") and _p0.get("lon")):
+            continue
+        _vecs_f: List[Tuple[str, float, float, float]] = []
+        for _nb_f in _nbs_f:
+            _pn = pole_map.get(_nb_f)
+            if not (_pn and _pn.get("lat") and _pn.get("lon")):
+                continue
+            _dx = (float(_pn["lon"]) - float(_p0["lon"])) * 107000.0
+            _dy = (float(_pn["lat"]) - float(_p0["lat"])) * 111000.0
+            _L = math.hypot(_dx, _dy)
+            if _L > 25.0:
+                _vecs_f.append((_nb_f, _dx, _dy, _L))
+        for _i in range(len(_vecs_f)):
+            for _j in range(_i + 1, len(_vecs_f)):
+                _n1, _x1, _y1, _l1 = _vecs_f[_i]
+                _n2, _x2, _y2, _l2 = _vecs_f[_j]
+                _cos = max(-1.0, min(1.0, (_x1 * _x2 + _y1 * _y2) / (_l1 * _l2)))
+                _ang = math.degrees(math.acos(_cos))
+                if _ang < 15.0:
+                    _fold_notes.append(f"{_sc_f}: {_n1} vs {_n2} ({_ang:.1f}°)")
+    if _fold_notes:
+        topology_anomalies.append({
+            "code": "SHARP_FOLD_BACK",
+            "severity": "warning",
+            "title": f"Có {len(_fold_notes)} đoạn dây gập góc nhọn (<15°) chồng đè lên nhau",
+            "detail": f"Dễ gây nhầm tuyến khi soi bản đồ (thường do nhập nhầm nhảy cột/trùng nhánh): {'; '.join(_fold_notes[:4])}.",
+        })
+
+    _hi_deg = [f"{sc} ({len(nbs)} nhánh)" for sc, nbs in sorted(_deg_map.items()) if len(nbs) >= 5 and pole_feeder.get(sc) != "TBA_TU"]
+    if _hi_deg:
+        topology_anomalies.append({
+            "code": "HIGH_DEGREE_POLE",
+            "severity": "info",
+            "title": f"Có {len(_hi_deg)} cột không phải TBA chia từ 5 hướng dây trở lên",
+            "detail": f"Cột nút nhiều hướng cần kiểm tra đối chiếu tủ/hộp phân dây thực tế: {', '.join(_hi_deg[:4])}.",
+        })
+
+    _weird_fds = [f["feeder"] for f in feeder_summary if f.get("feeder") and f.get("feeder") != "TBA_TU" and (len(str(f["feeder"])) > 1 or str(f["feeder"]) not in "ABCDEFGH")]
+    if _weird_fds:
+        topology_anomalies.append({
+            "code": "PHANTOM_FEEDER_NAME",
+            "severity": "info",
+            "title": f"Phát hiện ký hiệu lộ lạ trên TTHT: {', '.join(_weird_fds)}",
+            "detail": "Tên cột không theo quy ước chuẩn A/B/C/D (thường là cột kiểm tra/nhập nhầm ký hiệu trên TTHT).",
+        })
     _long_spans = [
         f"{_e.get('from')}→{_e.get('to')} ({float(_e.get('length_m') or 0):.0f}m)"
         for _e in edges
@@ -2214,11 +2446,12 @@ def _build_lv_tree_and_bfs(
             for k in _bm2_fds_only
         )
         _sh_sample = sorted(k for k in shared_poles_map.keys())[:4]
+        _sh_part = f" (cột chung {', '.join(_sh_sample)})" if _sh_sample else ""
         topology_anomalies.append({
             "code": "FEEDER_COUNT_MISMATCH_BM2",
             "severity": "warning",
             "title": f"Vênh số lộ TTHT ({len(_ttht_fds_only)} lộ: {', '.join(_ttht_fds_only)}) vs BM2 2027 ({len(_bm2_fds_only)} lộ: {', '.join(_bm2_fds_only)})",
-            "detail": f"TTHT tách {len(_ttht_fds_only)} lộ (cột chung {', '.join(_sh_sample)}) nhưng BM2 2027 chỉ khai báo [{_bm2_desc}]. Cần đối chiếu tủ phân phối 0.4kV thực tế tại trạm để xác nhận có lộ ảo hay thiếu lộ trên BM2.",
+            "detail": f"TTHT tách {len(_ttht_fds_only)} lộ{_sh_part} nhưng BM2 2027 chỉ khai báo [{_bm2_desc}]. Cần đối chiếu tủ phân phối 0.4kV thực tế tại trạm để xác nhận có lộ ảo hay thiếu lộ trên BM2.",
         })
     # Mid-line hub branch warning (branch starting mid-line instead of TBA_TU)
     if midline_hub_children:
@@ -2255,11 +2488,18 @@ def _build_lv_tree_and_bfs(
                 "SELECT feeder, grade, recommended_wire, cad_trunk_wire, note FROM lv_wire_triangulation WHERE ma_diem_do=?",
                 (ma_diem_do,),
             ).fetchall()
+            _fwi = resolved_cond.get("feeder_wire_info", {})
             _tri_warns = []
             for _tr in _tri_rows:
                 _g = (_tr["grade"] or "").upper()
                 if _g.startswith("C") or _g.startswith("D") or _g == "B3_CAD_RESCUED_TIER4":
-                    _tri_warns.append(f"Lộ {_tr['feeder']} [{_tr['recommended_wire']}]: {_tr['note']}")
+                    _tfd = _tr["feeder"]
+                    _act_w = (_fwi.get(_tfd) or {}).get("wire_type", "")
+                    _rec_w = _tr["recommended_wire"] or ""
+                    if _act_w and _rec_w and _act_w != _rec_w:
+                        _tri_warns.append(f"Lộ {_tfd} (đang áp {_act_w} vs đối soát {_rec_w}): {_tr['note']}")
+                    else:
+                        _tri_warns.append(f"Lộ {_tfd} [{_rec_w}]: {_tr['note']}")
             if _tri_warns:
                 topology_anomalies.append({
                     "code": "WIRE_TRIANGULATION_ANOMALY",
@@ -2305,6 +2545,8 @@ def _build_lv_tree_and_bfs(
         "wire_confidence_pct": resolved_cond.get("confidence_pct", 0.0),
         "tie_switches": tie_switches,
         "island_poles": island_poles,
+        "disconnected_bridges": disconnected_bridges,
+        "disconnected_kva": disc_kva_total,
         "topology_anomalies": topology_anomalies,
         "topology_override": topo_ov,
         "_bfs_ctx": {
@@ -5432,6 +5674,20 @@ def analyze_lv_transfer(
             "isolation_steps": isolation_steps,
         }
 
+    # Detect CMIS customers whose pole code does not exist in TTHT LV poles
+    _topo_anomalies_out = list(tree.get("topology_anomalies", []) if tree else [])
+    if tree and customers_by_pole:
+        _pole_keys_up = {str(sc_p).strip().upper() for sc_p in (tree.get("pole_map") or {})}
+        _unmatched_poles = sorted(k for k in customers_by_pole if k not in _pole_keys_up)
+        if _unmatched_poles:
+            _unmatched_cnt = sum(len(customers_by_pole[k]) for k in _unmatched_poles)
+            _topo_anomalies_out.append({
+                "code": "UNMATCHED_CUSTOMER_POLES",
+                "severity": "warning",
+                "title": f"Có {_unmatched_cnt} KH trên CMIS lệch tên cột TTHT ({', '.join(_unmatched_poles[:4])})",
+                "detail": "Các mã cột này có trong danh sách khách hàng CMIS/Doxa2 nhưng chưa có cột tương ứng trên bản đồ TTHT nên chưa ghim đúng tọa độ cột.",
+            })
+
     return {
         "data_gate": data_gate,
         "station": {
@@ -5485,7 +5741,9 @@ def analyze_lv_transfer(
         "tie_switches": tree["tie_switches"] if tree else [],
         "island_poles": tree["island_poles"] if tree else [],
         "island_count": len(tree["island_poles"]) if tree else 0,
-        "topology_anomalies": tree.get("topology_anomalies", []) if tree else [],
+        "disconnected_bridges": tree.get("disconnected_bridges", []) if tree else [],
+        "disconnected_kva": tree.get("disconnected_kva", 0.0) if tree else 0.0,
+        "topology_anomalies": _topo_anomalies_out,
         "topology_override": tree.get("topology_override", {}) if tree else {},
         "temp_50c": True,
         "vt12_ratios": vt12_ratios,

@@ -2358,11 +2358,12 @@ function _renderLvLeafletMap(d) {
 
   spanGroups.forEach(({ e, p1, p2, feeders }) => {
     const isCutDs = dsSet.has(e.from) && dsSet.has(e.to);
+    const isDisc = Boolean(e.is_disconnected);
     const isAfter = lvTabState.mapPhase === 'after';
     const curW = e.wire_type || d.wire_type || 'ABC70';
     const curSrc = e.wire_source || 'Mặc định';
     const fdList = feeders.length ? feeders : [e.feeder];
-    const isShared = fdList.length >= 2;
+    const isShared = fdList.length >= 2 && !isDisc;
     const lenM = Math.round(e.length_m || map.distance([p1.lat, p1.lon], [p2.lat, p2.lon]));
 
     fdList.forEach((fdName, idx) => {
@@ -2372,7 +2373,9 @@ function _renderLvLeafletMap(d) {
       const fdVdropPct = cd ? Number(cd.vdrop_to_pct ?? e.vdrop_to_pct ?? 0) : Number(e.vdrop_to_pct ?? 0);
       const fdWire = (cd && cd.wire_type) ? cd.wire_type : curW;
       let col = colors[fdName] || '#475569';
-      if (lvTabState.mapLayer === 'loading') {
+      if (isDisc) {
+        col = '#dc2626';
+      } else if (lvTabState.mapLayer === 'loading') {
         const lpct = fdLoadPct * (isAfter && !isCutDs ? 0.85 : 1.0);
         col = _lvHeatColor(lpct, 50, 80, 100);
       } else if (lvTabState.mapLayer === 'vdrop') {
@@ -2381,28 +2384,35 @@ function _renderLvLeafletMap(d) {
       } else if (isCutDs) {
         col = isAfter ? '#10b981' : '#f97316';
       }
-      const wPx = isCutDs ? 4.2 : (isShared ? Math.max(2.6, _lvWireWidth(fdWire) * 0.85) : _lvWireWidth(fdWire));
+      const wPx = isDisc ? 2.6 : (isCutDs ? 4.2 : (isShared ? Math.max(2.6, _lvWireWidth(fdWire) * 0.85) : _lvWireWidth(fdWire)));
       const offsetPx = isShared ? (idx - (fdList.length - 1) / 2) * 4.5 : 0;
       const pl = L.polyline(_calcOffsetLatLngs(p1, p2, offsetPx), {
         color: col,
         weight: wPx,
-        dashArray: (isAfter && isCutDs) ? '6, 4' : null,
-        opacity: 0.92,
+        dashArray: isDisc ? '5, 5' : ((isAfter && isCutDs) ? '6, 4' : null),
+        opacity: isDisc ? 0.85 : 0.92,
       }).addTo(map);
       if (offsetPx !== 0) sharedOffsetPolylines.push({ pl, p1, p2, offsetPx });
 
       const totClusterI = e.total_i_amp ?? fdI;
       const sharedBadge = isShared ? ` | 🔀 Đi chung ${fdList.length} lộ (${fdList.join(' + ')}) · Tổng cụm ${totClusterI}A` : '';
       if (lvTabState.showSpanLabels && idx === 0) {
-        pl.bindTooltip(`${isShared ? `[${fdList.join('+')}] ` : ''}${_lvEsc(curW)} · ${lenM}m`, {
+        pl.bindTooltip(isDisc ? `⚠️ Đứt mạch · ${lenM}m` : `${isShared ? `[${fdList.join('+')}] ` : ''}${_lvEsc(curW)} · ${lenM}m`, {
           permanent: true,
           direction: 'center',
-          className: e.wire_tier === 1
-            ? 'text-[9px] font-extrabold text-blue-900 bg-blue-100/95 border border-blue-400 px-1 py-0 rounded shadow-sm'
-            : 'text-[9px] font-bold text-slate-800 bg-white/90 border border-slate-300 px-1 py-0 rounded shadow-sm',
+          className: isDisc
+            ? 'text-[9px] font-bold text-rose-900 bg-rose-50/95 border border-rose-400 px-1 py-0 rounded shadow-sm'
+            : (e.wire_tier === 1
+              ? 'text-[9px] font-extrabold text-blue-900 bg-blue-100/95 border border-blue-400 px-1 py-0 rounded shadow-sm'
+              : 'text-[9px] font-bold text-slate-800 bg-white/90 border border-slate-300 px-1 py-0 rounded shadow-sm'),
         });
       } else {
-        pl.bindTooltip(`${_lvEsc(e.from)} → ${_lvEsc(e.to)} (Mạch Lộ ${_lvEsc(fdName)}${sharedBadge}) | <b>${_lvEsc(fdWire)}</b> · ${lenM}m | I=${fdI}A (${fdLoadPct}%) | ΔU=${fdVdropPct}%`, { sticky: true });
+        pl.bindTooltip(
+          isDisc
+            ? `⚠️ ĐỨT MẠCH KHỎI TBA: ${_lvEsc(e.from)} → ${_lvEsc(e.to)} · ${lenM}m | Chưa nối nguồn (I=0A, ΔU=0%)`
+            : `${_lvEsc(e.from)} → ${_lvEsc(e.to)} (Mạch Lộ ${_lvEsc(fdName)}${sharedBadge}) | <b>${_lvEsc(fdWire)}</b> · ${lenM}m | I=${fdI}A (${fdLoadPct}%) | ΔU=${fdVdropPct}%`,
+          { sticky: true }
+        );
       }
       if (!lvTabState.rulerActive) {
         pl.bindPopup(() => {
@@ -2486,19 +2496,20 @@ function _renderLvLeafletMap(d) {
     const dToStM = map.distance([p.lat, p.lon], [st.lat, st.lon]);
     if (p.feeder === 'TBA_TU' && !isCut && dToStM < 8) return;
     const isDs = dsSet.has(p.so_cot);
+    const isDiscPole = Boolean(p.is_disconnected);
     const pKey = String(p.so_cot || '').trim().toUpperCase();
     const pCusts = custByPole[pKey] || [];
     const cLen = pCusts.length;
     const shFds = Array.isArray(p.shared_feeders) && p.shared_feeders.length >= 2 ? p.shared_feeders : [];
     const isSharedPole = shFds.length >= 2;
-    const col = isCut ? '#ea580c' : isDs ? '#f59e0b' : (colors[p.feeder] || '#475569');
+    const col = isCut ? '#ea580c' : isDiscPole ? '#fecaca' : isDs ? '#f59e0b' : (colors[p.feeder] || '#475569');
     const dynR = isCut ? 9.5 : isDs ? Math.max(6, Math.min(9, 4.8 + cLen * 0.35)) : Math.max(4.5, Math.min(8.8, 4.2 + cLen * 0.35));
     let mk;
     if (isSharedPole && !isCut) {
       const szP = Math.max(13, Math.round(dynR * 2 + 2));
       const sliceDeg = 360 / shFds.length;
       const gradStops = shFds.map((f, i) => `${colors[f] || '#475569'} ${Math.round(i * sliceDeg)}deg ${Math.round((i + 1) * sliceDeg)}deg`).join(', ');
-      const ringCol = isDs ? '#f59e0b' : '#ffffff';
+      const ringCol = isDiscPole ? '#dc2626' : (isDs ? '#f59e0b' : '#ffffff');
       mk = L.marker([p.lat, p.lon], {
         icon: L.divIcon({
           className: 'lv-shared-pole-icon',
@@ -2511,8 +2522,8 @@ function _renderLvLeafletMap(d) {
     } else {
       mk = L.circleMarker([p.lat, p.lon], {
         radius: dynR,
-        color: isCut ? '#7c2d12' : '#ffffff',
-        weight: isCut ? 2.5 : 1.5,
+        color: isCut ? '#7c2d12' : (isDiscPole ? '#dc2626' : '#ffffff'),
+        weight: (isCut || isDiscPole) ? 2.4 : 1.5,
         fillColor: col,
         fillOpacity: 0.95,
       }).addTo(map);
@@ -2526,11 +2537,15 @@ function _renderLvLeafletMap(d) {
       mk.bindTooltip(`✂️ Cắt ${p.so_cot}${isSharedPole ? ` (${shFds.join('+')})` : ''} (${cutKva} kVA • ${subCust} KH)`, { permanent: true, direction: 'top', offset: [0, -8], className: 'text-[11px] font-bold text-orange-900 bg-amber-100 border border-orange-400 px-1.5 py-0.5 rounded shadow' });
     } else if (lvTabState.showLabels || lvTabState.showCustLoad) {
       const lblTxt = lvTabState.showCustLoad
-        ? (cLen > 0 ? `${p.so_cot} (${cLen}KH·${ownKva}kVA)` : `${p.so_cot} (Σ${p.subtree_kva}kVA)`)
-        : `${p.so_cot}${isSharedPole ? ` [${shFds.join('+')}]` : ''}`;
-      mk.bindTooltip(lblTxt, { permanent: true, direction: 'right', offset: [5, 0], className: lvTabState.showCustLoad && cLen > 0 ? 'text-[9px] font-bold text-emerald-950 bg-emerald-50/95 border border-emerald-400 px-1 rounded shadow-sm' : (isSharedPole ? 'text-[9px] font-bold text-fuchsia-950 bg-fuchsia-50/95 border border-fuchsia-300 px-1 rounded shadow-sm' : 'text-[9px] font-semibold text-slate-800 bg-white/85 border border-slate-300 px-1 rounded') });
+        ? (isDiscPole ? `${p.so_cot} (⚠️ Đứt mạch · ${ownKva}kVA)` : (cLen > 0 ? `${p.so_cot} (${cLen}KH·${ownKva}kVA)` : `${p.so_cot} (Σ${p.subtree_kva}kVA)`))
+        : `${p.so_cot}${isSharedPole ? ` [${shFds.join('+')}]` : ''}${isDiscPole ? ' ⚠️' : ''}`;
+      mk.bindTooltip(lblTxt, { permanent: true, direction: 'right', offset: [5, 0], className: isDiscPole ? 'text-[9px] font-bold text-rose-950 bg-rose-50/95 border border-rose-400 px-1 rounded shadow-sm' : (lvTabState.showCustLoad && cLen > 0 ? 'text-[9px] font-bold text-emerald-950 bg-emerald-50/95 border border-emerald-400 px-1 rounded shadow-sm' : (isSharedPole ? 'text-[9px] font-bold text-fuchsia-950 bg-fuchsia-50/95 border border-fuchsia-300 px-1 rounded shadow-sm' : 'text-[9px] font-semibold text-slate-800 bg-white/85 border border-slate-300 px-1 rounded')) });
     } else {
-      mk.bindTooltip(`Cột ${p.so_cot} (${poleFdLabel}) | Tại cột: ${cLen} KH (${ownKva} kVA) | Nhánh: ${subCust} KH · ${p.subtree_kva} kVA · ΔU ${p.vdrop_pct ?? 0}%`);
+      mk.bindTooltip(
+        isDiscPole
+          ? `⚠️ ĐỨT MẠCH KHỎI TBA: Cột ${p.so_cot} (${poleFdLabel}) | Tại cột: ${cLen} KH (${ownKva} kVA) — chưa nối về trạm`
+          : `Cột ${p.so_cot} (${poleFdLabel}) | Tại cột: ${cLen} KH (${ownKva} kVA) | Nhánh: ${subCust} KH · ${p.subtree_kva} kVA · ΔU ${p.vdrop_pct ?? 0}%`
+      );
     }
     if (!lvTabState.rulerActive) {
       mk.bindPopup(() => {
@@ -2776,7 +2791,7 @@ function _renderLvLeafletMap(d) {
   // Dynamic Legend update
   const leg = document.getElementById('lvMapLegend');
   if (leg) {
-    const tbaLegRow = `<div class="flex flex-wrap items-center gap-x-2.5 pt-0.5 mt-0.5 border-t border-slate-200 text-[9.5px] text-slate-700"><span><span class="inline-block w-2.5 h-2.5 rounded-sm bg-rose-50 border-2 border-rose-700 align-middle mr-1"></span>TBA Nguồn (IEC)</span><span><span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-50 border-2 border-emerald-700 align-middle mr-1"></span>TBA Nhận</span><span><span class="inline-block w-2.5 h-2.5 rounded-full align-middle mr-1 border border-slate-400" style="background:conic-gradient(#2563eb 0 180deg,#dc2626 180deg 360deg)"></span>Cột/Dây đi chung</span></div>`;
+    const tbaLegRow = `<div class="flex flex-wrap items-center gap-x-2.5 pt-0.5 mt-0.5 border-t border-slate-200 text-[9.5px] text-slate-700"><span><span class="inline-block w-2.5 h-2.5 rounded-sm bg-rose-50 border-2 border-rose-700 align-middle mr-1"></span>TBA Nguồn (IEC)</span><span><span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-50 border-2 border-emerald-700 align-middle mr-1"></span>TBA Nhận</span><span><span class="inline-block w-2.5 h-2.5 rounded-full align-middle mr-1 border border-slate-400" style="background:conic-gradient(#2563eb 0 180deg,#dc2626 180deg 360deg)"></span>Cột/Dây đi chung</span><span><span class="inline-block w-3 border-b-2 border-dashed border-red-600 align-middle mr-1"></span>Đứt mạch TBA</span></div>`;
     if (lvTabState.mapLayer === 'loading') {
       leg.innerHTML = `<div class="font-bold text-slate-800 mb-0.5">🔥 Nhiệt Mang tải Dây (%I / I<sub>đm</sub>)</div>
         <div class="flex flex-wrap gap-x-2.5"><span><span class="inline-block w-2.5 h-1 bg-[#16a34a] align-middle mr-1"></span>&lt;50%</span><span><span class="inline-block w-2.5 h-1 bg-[#eab308] align-middle mr-1"></span>50–80%</span><span><span class="inline-block w-2.5 h-1 bg-[#f97316] align-middle mr-1"></span>80–100%</span><span><span class="inline-block w-2.5 h-1 bg-[#dc2626] align-middle mr-1"></span>&gt;100% (Quá tải)</span></div>${tbaLegRow}`;
@@ -3212,6 +3227,20 @@ window._addLvOvConnectEdge = function () {
   _renderLvOvChips();
 };
 
+window._applyLvOvBridge = function (idx) {
+  const bridges = lvTabState.data?.disconnected_bridges || [];
+  const br = bridges[idx];
+  if (!br || !window._lvOvState) return;
+  const ce = window._lvOvState.connectEdges;
+  (br.pairs || []).forEach(pair => {
+    const [u, v] = pair;
+    if (u && v && !ce.some(x => (x[0] === u && x[1] === v) || (x[0] === v && x[1] === u))) {
+      ce.push([u, v]);
+    }
+  });
+  _renderLvOvChips();
+};
+
 window.openLvTopologyOverrideModal = function () {
   const d = lvTabState.data;
   if (!d) return;
@@ -3223,16 +3252,22 @@ window.openLvTopologyOverrideModal = function () {
   const anoms = d.topology_anomalies || [];
   const poles = Array.from(new Set((d.poles_detail || []).map(p => p.so_cot).filter(Boolean))).sort();
 
-  const rootEdges = (d.edges || []).filter(e => e.from === '__TBA__');
-  const autoHub = rootEdges.length ? rootEdges.map(e => e.to).filter((v, i, a) => a.indexOf(v) === i).join(', ') : '';
-  const feederList = Array.from(new Set((d.feeders || []).map(f => String(f.feeder || '').toUpperCase()).filter(Boolean))).sort();
+  const hubPoles = (d.poles_detail || []).filter(p => p.feeder === 'TBA_TU' && !p.is_disconnected).map(p => p.so_cot);
+  const rootFds = Array.from(new Set((d.feeders || []).filter(f => f.feeder !== 'TBA_TU').map(f => f.root_pole).filter(Boolean)));
+  const autoHubList = hubPoles.length ? hubPoles : rootFds;
+  const autoHub = autoHubList.slice(0, 3).join(', ');
+  const realFeeders = (d.feeders || []).filter(f => f.feeder && f.feeder !== 'TBA_TU');
+  const feederList = Array.from(new Set(realFeeders.map(f => String(f.feeder || '').toUpperCase()))).sort();
   ['A', 'B', 'C', 'D', 'E'].forEach(fd => { if (!feederList.includes(fd)) feederList.push(fd); });
-  const feederSummary = (d.feeders || []).map(f => `<b>Lộ ${_lvEsc(f.feeder)}</b> (${f.poles_count || 0} cột, ${f.total_kva || 0} kVA)`).join(' • ');
+  const feederSummary = realFeeders.map(f => `<b>Lộ ${_lvEsc(f.feeder)}</b> (${f.pole_count || 0} cột, ${f.allocated_kva || 0} kVA)`).join(' • ');
+  const discCount = (d.poles_detail || []).filter(p => p.is_disconnected).length;
+  const discKva = Number(d.disconnected_kva || 0);
+  const bridges = d.disconnected_bridges || [];
 
   window._lvOvState = {
     poleFeeders: { ...(ov.pole_feeders || {}) },
     connectEdges: (ov.connect_edges || []).map(p => [p[0], p[1]]),
-    autoHub: rootEdges[0]?.to || '',
+    autoHub: autoHubList[0] || '',
   };
 
   const rootOpts = [`<option value="" ${!ov.root_pole ? 'selected' : ''}>-- Giữ tự động (hiện tại: ${_lvEsc(autoHub || 'Chưa rõ')}) --</option>`].concat(
@@ -3265,6 +3300,7 @@ window.openLvTopologyOverrideModal = function () {
         <div class="font-extrabold text-[#164397]">📌 Hệ thống đang hiểu sơ đồ trạm này như sau:</div>
         <div>• <b>Cột đầu gắn trực tiếp TBA (cáp tổng = 2m):</b> <span class="px-1.5 py-0.5 rounded bg-white border border-sky-200 font-bold text-[#164397]">${_lvEsc(autoHub || 'Chưa xác định')}</span></div>
         <div>• <b>Các xuất tuyến đang nhận diện:</b> ${feederSummary || 'Chưa có'}</div>
+        ${discCount > 0 ? `<div class="text-rose-800 font-bold">• ⚠️ Đang bị đứt mạch khỏi TBA: ${discCount} cột (${discKva} kVA chưa vào tính toán)</div>` : ''}
       </div>
 
       ${anomHtml}
@@ -3297,6 +3333,7 @@ window.openLvTopologyOverrideModal = function () {
 
         <div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-2">
           <label class="block font-bold text-slate-700">3. Nối thẳng 2 cột bị đứt mạch / nhảy cóc do thiếu cột:</label>
+          ${bridges.length ? `<div class="flex flex-wrap items-center gap-1.5 pb-1"><span class="text-[10px] font-bold text-rose-800">⚡ Gợi ý nối nhanh:</span>${bridges.map((b, bi) => `<button type="button" onclick="_applyLvOvBridge(${bi})" class="px-2 py-0.5 rounded-md bg-rose-100 hover:bg-rose-200 border border-rose-300 text-rose-900 font-bold text-[10px] cursor-pointer">+ ${_lvEsc(b.label)}</button>`).join('')}</div>` : ''}
           <div class="flex flex-wrap items-center gap-2">
             <select id="lvOvCeFromSel" class="rounded-lg border border-slate-300 px-2 py-1 bg-white min-w-[130px]">${poleOpts}</select>
             <span class="font-bold text-slate-500">➔</span>
