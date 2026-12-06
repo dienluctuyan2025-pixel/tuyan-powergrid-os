@@ -177,6 +177,7 @@ def _execute_sync(mode: str, fb_job: Dict[str, Any] | None = None) -> None:
 
         _JOB_STATE.update({"message": "Đang nén & đẩy CSDL mới lên Cloud Vercel...", "updated_at": _now_str()})
         _push_db_to_vercel_release()
+        _cloud_api_post("/api/cloud/reload-db", {})
         done_msg = "Hoàn tất đồng bộ lên Cloud! (" + " | ".join(msgs) + ")"
         _JOB_STATE.update({"running": False, "status": "done", "message": done_msg, "updated_at": _now_str()})
         if fb_job:
