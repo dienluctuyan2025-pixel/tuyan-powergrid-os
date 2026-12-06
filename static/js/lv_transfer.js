@@ -2447,10 +2447,10 @@ function _renderLvLeafletMap(d) {
   const stIs1p = Boolean(d.station && d.station.is_single_phase);
   L.marker([st.lat, st.lon], {
     icon: _buildLvTbaDivIcon({ role: 'source', pct: Number(st.cur_pct || 0), is1p: stIs1p }),
-    zIndexOffset: 900,
+    zIndexOffset: 1000,
   }).addTo(map)
     .bindPopup(`<b>⚡ TBA Nguồn: ${_lvEsc(st.ten_tba)}</b><br>Mã ĐĐ: ${_lvEsc(st.ma_diem_do)} • S<sub>đm</sub>: ${st.sdm} kVA<br>Tải: <b>${st.cur_kva} kVA (${st.cur_pct}%)</b>`)
-    .bindTooltip(`⚡ ${_lvEsc(st.ten_tba)} (${st.cur_pct}% · ${st.sdm}kVA)`, { permanent: true, direction: 'top', offset: [0, -16], className: 'text-[11px] font-extrabold text-rose-950 bg-white/95 border-2 border-rose-400 px-1.5 py-0.5 rounded shadow-md' });
+    .bindTooltip(`⚡ ${_lvEsc(st.ten_tba)} (${st.cur_pct}% · ${st.sdm}kVA)`, { permanent: true, direction: 'top', offset: [0, -18], className: 'text-[11px] font-extrabold text-rose-950 bg-white/95 border-2 border-rose-400 px-1.5 py-0.5 rounded shadow-md' });
 
   // Pole markers (multi-color conic ring for shared multi-feeder poles, proportional circle for single poles)
   const custByPole = d.customers_by_pole || {};
@@ -2458,6 +2458,9 @@ function _renderLvLeafletMap(d) {
     if (!p.lat || !p.lon) return;
     bounds.push([p.lat, p.lon]);
     const isCut = cutPoleSet.has(p.so_cot) || p.so_cot === selPole;
+    // Skip redundant grey circle marker when TBA_TU node coincides (< 8m) with the IEC Transformer symbol
+    const dToStM = map.distance([p.lat, p.lon], [st.lat, st.lon]);
+    if (p.feeder === 'TBA_TU' && !isCut && dToStM < 8) return;
     const isDs = dsSet.has(p.so_cot);
     const pKey = String(p.so_cot || '').trim().toUpperCase();
     const pCusts = custByPole[pKey] || [];
