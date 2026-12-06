@@ -2599,7 +2599,12 @@ function _renderLvLeafletMap(d) {
         }
       }
     });
-    const tieBSet = new Set(activeCuts.map(c => c.tie_pole_b).filter(Boolean));
+    const tieBSet = new Set(
+      activeCuts
+        .filter(c => !c.target_code || c.target_code === ng.ma_diem_do)
+        .map(c => c.tie_pole_b)
+        .filter(Boolean)
+    );
     (ng.poles || []).forEach(p => {
       if (!p.lat || !p.lon) return;
       const isTieB = tieBSet.has(p.so_cot);
@@ -2616,13 +2621,17 @@ function _renderLvLeafletMap(d) {
           _addRulerPoint(p.lat, p.lon, p.so_cot);
         }
       });
-      if (lvTabState.showLabels && isTieB) {
+      if (lvTabState.showLabels) {
         nbMk.bindTooltip(`${_lvEsc(p.so_cot)}`, {
           permanent: true,
           direction: 'right',
           offset: [4, 0],
-          className: 'text-[10px] font-bold text-emerald-950 bg-emerald-100 border border-emerald-500 px-1 rounded shadow',
+          className: isTieB
+            ? 'text-[10px] font-bold text-emerald-950 bg-emerald-100 border border-emerald-500 px-1 rounded shadow'
+            : 'text-[9px] font-semibold text-emerald-900 bg-white/85 border border-emerald-300 px-1 rounded',
         });
+      } else if (isTieB) {
+        nbMk.bindTooltip(`🔗 Đóng lèo: ${_lvEsc(ng.ten_tba)} • Cột ${_lvEsc(p.so_cot)}`);
       } else {
         nbMk.bindTooltip(`Trạm ${_lvEsc(ng.ten_tba)} • Cột ${_lvEsc(p.so_cot)}`);
       }
