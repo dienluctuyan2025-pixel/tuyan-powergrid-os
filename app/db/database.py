@@ -735,7 +735,7 @@ def seed_asset_history_if_empty() -> None:
             """,
             [(r["ma_diem_do"], r["ten_tba"], r["ma_phu"], r["xt"], r["tai_san"], r["sdm"], now) for r in rows],
         )
-        cur.execute(
+    conn.execute(
         """
         CREATE TABLE IF NOT EXISTS lv_topology_overrides (
             ma_diem_do TEXT PRIMARY KEY,

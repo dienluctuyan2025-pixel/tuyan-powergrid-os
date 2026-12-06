@@ -77,7 +77,7 @@ def _extract_feeder_name(so_cot: str, lk_type: str = "") -> str:
     """Extract LV feeder letter from pole name: 'A12'->'A', 'RB2/11'->'B', 'CA3'->'C', 'T524'/'E463'(SPRIVATE)->'TBA_TU'."""
     s = (so_cot or "").strip().upper().lstrip("'")
     lk = (lk_type or "").strip().upper()
-    if not s or re.match(r"^T\d+", s) or re.match(r"^TBA", s) or re.match(r"^CB\d*", s):
+    if not s or re.match(r"^T\d+", s) or re.match(r"^TB\d*$", s) or re.match(r"^TBA", s) or s == "CB":
         return "TBA_TU"
     fset = _get_pole_feeders(s)
     if lk in ("SPUBLIC", "SPRIVATE") and not fset:
@@ -871,7 +871,8 @@ def _run_radial_bfs(
                 fch[par].append(cur)
         fd_children_by_fd[fd] = fch
 
-    mid_line_hosts: Dict[Tuple[str, str], List[str]] = {}
+    # mid_line_hosts maps (child_fd, root_pole) -> (host_fds, anchor_pole, is_same_pole)
+    mid_line_hosts: Dict[Tuple[str, str], Tuple[List[str], str, bool]] = {}
     feeder_deps: Dict[str, Set[str]] = defaultdict(set)
     for fd, ao in active_orders.items():
         if fd == "TBA_TU":
@@ -885,8 +886,18 @@ def _run_radial_bfs(
                     and any(oc == cur and op is not None and op in active_nodes_by_fd[ofd] for oc, op, _ in oao)
                 ]
                 if hosts:
-                    mid_line_hosts[(fd, cur)] = sorted(hosts)
+                    mid_line_hosts[(fd, cur)] = (sorted(hosts), cur, True)
                     feeder_deps[fd].update(hosts)
+                else:
+                    par_phys = (pole_map.get(cur) or {}).get("_phys_parent")
+                    if par_phys:
+                        hosts2 = [
+                            ofd for ofd in active_nodes_by_fd
+                            if ofd != fd and ofd != "TBA_TU" and par_phys in active_nodes_by_fd[ofd]
+                        ]
+                        if hosts2:
+                            mid_line_hosts[(fd, cur)] = (sorted(hosts2), par_phys, False)
+                            feeder_deps[fd].update(hosts2)
 
     # Topological order: hosts before dependent child feeders
     feeder_topo_order: List[str] = []
@@ -948,10 +959,10 @@ def _run_radial_bfs(
                 )
                 i_br[cur] = i_sum
                 if (fd, cur) in mid_line_hosts:
-                    hosts = mid_line_hosts[(fd, cur)]
+                    hosts, anchor_p, _ = mid_line_hosts[(fd, cur)]
                     share_i = i_sum / float(len(hosts))
                     for hfd in hosts:
-                        injected_i_to_host[(hfd, cur)] += share_i
+                        injected_i_to_host[(hfd, anchor_p)] += share_i
             i_br_by_fd[fd] = i_br
 
         max_dv = 0.0
@@ -966,15 +977,18 @@ def _run_radial_bfs(
             fd_loss = 0.0
             fd_tr_loss = 0.0
             for cur, par, _ in ao:
+                v_par_override = None
                 if par is None and (fd, cur) in mid_line_hosts:
-                    hosts = mid_line_hosts[(fd, cur)]
-                    v_hub = sum((v_node_by_fd[hfd].get(cur, v_root_c) for hfd in hosts), complex(0.0, 0.0)) / float(len(hosts))
-                    max_dv = max(max_dv, abs(v_hub - v_node_fd[cur]))
-                    v_node_fd[cur] = v_hub
-                    seg_key = cur if cur.startswith("__TR_") else f"{fd}::{cur}"
-                    span_i_seg[seg_key] = complex(0.0, 0.0)
-                    span_r_coeff[seg_key] = 0.0
-                    continue
+                    hosts, anchor_p, is_same_p = mid_line_hosts[(fd, cur)]
+                    v_hub = sum((v_node_by_fd[hfd].get(anchor_p, v_root_c) for hfd in hosts), complex(0.0, 0.0)) / float(len(hosts))
+                    if is_same_p:
+                        max_dv = max(max_dv, abs(v_hub - v_node_fd[cur]))
+                        v_node_fd[cur] = v_hub
+                        seg_key = cur if cur.startswith("__TR_") else f"{fd}::{cur}"
+                        span_i_seg[seg_key] = complex(0.0, 0.0)
+                        span_r_coeff[seg_key] = 0.0
+                        continue
+                    v_par_override = v_hub
                 l_km = span_km_map.get((fd, cur), span_km_map.get(cur, 0.04))
                 seg_sp = sp_map.get((fd, cur), sp_map.get(cur, spec))
                 r50_seg = _r1_at_50c(seg_sp)
@@ -982,7 +996,7 @@ def _run_radial_bfs(
                 z_seg = complex(r50_seg * l_km, x1_seg * l_km)
                 i_seg = i_br.get(cur, complex(0.0, 0.0))
                 is_1p = bool(is_single_phase_station or seg_sp.get("is_1p"))
-                v_par = v_node_fd.get(par, v_root_c) if (par and par in v_node_fd) else v_root_c
+                v_par = v_par_override if v_par_override is not None else (v_node_fd.get(par, v_root_c) if (par and par in v_node_fd) else v_root_c)
                 dv_v = (i_seg * z_seg) * (2.0 if is_1p else 1.0)
                 v_new = v_par - (dv_v / v_ph_v)
                 max_dv = max(max_dv, abs(v_new - v_node_fd[cur]))
@@ -1252,7 +1266,10 @@ def _build_lv_tree_and_bfs(
     # shared_poles_map, feeder orders, or cut_options (preventing inverted TBA trees).
     true_tba_nodes: Set[str] = {
         sc for sc in pole_map
-        if (pole_map[sc].get("lk_type") or "").strip().upper() in ("SPUBLIC", "SPRIVATE")
+        if (
+            (pole_map[sc].get("lk_type") or "").strip().upper() in ("SPUBLIC", "SPRIVATE")
+            and not _get_pole_feeders(sc)
+        )
         or (
             (pole_map[sc].get("feeder") or "").strip().upper() == "TBA_TU"
             and (pole_map[sc].get("lk_type") or "").strip().upper() not in ("P", "D", "R", "T")
@@ -1350,6 +1367,8 @@ def _build_lv_tree_and_bfs(
             phys_depth[cur_r] = dpt_r
             if par_r is not None:
                 phys_parent[cur_r] = par_r
+                if par_r not in true_tba_nodes and cur_r not in true_tba_nodes:
+                    pole_map[cur_r]["_phys_parent"] = par_r
             for nb_r in undirected_adj.get(cur_r, []):
                 if nb_r not in tba_reachable:
                     rq.append((nb_r, cur_r, dpt_r + 1))
@@ -1482,14 +1501,14 @@ def _build_lv_tree_and_bfs(
         for cur, par, _ in order:
             p_cur = pole_map[cur]
             lat_c, lon_c = p_cur.get("lat"), p_cur.get("lon")
-            if par and par in pole_map and pole_map[par].get("lat") and lat_c:
-                skm = haversine_km(pole_map[par]["lat"], pole_map[par]["lon"], lat_c, lon_c)
+            eff_par = par or (phys_parent.get(cur) if (phys_parent.get(cur) and phys_parent.get(cur) not in true_tba_nodes) else None)
+            if eff_par and eff_par in pole_map and pole_map[eff_par].get("lat") and lat_c:
+                skm = haversine_km(pole_map[eff_par]["lat"], pole_map[eff_par]["lon"], lat_c, lon_c)
                 skm_clamped = max(0.015, min(0.3, skm))
             elif par is None and (
                 cur in phys_seeds
                 or (ov_root_pole and cur == ov_root_pole)
-                or (pole_map[cur].get("feeder") or "").strip().upper() == "TBA_TU"
-                or _extract_feeder_name(cur) == "TBA_TU"
+                or cur in true_tba_nodes
             ):
                 # Root substation pole: only ~2m riser cable from transformer to LV cabinet (never add 15m GPS air gap)
                 skm_clamped = 0.002
@@ -1670,8 +1689,9 @@ def _build_lv_tree_and_bfs(
                 sk_span = sub_kva_est.get(cur, 0.0)
                 is_lat = "/" in cur
                 i_span = (sk_span * 1000.0) / v_denom_v
+                eff_u = par or (phys_parent.get(cur) if (phys_parent.get(cur) and phys_parent.get(cur) not in true_tba_nodes) else "")
                 edges_meta.append({
-                    "u": par or "",
+                    "u": eff_u,
                     "v": cur,
                     "feeder": fd,
                     "is_lateral": is_lat,
@@ -1807,8 +1827,9 @@ def _build_lv_tree_and_bfs(
         )
     feeder_summary.sort(key=lambda x: (1 if x["feeder"] == "TBA_TU" else 0, x["feeder"]))
 
-    # Detect mid-line branching hubs (e.g. CA6 feeding B7..RB12) so upstream poles aggregate child branch subtrees
-    midline_hub_children: Dict[str, List[str]] = defaultdict(list)
+    # Detect mid-line branching hubs (both shared hubs like CA6->B7 AND cross-feeder tap roots like A10->CA5)
+    # so upstream poles aggregate 100% of dependent child branch subtrees.
+    midline_hub_children: Dict[str, List[Tuple[str, str, bool]]] = defaultdict(list)
     for _m_fd in all_feeders:
         if _m_fd == "TBA_TU":
             continue
@@ -1819,25 +1840,33 @@ def _build_lv_tree_and_bfs(
                     and any(_oc == _m_cur and _op is not None for _oc, _op, _ in orders[_ofd])
                     for _ofd in all_feeders
                 )
-                if _has_host and _m_fd not in midline_hub_children[_m_cur]:
-                    midline_hub_children[_m_cur].append(_m_fd)
+                if _has_host:
+                    item_h = (_m_fd, _m_cur, True)
+                    if item_h not in midline_hub_children[_m_cur]:
+                        midline_hub_children[_m_cur].append(item_h)
+                else:
+                    _p_host = phys_parent.get(_m_cur)
+                    if _p_host and _p_host not in true_tba_nodes and _p_host != _m_cur:
+                        item_h = (_m_fd, _m_cur, False)
+                        if item_h not in midline_hub_children[_p_host]:
+                            midline_hub_children[_p_host].append(item_h)
 
     def _expand_with_midline(init_poles: List[str]) -> Tuple[List[str], List[str], List[str]]:
         res = list(dict.fromkeys(init_poles))
         seen_res = set(res)
         added_extra: List[str] = []
-        added_hubs: List[str] = []
+        added_same_hubs: List[str] = []
         seen_hub_pairs: Set[Tuple[str, str]] = set()
         q_m: deque[str] = deque([px for px in res if px in midline_hub_children])
         while q_m:
             h_node = q_m.popleft()
-            for c_fd in midline_hub_children.get(h_node, []):
-                if (c_fd, h_node) in seen_hub_pairs:
+            for c_fd, tap_root, is_same in midline_hub_children.get(h_node, []):
+                if (c_fd, tap_root) in seen_hub_pairs:
                     continue
-                seen_hub_pairs.add((c_fd, h_node))
-                if h_node not in added_hubs:
-                    added_hubs.append(h_node)
-                c_rec = pole_subtree_by_fd.get((c_fd, h_node))
+                seen_hub_pairs.add((c_fd, tap_root))
+                if is_same and h_node not in added_same_hubs:
+                    added_same_hubs.append(h_node)
+                c_rec = pole_subtree_by_fd.get((c_fd, tap_root))
                 for cp in (c_rec or {}).get("poles", []):
                     if cp not in seen_res:
                         seen_res.add(cp)
@@ -1845,7 +1874,7 @@ def _build_lv_tree_and_bfs(
                         added_extra.append(cp)
                         if cp in midline_hub_children:
                             q_m.append(cp)
-        return res, added_extra, added_hubs
+        return res, added_extra, added_same_hubs
 
     # Aggregate pole_subtree_*: shared poles use 100% Full-Bundle union across ALL feeders passing through the pole,
     # and upstream poles before a mid-line branch hub include the dependent branch subtree.
@@ -1868,16 +1897,16 @@ def _build_lv_tree_and_bfs(
             fd_s = pole_feeder.get(sc_s, _extract_feeder_name(sc_s))
             rec_s = pole_subtree_by_fd.get((fd_s, sc_s))
             if rec_s:
-                expanded_list, added_ex, added_hubs = _expand_with_midline(rec_s["poles"])
+                expanded_list, added_ex, added_same_hubs = _expand_with_midline(rec_s["poles"])
                 pole_subtree_list[sc_s] = expanded_list
                 if added_ex:
                     extra_kva = sum(own_kva.get(p_x, 0.0) for p_x in added_ex)
                     extra_cust = sum(own_cust.get(p_x, 0) for p_x in added_ex)
-                    # Add child-feeder share on the mid-line hub node itself (e.g. CA6 shared across A,B,C)
-                    for hb_x in added_hubs:
+                    # Add child-feeder share on same-pole mid-line hubs (e.g. CA6 shared across A,B,C)
+                    for hb_x in added_same_hubs:
                         if hb_x in shared_poles_map and hb_x != sc_s:
                             sh_cnt_h = float(max(1, len(shared_poles_map[hb_x])))
-                            c_len_h = len(midline_hub_children.get(hb_x, []))
+                            c_len_h = sum(1 for _, _, is_sm in midline_hub_children.get(hb_x, []) if is_sm)
                             extra_kva += (own_kva.get(hb_x, 0.0) / sh_cnt_h) * c_len_h
                             extra_cust += int(round((own_cust.get(hb_x, 0) / sh_cnt_h) * c_len_h))
                     pole_subtree_kva[sc_s] = rec_s["kva"] + extra_kva
@@ -4031,12 +4060,15 @@ def analyze_lv_transfer(
                     "headroom_kva": max(0.0, (eff_nb_limit_pct / 100.0) * sdm_u - s_u),
                     "lat": gb_u.get("lat"),
                     "lon": gb_u.get("lon"),
+                    "is_single_phase": station_is_1p_map.get(uc, float(sdm_u) in (10.0, 15.0, 25.0, 31.5, 37.5)),
                 }
 
             # Build A -> B boundary pole ties (d_ab <= 250m)
             for b_item in relay_b_list[:10]:
                 bc = b_item["ma_diem_do"]
                 if bc not in util_meta:
+                    continue
+                if (not station_is_1p_a) and util_meta[bc].get("is_single_phase"):
                     continue
                 b_poles_rows = [dict(r) for r in conn_dom.execute("SELECT * FROM ttht_lv_poles WHERE ma_diem_do=?", (bc,)).fetchall()]
                 if not b_poles_rows:
@@ -4112,6 +4144,8 @@ def analyze_lv_transfer(
                 c_cands: List[Tuple[float, Dict[str, Any]]] = []
                 for cc, cm in util_meta.items():
                     if cc in (code, bc) or cm["headroom_kva"] < 5.0:
+                        continue
+                    if (not b_meta.get("is_single_phase")) and cm.get("is_single_phase"):
                         continue
                     if b_meta["lat"] and cm["lat"]:
                         d_bc_tba = haversine_km(b_meta["lat"], b_meta["lon"], cm["lat"], cm["lon"]) * 1000.0
