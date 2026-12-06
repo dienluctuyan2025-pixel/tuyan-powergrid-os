@@ -1154,11 +1154,22 @@ def _build_lv_tree_and_bfs(
 
     raw_nb_lookup: Dict[str, List[str]] = {}
     raw_nb_sets: Dict[str, Set[str]] = {}
+    lk1_pairs: List[Tuple[str, str]] = []
+    lk3_pairs: List[Tuple[str, str]] = []
+    seen_lk1: Set[Tuple[str, str]] = set()
     for sc, p in pole_map.items():
         neighbors_raw = []
-        for col_field in ("lk_prev", "lk_next"):
-            raw = (p.get(col_field) or "").strip()
-            neighbors_raw.extend(x.strip() for x in raw.split("$") if x.strip() and x.strip() in pole_map and x.strip() != sc)
+        ln_vals = [x.strip() for x in (p.get("lk_next") or "").split("$") if x.strip() and x.strip() in pole_map and x.strip() != sc]
+        lp_vals = [x.strip() for x in (p.get("lk_prev") or "").split("$") if x.strip() and x.strip() in pole_map and x.strip() != sc]
+        for ref in ln_vals:
+            ek1 = tuple(sorted((sc, ref)))
+            if ek1 not in seen_lk1:
+                seen_lk1.add(ek1)
+                lk1_pairs.append((sc, ref))
+        for ref in lp_vals:
+            lk3_pairs.append((sc, ref))
+        neighbors_raw.extend(ln_vals)
+        neighbors_raw.extend(lp_vals)
         raw_nb_lookup[sc] = list(dict.fromkeys(neighbors_raw))
         raw_nb_sets[sc] = set(raw_nb_lookup[sc])
 
@@ -1176,35 +1187,70 @@ def _build_lv_tree_and_bfs(
                 return True
         return False
 
+    # Match ttht.cpc.vn drawing rule: LK_COT1 (lk_next) defines official spans;
+    # LK_COT3 (lk_prev) only rescues genuinely isolated poles/branches lacking LK_COT1 (never re-introduces stale chords/cross-station collisions).
+    uf_parent: Dict[str, str] = {sc: sc for sc in pole_map}
+
+    def _uf_find(x: str) -> str:
+        while uf_parent[x] != x:
+            uf_parent[x] = uf_parent[uf_parent[x]]
+            x = uf_parent[x]
+        return x
+
+    def _uf_union(a: str, b: str) -> bool:
+        ra, rb = _uf_find(a), _uf_find(b)
+        if ra != rb:
+            uf_parent[ra] = rb
+            return True
+        return False
+
     seen_collision_pairs: Set[Tuple[str, str]] = set()
-    for sc, p in pole_map.items():
+
+    def _register_pair(sc: str, nb_sc: str, require_disconnected: bool = False) -> None:
+        ek = tuple(sorted((sc, nb_sc)))
+        d_raw = _raw_pair_dist_m(sc, nb_sc)
         f_cur = _get_pole_feeders(sc)
+        f_nb = _get_pole_feeders(nb_sc)
         is_r_cur = sc.upper().startswith("R")
-        for nb_sc in raw_nb_lookup.get(sc, []):
-            ek = tuple(sorted((sc, nb_sc)))
-            d_raw = _raw_pair_dist_m(sc, nb_sc)
-            f_nb = _get_pole_feeders(nb_sc)
-            is_cross_fd = bool(not is_r_cur and not nb_sc.upper().startswith("R") and f_cur and f_nb and not (f_cur & f_nb))
-            # Drop false TTHT adjacent-station pole-name collisions (e.g. A10->B11 438m when neighbor station reuses 'B11')
-            is_collision = bool(
-                d_raw is not None
-                and ((d_raw > 220.0 and _has_other_local_nb(sc, nb_sc) and _has_other_local_nb(nb_sc, sc))
-                     or (is_cross_fd and d_raw > 160.0 and _has_other_local_nb(sc, nb_sc) and _has_other_local_nb(nb_sc, sc)))
-            )
-            if is_collision:
-                if ek not in seen_collision_pairs:
-                    seen_collision_pairs.add(ek)
-                    filtered_collision_edges.append((sc, nb_sc, round(d_raw or 0.0, 1)))
-                continue
-            if ek not in seen_raw_edges:
-                seen_raw_edges.add(ek)
-                all_raw_edges.append((sc, nb_sc))
-                if is_cross_fd:
-                    candidate_tie_edges.append((sc, nb_sc, f_cur, f_nb))
-                    continue
-            if not is_cross_fd:
-                undirected_adj[sc].append(nb_sc)
-                undirected_adj[nb_sc].append(sc)
+        is_cross_fd = bool(not is_r_cur and not nb_sc.upper().startswith("R") and f_cur and f_nb and not (f_cur & f_nb))
+        is_collision = bool(
+            d_raw is not None
+            and ((d_raw > 220.0 and _has_other_local_nb(sc, nb_sc) and _has_other_local_nb(nb_sc, sc))
+                 or (is_cross_fd and d_raw > 160.0 and _has_other_local_nb(sc, nb_sc) and _has_other_local_nb(nb_sc, sc)))
+        )
+        if is_collision:
+            if ek not in seen_collision_pairs:
+                seen_collision_pairs.add(ek)
+                filtered_collision_edges.append((sc, nb_sc, round(d_raw or 0.0, 1)))
+            return
+        if require_disconnected and _uf_find(sc) == _uf_find(nb_sc):
+            return
+        _uf_union(sc, nb_sc)
+        if ek not in seen_raw_edges:
+            seen_raw_edges.add(ek)
+            all_raw_edges.append((sc, nb_sc))
+            if is_cross_fd:
+                candidate_tie_edges.append((sc, nb_sc, f_cur, f_nb))
+                return
+        if not is_cross_fd:
+            undirected_adj[sc].append(nb_sc)
+            undirected_adj[nb_sc].append(sc)
+
+    for sc, nb_sc in lk1_pairs:
+        _register_pair(sc, nb_sc, require_disconnected=False)
+    # Sort LK_COT3-only fallback candidates by shortest GPS span so isolated poles bridge via nearest physical link
+    lk3_unique: List[Tuple[float, str, str]] = []
+    seen_lk3_cand: Set[Tuple[str, str]] = set()
+    for sc, nb_sc in lk3_pairs:
+        ek = tuple(sorted((sc, nb_sc)))
+        if ek in seen_lk1 or ek in seen_lk3_cand:
+            continue
+        seen_lk3_cand.add(ek)
+        d_raw = _raw_pair_dist_m(sc, nb_sc)
+        lk3_unique.append((d_raw if d_raw is not None else 40.0, ek[0], ek[1]))
+    lk3_unique.sort()
+    for _, sc, nb_sc in lk3_unique:
+        _register_pair(sc, nb_sc, require_disconnected=True)
 
     # Only treat a cross-feeder edge as a normally-open Tie-Switch if BOTH endpoints
     # already have a path to TBA_TU (i.e. it genuinely closes a loop, per PSSAdept-6).
