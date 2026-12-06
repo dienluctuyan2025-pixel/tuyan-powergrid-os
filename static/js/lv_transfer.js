@@ -486,7 +486,7 @@ function renderLvTabContent(preserveScenario = false) {
               const activeRow = (lvTabState.activeScenario?.type === 'single' && idx === lvTabState.activeScenario?.index) ? 'bg-amber-50/70 ring-1 ring-inset ring-amber-300' : '';
               return `<tr id="lvCutRow_${idx}" onclick="selectLvCutOption(${idx})" class="hover:bg-emerald-50/40 cursor-pointer ${activeRow}">
                 <td class="p-2.5">
-                  <div class="font-bold text-[#164397]">✂️ Cột ${_lvEsc(c.so_cot)} <span class="text-[11px] font-semibold text-slate-600">(Lộ ${_lvEsc(c.feeder)})</span></div>
+                  <div class="font-bold text-[#164397]">✂️ Cột ${_lvEsc(c.so_cot)} <span class="text-[11px] font-semibold text-slate-600">(Lộ ${_lvEsc(c.feeder)})</span>${c.is_shared_pole_cut ? ` <span class="px-1.5 py-0.5 rounded bg-purple-100 border border-purple-300 text-purple-800 text-[9px] font-bold">🔀 Cắt trọn cụm (${_lvEsc((c.shared_cut_feeders || []).join('+'))})</span>` : ''}</div>
                   <div class="text-[10px] text-slate-500">Chuyển ${c.downstream_count} cột: ${_lvEsc(dsLabel)}</div>
                 </td>
                 <td class="p-2.5">
@@ -561,21 +561,33 @@ function renderLvTabContent(preserveScenario = false) {
       const ov = d.topology_override || {};
       const hasOv = Boolean(ov.root_pole || (ov.pole_feeders && Object.keys(ov.pole_feeders).length) || (ov.connect_edges && ov.connect_edges.length));
       if (!anoms.length && !hasOv) return '';
-      const hasWarn = !hasOv && anoms.some(a => a.severity === 'warning');
-      const boxCls = hasOv
+      const topoAnoms = anoms.filter(a => !String(a.code || '').startsWith('WIRE_'));
+      const wireAnoms = anoms.filter(a => String(a.code || '').startsWith('WIRE_'));
+      const hasWarn = anoms.some(a => a.severity === 'warning');
+      const boxCls = hasOv && !wireAnoms.length
         ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
         : (hasWarn ? 'bg-amber-50 border-amber-400 text-amber-950' : 'bg-sky-50 border-sky-200 text-slate-800');
       const titleTxt = hasOv
-        ? `✅ Đã xác nhận / Đính chính Topo TTHT (${anoms.length} ghi chú gốc)`
-        : (hasWarn ? `⚠️ Phát hiện ${anoms.length} điểm bất thường từ dữ liệu TTHT` : `ℹ️ Ghi chú Kiểm tra Topo TTHT (${anoms.length} mục)`);
+        ? `✅ Đã xác nhận Topo TTHT • Còn ${wireAnoms.length ? `${wireAnoms.length} ghi chú dây & ` : ''}${topoAnoms.length} ghi chú gốc để tham khảo`
+        : `⚠️ Phát hiện ${anoms.length} cảnh báo / ghi chú Bất thường Sơ đồ (${topoAnoms.length}) & Tiết diện dây (${wireAnoms.length})`;
+      const renderAnomLi = (a) => {
+        const icon = a.severity === 'warning' ? '⚠️' : 'ℹ️';
+        const tag = String(a.code || '').startsWith('WIRE_')
+          ? '<span class="px-1 py-0.2 rounded bg-rose-100 text-rose-800 font-bold text-[9px] mr-1">DÂY</span>'
+          : '<span class="px-1 py-0.2 rounded bg-amber-200/70 text-amber-950 font-bold text-[9px] mr-1">SƠ ĐỒ</span>';
+        return `<li>${tag}${icon} <b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`;
+      };
       return `<div id="lvTopoAuditBanner" class="rounded-xl border-2 ${boxCls} p-3.5 shadow-sm space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="text-xs font-extrabold flex items-center gap-1.5">
             <span>${titleTxt}</span>
           </div>
-          <button type="button" onclick="openLvTopologyOverrideModal()" class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">🛠️ Kiểm tra &amp; Đính chính Topo</button>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${d.has_lv_topology ? `<button type="button" onclick="openLvWireEditorModal()" class="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer">🔌 Kiểm tra &amp; Chỉnh dây</button>` : ''}
+            <button type="button" onclick="openLvTopologyOverrideModal()" class="px-3 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">🛠️ Kiểm tra &amp; Đính chính Topo</button>
+          </div>
         </div>
-        ${(!hasOv && anoms.length) ? `<ul class="space-y-1 text-[11px] list-disc pl-5">${anoms.map(a => `<li><b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul>` : ''}
+        ${anoms.length ? `<ul class="space-y-1 text-[11px] list-none pl-1">${anoms.map(renderAnomLi).join('')}</ul>` : ''}
       </div>`;
     })()}
 
@@ -1141,7 +1153,8 @@ function _buildLvScientificVerdictHtml(s, d) {
 
   const cutsDetail = (s.cuts || []).map(c => {
     const iTie = ((Number(c.transfer_kva || 0) * 1000) / (Math.sqrt(3) * 400)).toFixed(1);
-    return `Mở lèo <b>${_lvEsc(c.so_cot)}</b> (Lộ ${_lvEsc(c.feeder)}, ${c.transfer_kva} kVA / ${c.transfer_cust} KH) → đóng sang <b>${_lvEsc(c.target_name)}</b> tại <b>${_lvEsc(c.tie_pole_a)}↔${_lvEsc(c.tie_pole_b || c.target_name)}</b> (${c.distance_m}m, I<sub>cầu</sub>=${iTie}A)`;
+    const shNote = c.is_shared_pole_cut ? ` <span class="text-purple-800 font-semibold">[Cắt trọn cụm ${(c.shared_cut_feeders || []).join('+')}]</span>` : '';
+    return `Mở lèo <b>${_lvEsc(c.so_cot)}</b> (Lộ ${_lvEsc(c.feeder)}${shNote}, ${c.transfer_kva} kVA / ${c.transfer_cust} KH) → đóng sang <b>${_lvEsc(c.target_name)}</b> tại <b>${_lvEsc(c.tie_pole_a)}↔${_lvEsc(c.tie_pole_b || c.target_name)}</b> (${c.distance_m}m, I<sub>cầu</sub>=${iTie}A)`;
   }).join('; ');
 
   const srcLossTxt = srcSb
@@ -1260,7 +1273,10 @@ function _buildLvScientificVerdictHtml(s, d) {
             ${filtered.map(s => {
               const isSel = s._origIdx === activeIdx;
               const expW = s.explanation || {};
+              const hasSharedCut = (s.cuts || []).some(c => c.is_shared_pole_cut);
+              const sharedFdsLbl = [...new Set((s.cuts || []).flatMap(c => c.shared_cut_feeders || []))].join('+');
               const warnBadges = [
+                hasSharedCut ? `<span class="px-1.5 py-0.5 rounded bg-fuchsia-100 text-fuchsia-900 font-semibold text-[10px]">🔀 Trọn cụm (${_lvEsc(sharedFdsLbl)})</span>` : '',
                 expW.cross_xt ? '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold text-[10px]">Khác XT</span>' : '',
                 expW.b_vdrop_warn ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold text-[10px]">ΔU_B&gt;5%</span>' : '',
                 expW.has_3p_cust ? '<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold text-[10px]">3 pha</span>' : '',
@@ -1828,7 +1844,8 @@ function _renderLvScientificReport() {
       <div class="p-4 space-y-4 text-xs text-slate-700 leading-relaxed">
         <div class="space-y-1.5">
           <div class="font-bold text-slate-900">1. Cơ sở Dữ liệu Đo đếm &amp; Quy đổi Phụ tải (Chuẩn PSSAdept-6 + TTĐN 2027)</div>
-          <div>• <b>Nguồn dữ liệu thực địa:</b> Kéo trực tiếp cấu trúc <b>${d.pole_count} cột</b> hạ thế từ TTHT GIS (${d.island_count || 0} cột ốc đảo, tách cột đi chung 2 lộ theo tỷ lệ 50/50) và sản lượng đo đếm thực tế Doxa2 của <b>${d.doxa2_actual_count}/${d.total_cust_count} khách hàng</b> (tổng sản lượng kỳ <b>${Number(d.kwh_period_total || 0).toLocaleString('vi-VN')} kWh</b>).</div>
+          <div>• <b>Nguồn dữ liệu thực địa:</b> Kéo trực tiếp cấu trúc <b>${d.pole_count} cột</b> hạ thế từ TTHT GIS (${d.island_count || 0} cột ốc đảo; cột đi chung nhiều lộ được chia đều phụ tải theo đúng số lộ đi qua trên lưới nền và gom 100% trọn cụm khi cắt chuyển) và sản lượng đo đếm thực tế Doxa2 của <b>${d.doxa2_actual_count}/${d.total_cust_count} khách hàng</b> (tổng sản lượng kỳ <b>${Number(d.kwh_period_total || 0).toLocaleString('vi-VN')} kWh</b>).</div>
+          ${(d.topology_anomalies || []).length ? `<div class="rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-950 space-y-1"><div class="font-bold">⚠️ Ghi chú Bất thường Sơ đồ &amp; Tiết diện dây cần lưu ý (${(d.topology_anomalies || []).length} mục):</div>${(d.topology_anomalies || []).map(a => `<div>• <b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</div>`).join('')}</div>` : ''}
           <div>• <b>Quy đổi công suất đỉnh 15 phút:</b> Áp dụng bảng Hệ số Phụ tải 5 bậc <code>HSPT_TABLE</code> (IEEE Std C57.91: <code>0.25 / 0.30 / 0.35 / 0.40</code> cho 1P và <code>0.50</code> cho 3P SXKD): <code>P<sub>max</sub> = (ΔkWh / T) / HSPT</code>.</div>
           <div>• <b>Khép kín công suất đầu nguồn (Auto-Scale Load Calibration):</b> Hiệu chỉnh hệ số đồng thời <b>k<sub>p</sub> = ${d.auto_scale_kp ?? 1.0}</b> kết hợp <b>cosφ đo thực tế TBA = ${d.cosphi_a ?? 0.95}</b> để đảm bảo phương trình bảo toàn năng lượng: <code>P<sub>TBA đo thực</sub> = ∑P<sub>cột đã hiệu chỉnh</sub> + ΔP<sub>lưới</sub></code>.</div>
           ${closureReportHtml}
@@ -1996,8 +2013,12 @@ function _renderLvTopologyTree(d) {
   }
   const byFeeder = {};
   const childrenMap = {};
+  const poleBelongsFd = (p, fd) => (Array.isArray(p.shared_feeders) && p.shared_feeders.length >= 2) ? p.shared_feeders.includes(fd) : p.feeder === fd;
   poles.forEach(p => {
-    (byFeeder[p.feeder] = byFeeder[p.feeder] || []).push(p);
+    const fds = (Array.isArray(p.shared_feeders) && p.shared_feeders.length >= 2) ? p.shared_feeders : [p.feeder];
+    fds.forEach(fd => {
+      if (fd) (byFeeder[fd] = byFeeder[fd] || []).push(p);
+    });
     if (p.parent) {
       (childrenMap[p.parent] = childrenMap[p.parent] || []).push(p);
     }
@@ -2010,21 +2031,25 @@ function _renderLvTopologyTree(d) {
     if (!e.is_tie && e.to) edgeByTo[e.to] = e;
   });
 
-  const renderNode = (p, lvl) => {
+  const renderNode = (p, lvl, curFd, visFd) => {
+    if (visFd.has(p.so_cot)) return '';
+    visFd.add(p.so_cot);
     const isSel = p.so_cot === selPole;
     const isDs = dsSet.has(p.so_cot);
+    const isSh = Array.isArray(p.shared_feeders) && p.shared_feeders.length >= 2;
     const pad = Math.min(lvl * 14, 70);
-    const badgeCls = isSel ? 'bg-orange-600 text-white' : isDs ? 'bg-amber-100 border-amber-300 text-amber-900' : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-sky-50';
-    const kids = (childrenMap[p.so_cot] || []).filter(k => k.feeder === p.feeder);
+    const badgeCls = isSel ? 'bg-orange-600 text-white' : isDs ? 'bg-amber-100 border-amber-300 text-amber-900' : (isSh ? 'bg-fuchsia-50/70 border-fuchsia-300 text-slate-900 hover:bg-fuchsia-100/70' : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-sky-50');
+    const kids = (childrenMap[p.so_cot] || []).filter(k => poleBelongsFd(k, curFd) && !visFd.has(k.so_cot));
     const edgeInfo = edgeByTo[p.so_cot];
     const wTag = edgeInfo && edgeInfo.wire_type ? `<span class="ml-1 px-1 py-0.2 rounded text-[9px] font-bold ${isSel ? 'bg-white/20 text-white' : (edgeInfo.wire_tier === 1 ? 'bg-blue-100 text-blue-800' : 'bg-slate-200 text-slate-700')}">${_lvEsc(edgeInfo.wire_type)}</span>` : '';
+    const shTag = isSh ? `<span class="ml-1 px-1 py-0.2 rounded text-[9px] font-bold ${isSel ? 'bg-white/20 text-white' : 'bg-fuchsia-100 text-fuchsia-900 border border-fuchsia-300'}">🔀 Chung ${_lvEsc(p.shared_feeders.join('+'))}</span>` : '';
     return `
       <div style="margin-left:${pad}px" class="my-1">
         <button type="button" onclick="selectLvPoleForInspection('${_lvEsc(p.so_cot)}')" class="w-full text-left px-2.5 py-1 rounded-lg border text-[11px] flex items-center justify-between cursor-pointer ${badgeCls}" data-tip="Chọn cột này để kiểm tra phụ tải hạ lưu, độ sụt áp và danh sách khách hàng gắn trên cột.">
-          <span>${lvl > 0 ? '└─ ' : '⚡ '}<b>${_lvEsc(p.so_cot)}</b>${wTag} <span class="opacity-75">(${p.cust_cnt} KH tại cột)</span></span>
-          <span class="num font-semibold">${p.subtree_kva} kVA • ΔU ${p.vdrop_pct ?? 0}%</span>
+          <span>${lvl > 0 ? '└─ ' : '⚡ '}<b>${_lvEsc(p.so_cot)}</b>${shTag}${wTag} <span class="opacity-75">(${p.cust_cnt} KH tại cột)</span></span>
+          <span class="num font-semibold">${isSh ? `Cụm ${p.subtree_kva}` : p.subtree_kva} kVA • ΔU ${p.vdrop_pct ?? 0}%</span>
         </button>
-        ${kids.map(k => renderNode(k, lvl + 1)).join('')}
+        ${kids.map(k => renderNode(k, lvl + 1, curFd, visFd)).join('')}
       </div>`;
   };
 
@@ -2032,13 +2057,14 @@ function _renderLvTopologyTree(d) {
     const fPoles = byFeeder[f.feeder] || [];
     const roots = fPoles.filter(p => !p.parent || !fPoles.some(x => x.so_cot === p.parent));
     const fWireTag = f.feeder !== 'TBA_TU' && f.wire_type ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#164397] text-[10px] font-bold">${_lvEsc(f.wire_type)} (${_lvEsc(f.wire_source || '')})</span>` : '';
+    const visFd = new Set();
     return `
       <div class="border border-slate-200 rounded-xl p-2.5 bg-white">
         <div class="font-bold text-xs text-[#164397] mb-1.5 flex flex-wrap items-center justify-between gap-1">
           <span>${_lvEsc(f.feeder_label || ('Lộ ' + f.feeder))}${fWireTag}</span>
-          <span class="text-[11px] font-normal text-slate-600">${f.allocated_kva} kVA • Tổn thất: ${f.loss_kw} kW</span>
+          <span class="text-[11px] font-normal text-slate-600">Phần lộ: <b>${f.allocated_kva} kVA</b> • Tổn thất: ${f.loss_kw} kW</span>
         </div>
-        ${roots.map(r => renderNode(r, 0)).join('')}
+        ${roots.map(r => renderNode(r, 0, f.feeder, visFd)).join('')}
       </div>`;
   }).join('');
 }
@@ -2125,6 +2151,50 @@ function _lvWireWidth(w) {
   if (w.includes('95')) return 4.4;
   if (w.includes('70')) return 3.3;
   return 2.4;
+}
+
+// Standard IEC 60617 2-winding Substation SVG Marker (replaces plain circle markers)
+function _buildLvTbaDivIcon({ role = 'neighbor_ok', pct = 0, is1p = false }) {
+  const isSrc = role === 'source';
+  const isTarget = role === 'active_target';
+  const isFull = role === 'neighbor_full';
+  const sz = isSrc ? 36 : (isTarget ? 34 : (isFull ? 24 : 28));
+  const stroke = isSrc ? '#be123c' : (isTarget ? '#047857' : (isFull ? '#64748b' : '#059669'));
+  const bg = isSrc ? '#fff1f2' : (isTarget ? '#ecfdf5' : (isFull ? '#f8fafc' : '#f0fdf4'));
+  const badgeCol = is1p ? '#7c3aed' : stroke;
+  const halo = (isSrc && pct >= 90)
+    ? 'box-shadow:0 0 0 4px rgba(225,29,72,0.28),0 3px 8px rgba(15,23,42,0.35);'
+    : (isTarget
+      ? 'box-shadow:0 0 0 4px rgba(16,185,129,0.35),0 3px 8px rgba(15,23,42,0.35);'
+      : 'box-shadow:0 2px 6px rgba(15,23,42,0.28);');
+  const radiusCss = isSrc ? '8px' : '9999px';
+  const phaseTag = is1p ? '1P' : '3P';
+  const symbolSvg = is1p
+    ? `<svg width="${sz}" height="${sz}" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
+         <line x1="18" y1="3" x2="18" y2="8" stroke="${stroke}" stroke-width="2" stroke-linecap="round"/>
+         <circle cx="18" cy="14" r="6.5" fill="none" stroke="${stroke}" stroke-width="2.3"/>
+         <circle cx="18" cy="22" r="6.5" fill="none" stroke="${badgeCol}" stroke-width="2.3"/>
+         <line x1="11" y1="31" x2="25" y2="31" stroke="${stroke}" stroke-width="2" stroke-linecap="round"/>
+       </svg>`
+    : `<svg width="${sz}" height="${sz}" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
+         <line x1="18" y1="3" x2="18" y2="8" stroke="${stroke}" stroke-width="2" stroke-linecap="round"/>
+         <circle cx="18" cy="14" r="6.8" fill="none" stroke="${stroke}" stroke-width="2.3"/>
+         <circle cx="18" cy="22" r="6.8" fill="none" stroke="${stroke}" stroke-width="2.3"/>
+         <path d="M18 11 L21 16 H15 Z" fill="none" stroke="${stroke}" stroke-width="1.3"/>
+         <line x1="10" y1="31.5" x2="26" y2="31.5" stroke="${stroke}" stroke-width="2.1" stroke-linecap="round"/>
+       </svg>`;
+  const html = `<div style="position:relative;width:${sz}px;height:${sz}px;background:${bg};border:2.5px solid ${stroke};border-radius:${radiusCss};display:flex;align-items:center;justify-content:center;${halo}">
+    ${symbolSvg}
+    <span style="position:absolute;top:-5px;right:-6px;background:${badgeCol};color:#fff;font-size:8px;font-weight:800;line-height:1;padding:1.5px 3.5px;border-radius:4px;border:1px solid #fff;">${phaseTag}</span>
+  </div>`;
+  return L.divIcon({
+    className: 'lv-tba-iec-icon',
+    html,
+    iconSize: [sz, sz],
+    iconAnchor: [sz / 2, sz / 2],
+    popupAnchor: [0, -(sz / 2 + 2)],
+    tooltipAnchor: [0, -(sz / 2 + 2)],
+  });
 }
 
 function _renderLvLeafletMap(d) {
@@ -2276,17 +2346,22 @@ function _renderLvLeafletMap(d) {
     const lenM = Math.round(e.length_m || map.distance([p1.lat, p1.lon], [p2.lat, p2.lon]));
 
     fdList.forEach((fdName, idx) => {
+      const cd = (e.circuit_details && e.circuit_details[fdName]) ? e.circuit_details[fdName] : null;
+      const fdI = cd ? Number(cd.i_amp ?? e.i_amp ?? 0) : Number(e.i_amp ?? 0);
+      const fdLoadPct = cd ? Number(cd.loading_pct ?? e.loading_pct ?? 0) : Number(e.loading_pct ?? 0);
+      const fdVdropPct = cd ? Number(cd.vdrop_to_pct ?? e.vdrop_to_pct ?? 0) : Number(e.vdrop_to_pct ?? 0);
+      const fdWire = (cd && cd.wire_type) ? cd.wire_type : curW;
       let col = colors[fdName] || '#475569';
       if (lvTabState.mapLayer === 'loading') {
-        const lpct = Number(e.loading_pct || 0) * (isAfter && !isCutDs ? 0.85 : 1.0);
+        const lpct = fdLoadPct * (isAfter && !isCutDs ? 0.85 : 1.0);
         col = _lvHeatColor(lpct, 50, 80, 100);
       } else if (lvTabState.mapLayer === 'vdrop') {
-        const vpct = Number(e.vdrop_to_pct || 0) * (isAfter && !isCutDs ? 0.85 : 1.0);
+        const vpct = fdVdropPct * (isAfter && !isCutDs ? 0.85 : 1.0);
         col = _lvHeatColor(vpct, 3, 5, 8);
       } else if (isCutDs) {
         col = isAfter ? '#10b981' : '#f97316';
       }
-      const wPx = isCutDs ? 4.2 : (isShared ? Math.max(2.6, _lvWireWidth(curW) * 0.85) : _lvWireWidth(curW));
+      const wPx = isCutDs ? 4.2 : (isShared ? Math.max(2.6, _lvWireWidth(fdWire) * 0.85) : _lvWireWidth(fdWire));
       const offsetPx = isShared ? (idx - (fdList.length - 1) / 2) * 4.5 : 0;
       const pl = L.polyline(_calcOffsetLatLngs(p1, p2, offsetPx), {
         color: col,
@@ -2296,7 +2371,8 @@ function _renderLvLeafletMap(d) {
       }).addTo(map);
       if (offsetPx !== 0) sharedOffsetPolylines.push({ pl, p1, p2, offsetPx });
 
-      const sharedBadge = isShared ? ` | 🔀 Đi chung ${fdList.length} lộ (${fdList.join(' + ')})` : '';
+      const totClusterI = e.total_i_amp ?? fdI;
+      const sharedBadge = isShared ? ` | 🔀 Đi chung ${fdList.length} lộ (${fdList.join(' + ')}) · Tổng cụm ${totClusterI}A` : '';
       if (lvTabState.showSpanLabels && idx === 0) {
         pl.bindTooltip(`${isShared ? `[${fdList.join('+')}] ` : ''}${_lvEsc(curW)} · ${lenM}m`, {
           permanent: true,
@@ -2306,15 +2382,22 @@ function _renderLvLeafletMap(d) {
             : 'text-[9px] font-bold text-slate-800 bg-white/90 border border-slate-300 px-1 py-0 rounded shadow-sm',
         });
       } else {
-        pl.bindTooltip(`${_lvEsc(e.from)} → ${_lvEsc(e.to)} (Lộ ${_lvEsc(fdName)}${sharedBadge}) | <b>${_lvEsc(curW)}</b> · ${lenM}m | I=${e.i_amp ?? 0}A (${e.loading_pct ?? 0}%) | ΔU=${e.vdrop_to_pct ?? 0}%`, { sticky: true });
+        pl.bindTooltip(`${_lvEsc(e.from)} → ${_lvEsc(e.to)} (Mạch Lộ ${_lvEsc(fdName)}${sharedBadge}) | <b>${_lvEsc(fdWire)}</b> · ${lenM}m | I=${fdI}A (${fdLoadPct}%) | ΔU=${fdVdropPct}%`, { sticky: true });
       }
       if (!lvTabState.rulerActive) {
         pl.bindPopup(() => {
           const opts = ['ABC95_95', 'ABC95_70', 'ABC95_50', 'ABC120', 'ABC95', 'ABC70', 'ABC50', 'AV-120', 'AV-95', 'AV-70', 'AV-50', 'CV-95', 'CV-70', 'AUTO'];
-          const dsSpans = _getLvSubtreeSpans(d.edges, e.from, e.to);
-          return `<div class="text-xs space-y-1.5 min-w-[240px]">
-            <div class="font-bold text-[#164397]">Khoảng cột ${_lvEsc(e.from)} → ${_lvEsc(e.to)} (${isShared ? `Đi chung Lộ ${_lvEsc(fdList.join(' + '))}` : `Lộ ${_lvEsc(fdName)}`})</div>
-            <div>Dài: <b>${e.length_m ?? 40} m</b> • Dòng tải: <b>${e.i_amp ?? 0} A / ${e.ampacity ?? 210} A</b> (${e.loading_pct ?? 0}%) • ΔU nút: <b>${e.vdrop_to_pct ?? 0}%</b></div>
+          const dsSpans = _getLvSubtreeSpans(d.edges, e.from, e.to, isShared ? '' : fdName);
+          const perCircuitHtml = isShared && e.circuit_details
+            ? `<div class="bg-slate-50 border border-slate-200 rounded px-2 py-1 text-[10px] space-y-0.5">${fdList.map(fk => {
+                const cInfo = e.circuit_details[fk];
+                return cInfo ? `<div>• <b>Mạch Lộ ${_lvEsc(fk)}:</b> I=<b>${cInfo.i_amp}A</b> (${cInfo.loading_pct}% Iđm) • ΔU=${cInfo.vdrop_to_pct}%</div>` : '';
+              }).join('')}<div class="font-bold text-purple-900 border-t border-slate-200 pt-0.5">⇒ Tổng dòng cụm qua khoảng cột: ${totClusterI} A</div></div>`
+            : '';
+          return `<div class="text-xs space-y-1.5 min-w-[250px]">
+            <div class="font-bold text-[#164397]">Khoảng cột ${_lvEsc(e.from)} → ${_lvEsc(e.to)} (${isShared ? `🔀 Đi chung Lộ ${_lvEsc(fdList.join(' + '))}` : `Lộ ${_lvEsc(fdName)}`})</div>
+            <div>Dài: <b>${e.length_m ?? 40} m</b> • Mạch Lộ ${_lvEsc(fdName)}: <b>${fdI} A / ${e.ampacity ?? 210} A</b> (${fdLoadPct}%) • ΔU nút: <b>${fdVdropPct}%</b></div>
+            ${perCircuitHtml}
             <div>Dây hiện tại: <b>${_lvEsc(curW)}</b> <span class="text-slate-500">(${_lvEsc(curSrc)})</span></div>
             <div>
               <select id="lvSpanWirePopSel" class="w-full px-1.5 py-1 border rounded text-xs">
@@ -2323,7 +2406,7 @@ function _renderLvLeafletMap(d) {
             </div>
             <div class="flex flex-wrap items-center gap-1 pt-0.5">
               <button type="button" onclick="saveLvSpanWireOverride('${_lvEsc(e.from)}','${_lvEsc(e.to)}', document.getElementById('lvSpanWirePopSel').value)" class="px-2 py-1 rounded bg-[#164397] text-white font-bold cursor-pointer text-[11px]" data-tip="Thực hiện thao tác: Lưu 1 khoảng.">Lưu 1 khoảng</button>
-              ${dsSpans.length > 1 ? `<button type="button" onclick="saveLvSpanWireSubtree('${_lvEsc(e.from)}','${_lvEsc(e.to)}', document.getElementById('lvSpanWirePopSel').value)" class="px-2 py-1 rounded bg-emerald-600 text-white font-bold cursor-pointer text-[11px]" data-tip="Thực hiện thao tác: Áp cả nhánh ( khoảng).">Áp cả nhánh (${dsSpans.length} khoảng)</button>` : ''}
+              ${dsSpans.length > 1 ? `<button type="button" onclick="saveLvSpanWireSubtree('${_lvEsc(e.from)}','${_lvEsc(e.to)}', document.getElementById('lvSpanWirePopSel').value, '', '${_lvEsc(isShared ? '' : fdName)}')" class="px-2 py-1 rounded bg-emerald-600 text-white font-bold cursor-pointer text-[11px]" data-tip="Thực hiện thao tác: Áp cả nhánh (${dsSpans.length} khoảng).">Áp cả nhánh (${dsSpans.length} khoảng)</button>` : ''}
             </div>
             <div class="pt-0.5"><button type="button" onclick="openLvWireEditorModal('${_lvEsc(fdName || 'ALL')}', '${_lvEsc(st.ma_diem_do)}')" class="text-[10px] text-[#164397] font-semibold underline cursor-pointer" data-tip="Mở bảng chỉnh sửa tiết diện dây dẫn theo lộ hoặc từng khoảng cột cho trạm này.">🛠️ Mở bảng sửa dây ${_lvEsc(st.ten_tba)}...</button></div>
           </div>`;
@@ -2360,12 +2443,16 @@ function _renderLvLeafletMap(d) {
     }
   });
 
-  // Station A marker with permanent badge
-  L.circleMarker([st.lat, st.lon], { radius: 10, color: '#9f1239', fillColor: '#e11d48', fillOpacity: 0.95 }).addTo(map)
-    .bindPopup(`<b>⚡ ${_lvEsc(st.ten_tba)}</b><br>Tải: ${st.cur_kva} kVA (${st.cur_pct}%)`)
-    .bindTooltip(`⚡ ${_lvEsc(st.ten_tba)} (${st.cur_pct}%)`, { permanent: true, direction: 'top', offset: [0, -10], className: 'text-[11px] font-bold text-rose-900 bg-white/95 border border-rose-300 px-1.5 py-0.5 rounded shadow' });
+  // Station A IEC 60617 Transformer symbol marker with permanent load badge
+  const stIs1p = Boolean(d.station && d.station.is_single_phase);
+  L.marker([st.lat, st.lon], {
+    icon: _buildLvTbaDivIcon({ role: 'source', pct: Number(st.cur_pct || 0), is1p: stIs1p }),
+    zIndexOffset: 900,
+  }).addTo(map)
+    .bindPopup(`<b>⚡ TBA Nguồn: ${_lvEsc(st.ten_tba)}</b><br>Mã ĐĐ: ${_lvEsc(st.ma_diem_do)} • S<sub>đm</sub>: ${st.sdm} kVA<br>Tải: <b>${st.cur_kva} kVA (${st.cur_pct}%)</b>`)
+    .bindTooltip(`⚡ ${_lvEsc(st.ten_tba)} (${st.cur_pct}% · ${st.sdm}kVA)`, { permanent: true, direction: 'top', offset: [0, -16], className: 'text-[11px] font-extrabold text-rose-950 bg-white/95 border-2 border-rose-400 px-1.5 py-0.5 rounded shadow-md' });
 
-  // Pole markers (clickable, proportional to customer count, with customer & load popup)
+  // Pole markers (multi-color conic ring for shared multi-feeder poles, proportional circle for single poles)
   const custByPole = d.customers_by_pole || {};
   (d.poles_detail || []).forEach(p => {
     if (!p.lat || !p.lon) return;
@@ -2375,28 +2462,48 @@ function _renderLvLeafletMap(d) {
     const pKey = String(p.so_cot || '').trim().toUpperCase();
     const pCusts = custByPole[pKey] || [];
     const cLen = pCusts.length;
+    const shFds = Array.isArray(p.shared_feeders) && p.shared_feeders.length >= 2 ? p.shared_feeders : [];
+    const isSharedPole = shFds.length >= 2;
     const col = isCut ? '#ea580c' : isDs ? '#f59e0b' : (colors[p.feeder] || '#475569');
     const dynR = isCut ? 9.5 : isDs ? Math.max(6, Math.min(9, 4.8 + cLen * 0.35)) : Math.max(4.5, Math.min(8.8, 4.2 + cLen * 0.35));
-    const mk = L.circleMarker([p.lat, p.lon], {
-      radius: dynR,
-      color: isCut ? '#7c2d12' : '#ffffff',
-      weight: isCut ? 2.5 : 1.5,
-      fillColor: col,
-      fillOpacity: 0.95,
-    }).addTo(map);
+    let mk;
+    if (isSharedPole && !isCut) {
+      const szP = Math.max(13, Math.round(dynR * 2 + 2));
+      const sliceDeg = 360 / shFds.length;
+      const gradStops = shFds.map((f, i) => `${colors[f] || '#475569'} ${Math.round(i * sliceDeg)}deg ${Math.round((i + 1) * sliceDeg)}deg`).join(', ');
+      const ringCol = isDs ? '#f59e0b' : '#ffffff';
+      mk = L.marker([p.lat, p.lon], {
+        icon: L.divIcon({
+          className: 'lv-shared-pole-icon',
+          html: `<div style="width:${szP}px;height:${szP}px;border-radius:9999px;background:conic-gradient(${gradStops});border:2px solid ${ringCol};box-shadow:0 1px 3px rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;"><span style="width:${Math.max(4, Math.round(szP * 0.35))}px;height:${Math.max(4, Math.round(szP * 0.35))}px;border-radius:9999px;background:#fff;"></span></div>`,
+          iconSize: [szP, szP],
+          iconAnchor: [szP / 2, szP / 2],
+        }),
+        zIndexOffset: 200,
+      }).addTo(map);
+    } else {
+      mk = L.circleMarker([p.lat, p.lon], {
+        radius: dynR,
+        color: isCut ? '#7c2d12' : '#ffffff',
+        weight: isCut ? 2.5 : 1.5,
+        fillColor: col,
+        fillOpacity: 0.95,
+      }).addTo(map);
+    }
     const ownKva = p.own_kva ?? 0;
     const subCust = p.subtree_cust ?? cLen;
+    const poleFdLabel = isSharedPole ? `🔀 Đi chung ${shFds.join(' + ')}` : `Lộ ${_lvEsc(p.feeder)}`;
     if (isCut) {
       const cutItem = activeCuts.find(c => c.so_cot === p.so_cot);
       const cutKva = cutItem ? cutItem.transfer_kva : p.subtree_kva;
-      mk.bindTooltip(`✂️ Cắt ${p.so_cot} (${cutKva} kVA • ${subCust} KH)`, { permanent: true, direction: 'top', offset: [0, -8], className: 'text-[11px] font-bold text-orange-900 bg-amber-100 border border-orange-400 px-1.5 py-0.5 rounded shadow' });
+      mk.bindTooltip(`✂️ Cắt ${p.so_cot}${isSharedPole ? ` (${shFds.join('+')})` : ''} (${cutKva} kVA • ${subCust} KH)`, { permanent: true, direction: 'top', offset: [0, -8], className: 'text-[11px] font-bold text-orange-900 bg-amber-100 border border-orange-400 px-1.5 py-0.5 rounded shadow' });
     } else if (lvTabState.showLabels || lvTabState.showCustLoad) {
       const lblTxt = lvTabState.showCustLoad
         ? (cLen > 0 ? `${p.so_cot} (${cLen}KH·${ownKva}kVA)` : `${p.so_cot} (Σ${p.subtree_kva}kVA)`)
-        : `${p.so_cot}`;
-      mk.bindTooltip(lblTxt, { permanent: true, direction: 'right', offset: [5, 0], className: lvTabState.showCustLoad && cLen > 0 ? 'text-[9px] font-bold text-emerald-950 bg-emerald-50/95 border border-emerald-400 px-1 rounded shadow-sm' : 'text-[9px] font-semibold text-slate-800 bg-white/85 border border-slate-300 px-1 rounded' });
+        : `${p.so_cot}${isSharedPole ? ` [${shFds.join('+')}]` : ''}`;
+      mk.bindTooltip(lblTxt, { permanent: true, direction: 'right', offset: [5, 0], className: lvTabState.showCustLoad && cLen > 0 ? 'text-[9px] font-bold text-emerald-950 bg-emerald-50/95 border border-emerald-400 px-1 rounded shadow-sm' : (isSharedPole ? 'text-[9px] font-bold text-fuchsia-950 bg-fuchsia-50/95 border border-fuchsia-300 px-1 rounded shadow-sm' : 'text-[9px] font-semibold text-slate-800 bg-white/85 border border-slate-300 px-1 rounded') });
     } else {
-      mk.bindTooltip(`Cột ${p.so_cot} | Tại cột: ${cLen} KH (${ownKva} kVA) | Nhánh: ${subCust} KH · ${p.subtree_kva} kVA · ΔU ${p.vdrop_pct ?? 0}%`);
+      mk.bindTooltip(`Cột ${p.so_cot} (${poleFdLabel}) | Tại cột: ${cLen} KH (${ownKva} kVA) | Nhánh: ${subCust} KH · ${p.subtree_kva} kVA · ΔU ${p.vdrop_pct ?? 0}%`);
     }
     if (!lvTabState.rulerActive) {
       mk.bindPopup(() => {
@@ -2404,7 +2511,7 @@ function _renderLvLeafletMap(d) {
           ? `<div class="max-h-40 overflow-y-auto border-t pt-1 mt-1 space-y-0.5">${pCusts.map((cu, idx) => `<div class="flex items-center justify-between gap-2 text-[10px] py-0.5 border-b border-slate-100"><span><b>${idx + 1}.</b> ${_lvEsc(cu.ten_khang || cu.ma_ddo)} <span class="text-slate-500">(${cu.so_pha || 1}P·${_lvEsc(cu.gia_dien || 'SHBT')})</span></span><span class="font-semibold text-blue-800 whitespace-nowrap">${cu.kwh_period ? `${cu.kwh_period} kWh` : 'Ước lượng'}</span></div>`).join('')}</div>`
           : `<div class="text-[10px] text-slate-500 italic mt-1">Không có khách hàng đấu trực tiếp tại cột này.</div>`;
         return `<div class="text-xs min-w-[260px] max-w-[340px]">
-          <div class="font-extrabold text-[#164397]">Cột ${_lvEsc(p.so_cot)} (Lộ ${_lvEsc(p.feeder)})</div>
+          <div class="font-extrabold text-[#164397]">Cột ${_lvEsc(p.so_cot)} <span class="${isSharedPole ? 'text-fuchsia-800' : ''}">(${poleFdLabel})</span></div>
           <div class="text-[11px] text-slate-700 mt-0.5">Tại cột: <b>${cLen} KH</b> (${ownKva} kVA) • Sau cột: <b>${subCust} KH</b> (<b>${p.subtree_kva} kVA</b>) • ΔU: <b>${p.vdrop_pct ?? 0}%</b></div>
           ${custRowsHtml}
         </div>`;
@@ -2492,13 +2599,21 @@ function _renderLvLeafletMap(d) {
     });
   });
 
-  // Neighbors
+  // Neighbor TBAs with IEC 60617 symbols (active target highlighted vs available vs saturated)
+  const activeTargetCodes = new Set(activeCuts.map(c => c.target_code).filter(Boolean));
   (d.neighbors || []).forEach(nb => {
     if (!nb.lat || !nb.lon) return;
     bounds.push([nb.lat, nb.lon]);
-    L.circleMarker([nb.lat, nb.lon], { radius: 9, color: '#047857', fillColor: '#10b981', fillOpacity: 0.95 }).addTo(map)
-      .bindPopup(`<b>${_lvEsc(nb.ten_tba)}</b><br>Tải: ${nb.cur_pct}% • Dư: ${nb.headroom_kva} kVA • Cách ${nb.distance_m} m`)
-      .bindTooltip(`🟢 ${_lvEsc(nb.ten_tba)} (${nb.cur_pct}% • dư ${nb.headroom_kva} kVA)`, { permanent: true, direction: 'bottom', offset: [0, 8], className: 'text-[10px] font-bold text-emerald-900 bg-white/95 border border-emerald-400 px-1.5 py-0.5 rounded shadow' });
+    const isActTgt = activeTargetCodes.has(nb.ma_diem_do);
+    const isFull = Number(nb.headroom_kva || 0) < 5.0 && !isActTgt;
+    const nbRole = isActTgt ? 'active_target' : (isFull ? 'neighbor_full' : 'neighbor_ok');
+    const nbIs1p = Boolean(nb.is_single_phase);
+    L.marker([nb.lat, nb.lon], {
+      icon: _buildLvTbaDivIcon({ role: nbRole, pct: Number(nb.cur_pct || 0), is1p: nbIs1p }),
+      zIndexOffset: isActTgt ? 850 : (isFull ? 400 : 650),
+    }).addTo(map)
+      .bindPopup(`<b>${isActTgt ? '🎯 Trạm nhận đang chọn:' : '🏭 TBA lân cận:'} ${_lvEsc(nb.ten_tba)}</b><br>Mã ĐĐ: ${_lvEsc(nb.ma_diem_do)} • S<sub>đm</sub>: ${nb.sdm} kVA (${nbIs1p ? '1P' : '3P'})<br>Tải: <b>${nb.cur_pct}%</b> • Dư: <b>${nb.headroom_kva} kVA</b> • Cách ${nb.distance_m} m`)
+      .bindTooltip(`${isActTgt ? '🎯' : (isFull ? '⚪' : '🟢')} ${_lvEsc(nb.ten_tba)} (${nb.cur_pct}% • dư ${nb.headroom_kva} kVA)`, { permanent: true, direction: 'bottom', offset: [0, 14], className: isActTgt ? 'text-[10px] font-extrabold text-emerald-950 bg-emerald-50 border-2 border-emerald-500 px-1.5 py-0.5 rounded shadow-md' : (isFull ? 'text-[9px] font-semibold text-slate-600 bg-white/90 border border-slate-300 px-1 py-0.5 rounded' : 'text-[10px] font-bold text-emerald-900 bg-white/95 border border-emerald-400 px-1.5 py-0.5 rounded shadow') });
   });
 
   // Dashed jumper lines for ALL active cuts (or Domino 2-step plan when selected)
@@ -2616,15 +2731,16 @@ function _renderLvLeafletMap(d) {
   // Dynamic Legend update
   const leg = document.getElementById('lvMapLegend');
   if (leg) {
+    const tbaLegRow = `<div class="flex flex-wrap items-center gap-x-2.5 pt-0.5 mt-0.5 border-t border-slate-200 text-[9.5px] text-slate-700"><span><span class="inline-block w-2.5 h-2.5 rounded-sm bg-rose-50 border-2 border-rose-700 align-middle mr-1"></span>TBA Nguồn (IEC)</span><span><span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-50 border-2 border-emerald-700 align-middle mr-1"></span>TBA Nhận</span><span><span class="inline-block w-2.5 h-2.5 rounded-full align-middle mr-1 border border-slate-400" style="background:conic-gradient(#2563eb 0 180deg,#dc2626 180deg 360deg)"></span>Cột/Dây đi chung</span></div>`;
     if (lvTabState.mapLayer === 'loading') {
       leg.innerHTML = `<div class="font-bold text-slate-800 mb-0.5">🔥 Nhiệt Mang tải Dây (%I / I<sub>đm</sub>)</div>
-        <div class="flex flex-wrap gap-x-2.5"><span><span class="inline-block w-2.5 h-1 bg-[#16a34a] align-middle mr-1"></span>&lt;50%</span><span><span class="inline-block w-2.5 h-1 bg-[#eab308] align-middle mr-1"></span>50–80%</span><span><span class="inline-block w-2.5 h-1 bg-[#f97316] align-middle mr-1"></span>80–100%</span><span><span class="inline-block w-2.5 h-1 bg-[#dc2626] align-middle mr-1"></span>&gt;100% (Quá tải)</span></div>`;
+        <div class="flex flex-wrap gap-x-2.5"><span><span class="inline-block w-2.5 h-1 bg-[#16a34a] align-middle mr-1"></span>&lt;50%</span><span><span class="inline-block w-2.5 h-1 bg-[#eab308] align-middle mr-1"></span>50–80%</span><span><span class="inline-block w-2.5 h-1 bg-[#f97316] align-middle mr-1"></span>80–100%</span><span><span class="inline-block w-2.5 h-1 bg-[#dc2626] align-middle mr-1"></span>&gt;100% (Quá tải)</span></div>${tbaLegRow}`;
     } else if (lvTabState.mapLayer === 'vdrop') {
       leg.innerHTML = `<div class="font-bold text-slate-800 mb-0.5">📉 Nhiệt Sụt áp (ΔU%)</div>
-        <div class="flex flex-wrap gap-x-2.5"><span><span class="inline-block w-2.5 h-1 bg-[#16a34a] align-middle mr-1"></span>&lt;3%</span><span><span class="inline-block w-2.5 h-1 bg-[#eab308] align-middle mr-1"></span>3–5%</span><span><span class="inline-block w-2.5 h-1 bg-[#f97316] align-middle mr-1"></span>5–8%</span><span><span class="inline-block w-2.5 h-1 bg-[#dc2626] align-middle mr-1"></span>&gt;8% (Sụt áp sâu)</span></div>`;
+        <div class="flex flex-wrap gap-x-2.5"><span><span class="inline-block w-2.5 h-1 bg-[#16a34a] align-middle mr-1"></span>&lt;3%</span><span><span class="inline-block w-2.5 h-1 bg-[#eab308] align-middle mr-1"></span>3–5%</span><span><span class="inline-block w-2.5 h-1 bg-[#f97316] align-middle mr-1"></span>5–8%</span><span><span class="inline-block w-2.5 h-1 bg-[#dc2626] align-middle mr-1"></span>&gt;8% (Sụt áp sâu)</span></div>${tbaLegRow}`;
     } else {
       leg.innerHTML = `<div class="font-bold text-slate-800 mb-0.5">🎨 Sơ đồ Hạ thế (${isAfterPhase ? 'Sau san tải' : 'Hiện trạng'})</div>
-        <div class="flex flex-wrap gap-x-2.5"><span><span class="inline-block w-2.5 h-1 bg-[#2563eb] align-middle mr-1"></span>Lộ A</span><span><span class="inline-block w-2.5 h-1 bg-[#16a34a] align-middle mr-1"></span>Lộ B</span><span><span class="inline-block w-2.5 h-1 bg-[#dc2626] align-middle mr-1"></span>Lộ C</span><span><span class="inline-block w-2.5 h-1 ${isAfterPhase ? 'bg-[#10b981]' : 'bg-[#f97316]'} align-middle mr-1"></span>${isAfterPhase ? 'Đã chuyển sang Trạm B' : 'Nhánh cắt chuyển'}</span></div>`;
+        <div class="flex flex-wrap gap-x-2.5"><span><span class="inline-block w-2.5 h-1 bg-[#2563eb] align-middle mr-1"></span>Lộ A</span><span><span class="inline-block w-2.5 h-1 bg-[#16a34a] align-middle mr-1"></span>Lộ B</span><span><span class="inline-block w-2.5 h-1 bg-[#dc2626] align-middle mr-1"></span>Lộ C</span><span><span class="inline-block w-2.5 h-1 bg-[#7c3aed] align-middle mr-1"></span>Lộ D</span><span><span class="inline-block w-2.5 h-1 ${isAfterPhase ? 'bg-[#10b981]' : 'bg-[#f97316]'} align-middle mr-1"></span>${isAfterPhase ? 'Đã chuyển sang Trạm B' : 'Nhánh cắt chuyển'}</span></div>${tbaLegRow}`;
     }
   }
 
@@ -2714,9 +2830,14 @@ function _getLvStationWireContext(d, targetStationCode = '') {
   return { ma_diem_do: ng.ma_diem_do, ten_tba: ng.ten_tba, edges, poles: [...poleSet], isNeighbor: true };
 }
 
-function _getLvSubtreeSpans(edges, poleFrom, poleTo) {
+function _getLvSubtreeSpans(edges, poleFrom, poleTo, filterFeeder = '') {
   const spans = [];
   const seen = new Set();
+  const edgeMatchesFd = (e) => {
+    if (!filterFeeder) return true;
+    if (e.feeder === filterFeeder) return true;
+    return Array.isArray(e.shared_feeders) && e.shared_feeders.includes(filterFeeder);
+  };
   const addSpan = (f, t) => {
     const k = `${f}=>${t}`;
     if (!seen.has(k)) { seen.add(k); spans.push({ from: f, to: t }); }
@@ -2724,7 +2845,7 @@ function _getLvSubtreeSpans(edges, poleFrom, poleTo) {
   if (poleFrom && poleTo) addSpan(poleFrom, poleTo);
   const children = {};
   (edges || []).forEach(e => {
-    if (e.is_tie) return;
+    if (e.is_tie || !edgeMatchesFd(e)) return;
     if (!children[e.from]) children[e.from] = [];
     children[e.from].push(e.to);
   });
@@ -2768,11 +2889,11 @@ function _getLvPathSpans(edges, startPole, endPole) {
   return [];
 }
 
-async function saveLvSpanWireSubtree(poleFrom, poleTo, wireType, targetStationCode = '') {
+async function saveLvSpanWireSubtree(poleFrom, poleTo, wireType, targetStationCode = '', filterFeeder = '') {
   const d = lvTabState.data;
   const ctx = _getLvStationWireContext(d, targetStationCode);
   if (!ctx.ma_diem_do) return;
-  const spans = _getLvSubtreeSpans(ctx.edges, poleFrom, poleTo);
+  const spans = _getLvSubtreeSpans(ctx.edges, poleFrom, poleTo, filterFeeder);
   if (_isLvGuestSimMode()) {
     spans.forEach(sp => {
       if (sp.from && sp.to) lvTabState.simSpanWires[`${sp.from}=>${sp.to}`] = { from: sp.from, to: sp.to, wire_type: wireType };

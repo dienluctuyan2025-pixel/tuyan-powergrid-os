@@ -853,45 +853,87 @@ def _run_radial_bfs(
     total_p_src_kw = 0.0
     total_q_src_kvar = 0.0
 
+    # Coupled Forward-Backward Sweep (BFS) across feeders:
+    # Detect any feeder branch that roots mid-line on another feeder's pole (e.g. CA6 -> B7..RB12)
+    # without inventing fake parallel circuits upstream, so current propagates upstream to TBA_TU
+    # and downstream voltage drop inherits directly from the physical hub node.
+    active_orders: Dict[str, List[Tuple[str, Optional[str], int]]] = {}
+    active_nodes_by_fd: Dict[str, Set[str]] = {}
+    fd_children_by_fd: Dict[str, Dict[str, List[str]]] = {}
     for fd, order in orders.items():
-        active_order = [(cur, par, dpt) for cur, par, dpt in order if cur not in excl]
-        if not active_order:
-            feeder_losses[fd] = 0.0
+        ao = [(cur, par, dpt) for cur, par, dpt in order if cur not in excl]
+        active_orders[fd] = ao
+        anodes = {cur for cur, _, _ in ao}
+        active_nodes_by_fd[fd] = anodes
+        fch: Dict[str, List[str]] = defaultdict(list)
+        for cur, par, _ in ao:
+            if par is not None and par in anodes:
+                fch[par].append(cur)
+        fd_children_by_fd[fd] = fch
+
+    mid_line_hosts: Dict[Tuple[str, str], List[str]] = {}
+    feeder_deps: Dict[str, Set[str]] = defaultdict(set)
+    for fd, ao in active_orders.items():
+        if fd == "TBA_TU":
             continue
-        fd_nodes = {cur for cur, _, _ in active_order}
-        fd_children: Dict[str, List[str]] = defaultdict(list)
-        for cur, par, _ in active_order:
-            if par is not None and par in fd_nodes:
-                fd_children[par].append(cur)
+        for cur, par, _ in ao:
+            if par is None:
+                hosts = [
+                    ofd for ofd, oao in active_orders.items()
+                    if ofd != fd and ofd != "TBA_TU"
+                    and cur in active_nodes_by_fd[ofd]
+                    and any(oc == cur and op is not None and op in active_nodes_by_fd[ofd] for oc, op, _ in oao)
+                ]
+                if hosts:
+                    mid_line_hosts[(fd, cur)] = sorted(hosts)
+                    feeder_deps[fd].update(hosts)
 
-        def _sh_div(node_id: str) -> float:
-            if node_id in sh_map:
-                return float(max(1, len(sh_map[node_id])))
-            return 1.0
+    # Topological order: hosts before dependent child feeders
+    feeder_topo_order: List[str] = []
+    _vis_topo: Set[str] = set()
+    _vis_stack: Set[str] = set()
 
-        sub_kva: Dict[str, float] = {}
-        sub_c3: Dict[str, int] = {}
-        for cur, _, _ in reversed(active_order):
-            sk = own_kva.get(cur, 0.0) / _sh_div(cur)
-            c3 = own_c3.get(cur, 0)
-            for ch in fd_children.get(cur, []):
-                sk += sub_kva.get(ch, 0.0)
-                c3 += sub_c3.get(ch, 0)
-            sub_kva[cur] = sk
-            sub_c3[cur] = c3
+    def _topo_visit(f_name: str) -> None:
+        if f_name in _vis_topo or f_name in _vis_stack:
+            return
+        _vis_stack.add(f_name)
+        for h_f in sorted(feeder_deps.get(f_name, set())):
+            _topo_visit(h_f)
+        _vis_stack.discard(f_name)
+        _vis_topo.add(f_name)
+        feeder_topo_order.append(f_name)
 
-        # Complex BFS iterations
-        v_node: Dict[str, complex] = {cur: v_root_c for cur, _, _ in active_order}
-        fd_loss = 0.0
-        p_fd_src = 0.0
-        q_fd_src = 0.0
-        i_br: Dict[str, complex] = {}
-        for _ in range(6):
-            i_br = {}
-            for cur, _, _ in reversed(active_order):
-                sk = own_kva.get(cur, 0.0) / _sh_div(cur)
+    for fd in active_orders.keys():
+        _topo_visit(fd)
+
+    def _sh_div_for(node_id: str) -> float:
+        if node_id in sh_map:
+            return float(max(1, len(sh_map[node_id])))
+        return 1.0
+
+    # Complex BFS iterations across coupled feeders (bottom-up current -> top-down voltage)
+    v_node_by_fd: Dict[str, Dict[str, complex]] = {
+        fd: {cur: v_root_c for cur, _, _ in active_orders[fd]}
+        for fd in feeder_topo_order
+    }
+    i_br_by_fd: Dict[str, Dict[str, complex]] = {}
+    fd_losses_map: Dict[str, float] = {fd: 0.0 for fd in feeder_topo_order}
+    fd_tr_losses_map: Dict[str, float] = {fd: 0.0 for fd in feeder_topo_order}
+
+    for _ in range(6):
+        i_br_by_fd = {}
+        injected_i_to_host: Dict[Tuple[str, str], complex] = defaultdict(complex)
+        for fd in reversed(feeder_topo_order):
+            ao = active_orders[fd]
+            if not ao:
+                continue
+            fch = fd_children_by_fd[fd]
+            v_node_fd = v_node_by_fd[fd]
+            i_br: Dict[str, complex] = {}
+            for cur, _, _ in reversed(ao):
+                sk = own_kva.get(cur, 0.0) / _sh_div_for(cur)
                 s_va = sk * 1000.0 * complex(cosfi, sinfi)
-                v_c = v_node[cur] * v_ph_v
+                v_c = v_node_fd[cur] * v_ph_v
                 if abs(v_c) > 1.0:
                     if is_single_phase_station:
                         i_self = (s_va / v_c).conjugate()
@@ -899,16 +941,40 @@ def _run_radial_bfs(
                         i_self = ((s_va / 3.0) / v_c).conjugate()
                 else:
                     i_self = complex(0.0, 0.0)
-                i_sum = i_self + sum(
-                    (i_br.get(ch, complex(0.0, 0.0)) for ch in fd_children.get(cur, [])),
-                    complex(0.0, 0.0),
+                i_sum = (
+                    i_self
+                    + sum((i_br.get(ch, complex(0.0, 0.0)) for ch in fch.get(cur, [])), complex(0.0, 0.0))
+                    + injected_i_to_host.get((fd, cur), complex(0.0, 0.0))
                 )
                 i_br[cur] = i_sum
+                if (fd, cur) in mid_line_hosts:
+                    hosts = mid_line_hosts[(fd, cur)]
+                    share_i = i_sum / float(len(hosts))
+                    for hfd in hosts:
+                        injected_i_to_host[(hfd, cur)] += share_i
+            i_br_by_fd[fd] = i_br
 
-            max_dv = 0.0
+        max_dv = 0.0
+        for fd in feeder_topo_order:
+            ao = active_orders[fd]
+            if not ao:
+                fd_losses_map[fd] = 0.0
+                fd_tr_losses_map[fd] = 0.0
+                continue
+            v_node_fd = v_node_by_fd[fd]
+            i_br = i_br_by_fd.get(fd, {})
             fd_loss = 0.0
             fd_tr_loss = 0.0
-            for cur, par, _ in active_order:
+            for cur, par, _ in ao:
+                if par is None and (fd, cur) in mid_line_hosts:
+                    hosts = mid_line_hosts[(fd, cur)]
+                    v_hub = sum((v_node_by_fd[hfd].get(cur, v_root_c) for hfd in hosts), complex(0.0, 0.0)) / float(len(hosts))
+                    max_dv = max(max_dv, abs(v_hub - v_node_fd[cur]))
+                    v_node_fd[cur] = v_hub
+                    seg_key = cur if cur.startswith("__TR_") else f"{fd}::{cur}"
+                    span_i_seg[seg_key] = complex(0.0, 0.0)
+                    span_r_coeff[seg_key] = 0.0
+                    continue
                 l_km = span_km_map.get((fd, cur), span_km_map.get(cur, 0.04))
                 seg_sp = sp_map.get((fd, cur), sp_map.get(cur, spec))
                 r50_seg = _r1_at_50c(seg_sp)
@@ -916,11 +982,11 @@ def _run_radial_bfs(
                 z_seg = complex(r50_seg * l_km, x1_seg * l_km)
                 i_seg = i_br.get(cur, complex(0.0, 0.0))
                 is_1p = bool(is_single_phase_station or seg_sp.get("is_1p"))
-                v_par = v_node.get(par, v_root_c) if (par and par in v_node) else v_root_c
+                v_par = v_node_fd.get(par, v_root_c) if (par and par in v_node_fd) else v_root_c
                 dv_v = (i_seg * z_seg) * (2.0 if is_1p else 1.0)
                 v_new = v_par - (dv_v / v_ph_v)
-                max_dv = max(max_dv, abs(v_new - v_node[cur]))
-                v_node[cur] = v_new
+                max_dv = max(max_dv, abs(v_new - v_node_fd[cur]))
+                v_node_fd[cur] = v_new
                 mult = 2.0 if is_1p else (3.0 * max(1.0, float(k_kcb)))
                 r_coeff = mult * (r50_seg * l_km) / 1000.0
                 seg_l = (abs(i_seg) ** 2) * r_coeff
@@ -930,10 +996,21 @@ def _run_radial_bfs(
                 fd_loss += seg_l
                 if cur.startswith("__TR_"):
                     fd_tr_loss += seg_l
-            if max_dv < 1e-4:
-                break
+            fd_losses_map[fd] = fd_loss
+            fd_tr_losses_map[fd] = fd_tr_loss
+        if max_dv < 1e-4:
+            break
 
-        for cur, _, _ in active_order:
+    for fd in feeder_topo_order:
+        ao = active_orders[fd]
+        if not ao:
+            feeder_losses[fd] = 0.0
+            continue
+        v_node_fd = v_node_by_fd[fd]
+        i_br = i_br_by_fd.get(fd, {})
+        p_fd_src = 0.0
+        q_fd_src = 0.0
+        for cur, _, _ in ao:
             seg_sp = sp_map.get((fd, cur), sp_map.get(cur, spec))
             is_1p = bool(is_single_phase_station or seg_sp.get("is_1p"))
             span_is_1p[cur] = is_1p
@@ -941,18 +1018,19 @@ def _run_radial_bfs(
             i_amp_val = round(abs(i_cur), 1)
             branch_currents_a[cur] = i_amp_val
             branch_currents_by_fd[(fd, cur)] = i_amp_val
-            drop_pct = max(0.0, (1.0 - abs(v_node[cur])) * 100.0)
-            vdrop_by_pole[cur] = drop_pct
+            drop_pct = max(0.0, (1.0 - abs(v_node_fd[cur])) * 100.0)
+            vdrop_by_pole[cur] = max(vdrop_by_pole.get(cur, 0.0), drop_pct) if cur in vdrop_by_pole else drop_pct
             vdrop_by_fd[(fd, cur)] = drop_pct
             if drop_pct > max_vdrop_pct:
                 max_vdrop_pct = drop_pct
-            sk = own_kva.get(cur, 0.0) / _sh_div(cur)
+            sk = own_kva.get(cur, 0.0) / _sh_div_for(cur)
             p_fd_src += sk * cosfi
             q_fd_src += sk * sinfi
 
+        fd_loss = fd_losses_map.get(fd, 0.0)
         feeder_losses[fd] = fd_loss
         total_loss_kw += fd_loss
-        tr_branch_loss_kw += fd_tr_loss
+        tr_branch_loss_kw += fd_tr_losses_map.get(fd, 0.0)
         total_p_src_kw += p_fd_src + fd_loss
         total_q_src_kvar += q_fd_src
 
@@ -1133,10 +1211,27 @@ def _build_lv_tree_and_bfs(
     for k in list(undirected_adj.keys()):
         undirected_adj[k] = list(dict.fromkeys(undirected_adj[k]))
 
-    # Resolve feeder of external 'R...' boundary poles and identify shared multi-feeder poles (>= 2 feeders, incl. ABC)
+    # Identify true substation/cabinet root nodes (SPUBLIC/SPRIVATE) so they NEVER enter
+    # shared_poles_map, feeder orders, or cut_options (preventing inverted TBA trees).
+    true_tba_nodes: Set[str] = {
+        sc for sc in pole_map
+        if (pole_map[sc].get("lk_type") or "").strip().upper() in ("SPUBLIC", "SPRIVATE")
+        or (
+            (pole_map[sc].get("feeder") or "").strip().upper() == "TBA_TU"
+            and (pole_map[sc].get("lk_type") or "").strip().upper() not in ("P", "D", "R", "T")
+            and not _get_pole_feeders(sc)
+        )
+    }
+    if ov_root_pole and ov_root_pole in pole_map:
+        true_tba_nodes.add(ov_root_pole)
+
+    # Resolve feeder of external 'R...' boundary poles and identify shared multi-feeder poles (>= 2 feeders, incl. ABC and R-prefixed)
     pole_feeder: Dict[str, str] = {}
     shared_poles_map: Dict[str, Set[str]] = {}
     for sc in pole_map:
+        if sc in true_tba_nodes:
+            pole_feeder[sc] = "TBA_TU"
+            continue
         if sc in ov_pole_feeders and ov_pole_feeders[sc]:
             fset = set(ov_pole_feeders[sc])
             if "TBA_TU" in fset or len(fset) >= 2:
@@ -1149,11 +1244,16 @@ def _build_lv_tree_and_bfs(
             pole_feeder[sc] = next(iter(fset))
             continue
         fset = _get_pole_feeders(sc)
-        if not sc.upper().startswith("R") and len(fset) >= 2:
+        if len(fset) >= 2:
             adj_f = {f for nb in undirected_adj.get(sc, []) for f in _get_pole_feeders(nb)}
             db_fd = (pole_map[sc].get("feeder") or "").strip().upper()
-            # Treat as shared multi-feeder pole if >= 2 feeders attach or 3-feeder prefix (e.g. ABC1..ABC3)
-            if len(fset & adj_f) >= 2 or len(fset) >= 3 or (not db_fd and any(f in adj_f for f in fset)):
+            # Treat as shared multi-feeder pole if >= 2 feeders attach, 3-feeder prefix (e.g. ABC1..), or R-prefixed shared pole touching its branch
+            if (
+                len(fset & adj_f) >= 2
+                or len(fset) >= 3
+                or (sc.upper().startswith("R") and len(fset & adj_f) >= 1)
+                or (not db_fd and any(f in adj_f for f in fset))
+            ):
                 shared_poles_map[sc] = set(fset)
                 pole_feeder[sc] = sorted(fset)[0]
             else:
@@ -1171,8 +1271,13 @@ def _build_lv_tree_and_bfs(
         or (pole_map[sc].get("feeder") or "").strip().upper() == "TBA_TU"
         or (ov_root_pole and sc == ov_root_pole)
     ]
-    # Prioritize true TTHT substation symbol node (SPUBLIC/SPRIVATE) at the front of tba_tu_poles
-    tba_tu_poles.sort(key=lambda s: (0 if (pole_map[s].get("lk_type") or "").strip().upper() in ("SPUBLIC", "SPRIVATE") else 1, s))
+    # Prioritize true TTHT substation symbol node (SPUBLIC/SPRIVATE) closest to station GPS at front of tba_tu_poles
+    def _tba_seed_rank(s: str) -> Tuple[int, float, str]:
+        is_sub = 0 if (pole_map[s].get("lk_type") or "").strip().upper() in ("SPUBLIC", "SPRIVATE") else 1
+        po_s = pole_map[s]
+        d_s = haversine_km(station_lat, station_lon, po_s["lat"], po_s["lon"]) if (station_lat and station_lon and po_s.get("lat") and po_s.get("lon")) else 999.0
+        return (is_sub, round(d_s, 4), s)
+    tba_tu_poles.sort(key=_tba_seed_rank)
     if ov_root_pole and ov_root_pole in pole_map:
         phys_seeds = [ov_root_pole] + [s for s in tba_tu_poles if s != ov_root_pole]
     else:
@@ -1212,12 +1317,12 @@ def _build_lv_tree_and_bfs(
                 if nb_r not in tba_reachable:
                     rq.append((nb_r, cur_r, dpt_r + 1))
 
-    # Smart Hub Feeder Recovery: if a hub/shared pole (e.g. CB1, BC1, CA1) is the sole physical parent
-    # feeding a branch pole of another feeder (e.g. A2 when TTHT missed 'A' in 'CB1'), attach that feeder
-    # to shared_poles_map[hub] so the branch is fed directly from the hub instead of spawning a fake root!
+    # Smart Hub Feeder Recovery: if a line hub/shared pole (e.g. CB1, BC1, CA6) is the physical parent
+    # feeding a branch pole of another feeder, attach that feeder to shared_poles_map[hub] ONLY on
+    # non-TBA poles (never promote a SPUBLIC/SPRIVATE substation node into shared_poles_map).
     for sc_c, par_h in phys_parent.items():
         fd_c = pole_feeder.get(sc_c)
-        if not fd_c or fd_c == "TBA_TU" or sc_c.upper().startswith("R"):
+        if not fd_c or fd_c == "TBA_TU" or sc_c.upper().startswith("R") or par_h in true_tba_nodes:
             continue
         if par_h in shared_poles_map or (pole_map.get(par_h, {}).get("feeder") or "").strip().upper() == "TBA_TU":
             if par_h in shared_poles_map:
@@ -1233,28 +1338,40 @@ def _build_lv_tree_and_bfs(
     roots_by_feeder: Dict[str, List[str]] = defaultdict(list)
     all_feeders = sorted(set(pole_feeder.values()) | {f for fset in shared_poles_map.values() for f in fset})
     for fd in all_feeders:
-        fd_poles = [p["so_cot"] for p in poles if (pole_feeder.get(p["so_cot"]) == fd or fd in shared_poles_map.get(p["so_cot"], set()))]
+        if fd == "TBA_TU":
+            fd_poles = [p["so_cot"] for p in poles if p["so_cot"] in true_tba_nodes or pole_feeder.get(p["so_cot"]) == "TBA_TU"]
+        else:
+            fd_poles = [
+                p["so_cot"] for p in poles
+                if p["so_cot"] not in true_tba_nodes
+                and (pole_feeder.get(p["so_cot"]) == fd or fd in shared_poles_map.get(p["so_cot"], set()))
+            ]
         if not fd_poles:
             continue
-        # Pick true root closest to TBA (preferring shared pole / <FD>1, else min GPS distance to TBA)
-        def _root_rank(sc_name: str) -> Tuple[int, float, int]:
+        if fd == "TBA_TU":
+            tba_only = [s for s in fd_poles if s in true_tba_nodes]
+            roots_by_feeder[fd] = tba_only if tba_only else fd_poles[:1]
+            continue
+        # Pick true root closest to TBA (preferring directly touching TBA_TU / shared pole / <FD>1, else min GPS distance to TBA)
+        def _root_rank(sc_name: str) -> Tuple[int, int, float, int]:
+            touches_tba = 0 if any(nb_t in true_tba_nodes for nb_t in undirected_adj.get(sc_name, [])) else 1
             is_first = 0 if (sc_name == f"{fd}1" or sc_name in shared_poles_map) else 1
             p_obj = pole_map[sc_name]
             dist = haversine_km(station_lat, station_lon, p_obj["lat"], p_obj["lon"]) if (station_lat and station_lon and p_obj.get("lat") and p_obj.get("lon")) else 999.0
-            return (is_first, dist, len(sc_name))
+            return (touches_tba, is_first, dist, len(sc_name))
 
         # Include every pole of this feeder directly fed from TBA_TU or another feeder's hub pole
-        # (e.g. T917 -> CA1 -> both B2 and B1/1, or T917 -> A2) so connected branches never become fake islands.
+        # (e.g. T917 -> CA1 -> both B2 and B1/1, or T170 -> CA1 and C1) so connected branches stay properly rooted.
         entry_roots = [
             sc_e for sc_e in fd_poles
             if any(
-                (pole_feeder.get(nb_e) != fd and fd not in shared_poles_map.get(nb_e, set()))
+                (nb_e in true_tba_nodes or (pole_feeder.get(nb_e) != fd and fd not in shared_poles_map.get(nb_e, set())))
                 and (not tba_tu_poles or nb_e in tba_reachable)
                 for nb_e in undirected_adj.get(sc_e, [])
             )
         ]
         if entry_roots:
-            entry_roots.sort(key=lambda sc_e: (phys_depth.get(sc_e, 999), _root_rank(sc_e)))
+            entry_roots.sort(key=lambda sc_e: (0 if any(nb_t in true_tba_nodes for nb_t in undirected_adj.get(sc_e, [])) else 1, phys_depth.get(sc_e, 999), _root_rank(sc_e)))
             roots_by_feeder[fd] = entry_roots
         else:
             roots_by_feeder[fd] = [min(fd_poles, key=lambda sc_e: (phys_depth.get(sc_e, 999), _root_rank(sc_e)))]
@@ -1282,7 +1399,14 @@ def _build_lv_tree_and_bfs(
     island_poles: List[str] = []
 
     for fd in all_feeders:
-        fd_poles = [p["so_cot"] for p in poles if (pole_feeder.get(p["so_cot"]) == fd or fd in shared_poles_map.get(p["so_cot"], set()))]
+        if fd == "TBA_TU":
+            fd_poles = [p["so_cot"] for p in poles if p["so_cot"] in true_tba_nodes or pole_feeder.get(p["so_cot"]) == "TBA_TU"]
+        else:
+            fd_poles = [
+                p["so_cot"] for p in poles
+                if p["so_cot"] not in true_tba_nodes
+                and (pole_feeder.get(p["so_cot"]) == fd or fd in shared_poles_map.get(p["so_cot"], set()))
+            ]
         fd_roots = roots_by_feeder.get(fd) or (fd_poles[:1] if fd_poles else [])
         visited: Set[str] = set()
         order: List[Tuple[str, Optional[str], int]] = []
@@ -1303,7 +1427,9 @@ def _build_lv_tree_and_bfs(
                 # Expand outward away from TBA first (higher phys_depth) to prevent reverse tree growth
                 nbs_fd = [
                     ch for ch in undirected_adj.get(cur, [])
-                    if ch not in visited and (pole_feeder.get(ch) == fd or fd in shared_poles_map.get(ch, set()))
+                    if ch not in visited
+                    and (fd == "TBA_TU" or ch not in true_tba_nodes)
+                    and (pole_feeder.get(ch) == fd or fd in shared_poles_map.get(ch, set()))
                 ]
                 nbs_fd.sort(key=lambda ch: (0 if phys_depth.get(ch, 999) >= phys_depth.get(cur, 0) else 1, phys_depth.get(ch, 999)))
                 for ch in nbs_fd:
@@ -1353,13 +1479,13 @@ def _build_lv_tree_and_bfs(
         "has_tier4_estimate": False,
     }
     span_wire_meta: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    bm2_ref_map: Dict[str, Dict[str, Any]] = {}
+    wire_suspect_notes: List[Tuple[str, str, str, float]] = []
     if conn is not None and ma_diem_do:
         feeder_currents_est: Dict[str, float] = {}
         edges_meta: List[Dict[str, Any]] = []
         feeder_vdrop_inputs: Dict[str, Tuple[Any, ...]] = {}
-        bm2_ref_map: Dict[str, Dict[str, Any]] = {}
         pole_vd_by_fd: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-        wire_suspect_notes: List[Tuple[str, str, str, float]] = []
         try:
             from app.services.lv_conductor_resolver import get_bm2_station_wires
             bm2_ref_map = get_bm2_station_wires(conn, ttht_ma_tram)
@@ -1644,18 +1770,60 @@ def _build_lv_tree_and_bfs(
         )
     feeder_summary.sort(key=lambda x: (1 if x["feeder"] == "TBA_TU" else 0, x["feeder"]))
 
-    # Aggregate pole_subtree_*: shared poles use 100% Full-Bundle union across ALL feeders passing through the pole
+    # Detect mid-line branching hubs (e.g. CA6 feeding B7..RB12) so upstream poles aggregate child branch subtrees
+    midline_hub_children: Dict[str, List[str]] = defaultdict(list)
+    for _m_fd in all_feeders:
+        if _m_fd == "TBA_TU":
+            continue
+        for _m_cur, _m_par, _ in orders[_m_fd]:
+            if _m_par is None:
+                _has_host = any(
+                    _ofd != _m_fd and _ofd != "TBA_TU"
+                    and any(_oc == _m_cur and _op is not None for _oc, _op, _ in orders[_ofd])
+                    for _ofd in all_feeders
+                )
+                if _has_host and _m_fd not in midline_hub_children[_m_cur]:
+                    midline_hub_children[_m_cur].append(_m_fd)
+
+    def _expand_with_midline(init_poles: List[str]) -> Tuple[List[str], List[str], List[str]]:
+        res = list(dict.fromkeys(init_poles))
+        seen_res = set(res)
+        added_extra: List[str] = []
+        added_hubs: List[str] = []
+        seen_hub_pairs: Set[Tuple[str, str]] = set()
+        q_m: deque[str] = deque([px for px in res if px in midline_hub_children])
+        while q_m:
+            h_node = q_m.popleft()
+            for c_fd in midline_hub_children.get(h_node, []):
+                if (c_fd, h_node) in seen_hub_pairs:
+                    continue
+                seen_hub_pairs.add((c_fd, h_node))
+                if h_node not in added_hubs:
+                    added_hubs.append(h_node)
+                c_rec = pole_subtree_by_fd.get((c_fd, h_node))
+                for cp in (c_rec or {}).get("poles", []):
+                    if cp not in seen_res:
+                        seen_res.add(cp)
+                        res.append(cp)
+                        added_extra.append(cp)
+                        if cp in midline_hub_children:
+                            q_m.append(cp)
+        return res, added_extra, added_hubs
+
+    # Aggregate pole_subtree_*: shared poles use 100% Full-Bundle union across ALL feeders passing through the pole,
+    # and upstream poles before a mid-line branch hub include the dependent branch subtree.
     for sc_s in pole_map:
         if sc_s in shared_poles_map:
-            bundle_list = list(
+            raw_bundle = list(
                 dict.fromkeys(
                     p_b
                     for fd_b in sorted(shared_poles_map[sc_s])
                     for p_b in (pole_subtree_by_fd.get((fd_b, sc_s)) or {}).get("poles", [sc_s])
                 )
             )
-            if sc_s not in bundle_list:
-                bundle_list.insert(0, sc_s)
+            if sc_s not in raw_bundle:
+                raw_bundle.insert(0, sc_s)
+            bundle_list, _, _ = _expand_with_midline(raw_bundle)
             pole_subtree_list[sc_s] = bundle_list
             pole_subtree_kva[sc_s] = sum(own_kva.get(p_b, 0.0) for p_b in bundle_list)
             pole_subtree_cust[sc_s] = sum(own_cust.get(p_b, 0) for p_b in bundle_list)
@@ -1663,9 +1831,23 @@ def _build_lv_tree_and_bfs(
             fd_s = pole_feeder.get(sc_s, _extract_feeder_name(sc_s))
             rec_s = pole_subtree_by_fd.get((fd_s, sc_s))
             if rec_s:
-                pole_subtree_list[sc_s] = list(dict.fromkeys(rec_s["poles"]))
-                pole_subtree_kva[sc_s] = rec_s["kva"]
-                pole_subtree_cust[sc_s] = rec_s["cust"]
+                expanded_list, added_ex, added_hubs = _expand_with_midline(rec_s["poles"])
+                pole_subtree_list[sc_s] = expanded_list
+                if added_ex:
+                    extra_kva = sum(own_kva.get(p_x, 0.0) for p_x in added_ex)
+                    extra_cust = sum(own_cust.get(p_x, 0) for p_x in added_ex)
+                    # Add child-feeder share on the mid-line hub node itself (e.g. CA6 shared across A,B,C)
+                    for hb_x in added_hubs:
+                        if hb_x in shared_poles_map and hb_x != sc_s:
+                            sh_cnt_h = float(max(1, len(shared_poles_map[hb_x])))
+                            c_len_h = len(midline_hub_children.get(hb_x, []))
+                            extra_kva += (own_kva.get(hb_x, 0.0) / sh_cnt_h) * c_len_h
+                            extra_cust += int(round((own_cust.get(hb_x, 0) / sh_cnt_h) * c_len_h))
+                    pole_subtree_kva[sc_s] = rec_s["kva"] + extra_kva
+                    pole_subtree_cust[sc_s] = rec_s["cust"] + extra_cust
+                else:
+                    pole_subtree_kva[sc_s] = rec_s["kva"]
+                    pole_subtree_cust[sc_s] = rec_s["cust"]
             else:
                 pole_subtree_list[sc_s] = [sc_s]
                 pole_subtree_kva[sc_s] = own_kva.get(sc_s, 0.0)
@@ -1674,6 +1856,7 @@ def _build_lv_tree_and_bfs(
     parent_of: Dict[str, str] = {}
     edges: List[Dict[str, Any]] = []
     seen_map_edges: Set[Tuple[str, str]] = set()
+    edge_by_pair: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for fd in all_feeders:
         for cur, par, _ in orders[fd]:
             if par:
@@ -1682,19 +1865,36 @@ def _build_lv_tree_and_bfs(
                 parent_of[cur] = phys_parent[cur]
             if par:
                 ek = tuple(sorted((par, cur)))
-                seen_map_edges.add(ek)
-                sw = span_wire_meta.get((par, cur)) or {}
+                sw = span_wire_meta.get((par, cur)) or span_wire_meta.get((cur, par)) or {}
                 e_wire = sw.get("wire_type", default_trunk_wire)
                 e_ampacity = float((sw.get("spec") or CONDUCTOR_SPECS.get(e_wire, spec)).get("ampacity") or 210.0)
                 e_i_amp = float((bfs_final.get("branch_currents_by_fd") or {}).get((fd, cur), bfs_final.get("branch_currents_a", {}).get(cur, 0.0)))
+                e_load_pct = round((e_i_amp / e_ampacity * 100.0), 1) if e_ampacity > 0 else 0.0
+                e_vd_pct = round((bfs_final.get("vdrop_by_fd") or {}).get((fd, cur), bfs_final["vdrop_by_pole"].get(cur, 0.0)), 2)
                 sh_par = shared_poles_map.get(par, set()) or (_get_pole_feeders(par) if len(_get_pole_feeders(par)) >= 2 else set())
                 sh_cur = shared_poles_map.get(cur, set()) or (_get_pole_feeders(cur) if len(_get_pole_feeders(cur)) >= 2 else set())
                 sh_both = sorted(sh_par & sh_cur) if (sh_par and sh_cur) else sorted(sh_cur if len(sh_cur) >= 2 and pole_feeder.get(par) == "TBA_TU" else set())
-                edges.append({
+                if ek in edge_by_pair:
+                    ex_e = edge_by_pair[ek]
+                    cd = ex_e.setdefault("circuit_details", {})
+                    cd[fd] = {"i_amp": round(e_i_amp, 1), "loading_pct": e_load_pct, "vdrop_to_pct": e_vd_pct, "wire_type": e_wire}
+                    if fd not in ex_e.get("shared_feeders", []):
+                        ex_e["shared_feeders"] = sorted(set(ex_e.get("shared_feeders") or [ex_e["feeder"]]) | {fd} | set(sh_both))
+                    ex_e["total_i_amp"] = round(sum(float(v.get("i_amp") or 0.0) for v in cd.values()), 1)
+                    ex_e["i_amp"] = round(max(float(v.get("i_amp") or 0.0) for v in cd.values()), 1)
+                    ex_e["loading_pct"] = round(max(float(v.get("loading_pct") or 0.0) for v in cd.values()), 1)
+                    ex_e["vdrop_to_pct"] = round(max(float(v.get("vdrop_to_pct") or 0.0) for v in cd.values()), 2)
+                    continue
+                seen_map_edges.add(ek)
+                edge_obj = {
                     "from": par,
                     "to": cur,
                     "feeder": fd,
                     "shared_feeders": sh_both if len(sh_both) >= 2 else [],
+                    "circuit_details": {
+                        fd: {"i_amp": round(e_i_amp, 1), "loading_pct": e_load_pct, "vdrop_to_pct": e_vd_pct, "wire_type": e_wire}
+                    },
+                    "total_i_amp": round(e_i_amp, 1),
                     "is_tie": False,
                     "wire_type": e_wire,
                     "wire_source": sw.get("source", "Mặc định"),
@@ -1702,11 +1902,13 @@ def _build_lv_tree_and_bfs(
                     "cad_raw_wire": sw.get("raw_wire", ""),
                     "is_2wire": bool(sw.get("is_2wire", False)),
                     "length_m": round(span_km_map.get((fd, cur), span_km_map.get(cur, 0.04)) * 1000.0, 1),
-                    "i_amp": e_i_amp,
+                    "i_amp": round(e_i_amp, 1),
                     "ampacity": e_ampacity,
-                    "loading_pct": round((e_i_amp / e_ampacity * 100.0), 1) if e_ampacity > 0 else 0.0,
-                    "vdrop_to_pct": round((bfs_final.get("vdrop_by_fd") or {}).get((fd, cur), bfs_final["vdrop_by_pole"].get(cur, 0.0)), 2),
-                })
+                    "loading_pct": e_load_pct,
+                    "vdrop_to_pct": e_vd_pct,
+                }
+                edges.append(edge_obj)
+                edge_by_pair[ek] = edge_obj
     for ts in tie_switches:
         ek = tuple(sorted((ts["from"], ts["to"])))
         seen_map_edges.add(ek)
@@ -1755,9 +1957,23 @@ def _build_lv_tree_and_bfs(
             _ew_spec = CONDUCTOR_SPECS.get(_ew, spec)
             _e_amp_base = float(_ew_spec.get("ampacity") or 210.0)
             if _shared_fds:
-                # Multi-circuit riser cable carries each feeder on its own circuit; report average per-circuit vs aggregate ampacity
-                _e_i = round(sum(_fd_head_i_map.get(_sf, 0.0) for _sf in _shared_fds) / float(len(_shared_fds)), 1)
+                # Multi-circuit riser cable carries each feeder through the hub node; compute per-circuit detail from BFS at hub
+                _bc_by_fd = bfs_final.get("branch_currents_by_fd") or {}
+                _hub_cd = {}
+                for _sf in _shared_fds:
+                    _sf_i = float(_bc_by_fd.get((_sf, _hub_node), _fd_head_i_map.get(_sf, 0.0)))
+                    _sf_w = _fd_wire_map.get(_sf, default_trunk_wire)
+                    _sf_amp = float(CONDUCTOR_SPECS.get(_sf_w, _ew_spec).get("ampacity") or _e_amp_base)
+                    _hub_cd[_sf] = {
+                        "i_amp": round(_sf_i, 1),
+                        "loading_pct": round((_sf_i / _sf_amp * 100.0), 1) if _sf_amp > 0 else 0.0,
+                        "vdrop_to_pct": round(float((bfs_final.get("vdrop_by_fd") or {}).get((_sf, _hub_node), 0.0)), 2),
+                        "wire_type": _sf_w,
+                    }
+                _e_i = round(max((v["i_amp"] for v in _hub_cd.values()), default=0.0), 1)
                 _e_amp = round(sum(float(CONDUCTOR_SPECS.get(_fd_wire_map.get(_sf, default_trunk_wire), _ew_spec).get("ampacity") or _e_amp_base) for _sf in _shared_fds) / float(len(_shared_fds)), 1)
+                _e_cd = _hub_cd
+                _e_tot_i = round(sum(v["i_amp"] for v in _hub_cd.values()), 1)
             else:
                 _sub_u = (pole_subtree_by_fd.get((_edge_fd, u)) or {}).get("kva", 0.0)
                 _sub_v = (pole_subtree_by_fd.get((_edge_fd, v)) or {}).get("kva", 0.0)
@@ -1767,6 +1983,8 @@ def _build_lv_tree_and_bfs(
                 else:
                     _e_i = round((_sub_k * 1000.0) / v_denom_sum, 1) if _sub_k > 0 else 0.0
                 _e_amp = _e_amp_base
+                _e_cd = {_edge_fd: {"i_amp": _e_i, "loading_pct": round((_e_i / _e_amp * 100.0), 1) if _e_amp > 0 else 0.0, "vdrop_to_pct": round(float(bfs_final["vdrop_by_pole"].get(_hub_node if (_lk_u in ("SPUBLIC","SPRIVATE") or _lk_v in ("SPUBLIC","SPRIVATE")) else v, 0.0)), 2), "wire_type": _ew}}
+                _e_tot_i = _e_i
             _vd_u = float(bfs_final["vdrop_by_pole"].get(u, 0.0))
             _vd_v = float(bfs_final["vdrop_by_pole"].get(v, 0.0))
             edges.append({
@@ -1774,6 +1992,8 @@ def _build_lv_tree_and_bfs(
                 "to": v,
                 "feeder": _edge_fd,
                 "shared_feeders": _shared_fds,
+                "circuit_details": _e_cd,
+                "total_i_amp": _e_tot_i,
                 "is_tie": False,
                 "wire_type": _ew,
                 "wire_source": "Liên kết GIS" if not _shared_fds else f"Xuất tuyến tổng ({'+'.join(_shared_fds)})",
@@ -1788,7 +2008,8 @@ def _build_lv_tree_and_bfs(
     poles_detail = [
         {
             "so_cot": sc,
-            "feeder": _extract_feeder_name(sc, p.get("lk_type") or ""),
+            "feeder": pole_feeder.get(sc, _extract_feeder_name(sc, p.get("lk_type") or "")),
+            "shared_feeders": sorted(shared_poles_map.get(sc, set())),
             "parent": parent_of.get(sc, ""),
             "lat": p.get("lat"),
             "lon": p.get("lon"),
@@ -1910,6 +2131,77 @@ def _build_lv_tree_and_bfs(
             "severity": "warning",
             "title": f"Nghi vấn sai cỡ dây BM2 tại {len(wire_suspect_notes)} lộ (ΔU đo xa cao bất thường)",
             "detail": "; ".join(f"Lộ {fd}: BM2 ghi {bm2w} nhưng đo xa ΔU={vpct:.1f}% (khớp {calw})" for fd, bm2w, calw, vpct in wire_suspect_notes[:3]),
+        })
+    # Check feeder count mismatch between TTHT topology vs official BM2 2027
+    _ttht_fds_only = sorted(f["feeder"] for f in feeder_summary if f.get("feeder") and f.get("feeder") != "TBA_TU")
+    _bm2_fds_only = sorted(k for k in (bm2_ref_map or {}).keys() if k and k != "TBA_TU")
+    if _ttht_fds_only and _bm2_fds_only and set(_ttht_fds_only) != set(_bm2_fds_only):
+        _bm2_desc = ", ".join(
+            f"Lộ {k}: {bm2_ref_map[k].get('wire_type', '')} ({bm2_ref_map[k].get('length_km', 0)}km)"
+            for k in _bm2_fds_only
+        )
+        _sh_sample = sorted(k for k in shared_poles_map.keys())[:4]
+        topology_anomalies.append({
+            "code": "FEEDER_COUNT_MISMATCH_BM2",
+            "severity": "warning",
+            "title": f"Vênh số lộ TTHT ({len(_ttht_fds_only)} lộ: {', '.join(_ttht_fds_only)}) vs BM2 2027 ({len(_bm2_fds_only)} lộ: {', '.join(_bm2_fds_only)})",
+            "detail": f"TTHT tách {len(_ttht_fds_only)} lộ (cột chung {', '.join(_sh_sample)}) nhưng BM2 2027 chỉ khai báo [{_bm2_desc}]. Cần đối chiếu tủ phân phối 0.4kV thực tế tại trạm để xác nhận có lộ ảo hay thiếu lộ trên BM2.",
+        })
+    # Mid-line hub branch warning (branch starting mid-line instead of TBA_TU)
+    if midline_hub_children:
+        _mid_desc = []
+        for _hb, _cfds in sorted(midline_hub_children.items()):
+            for _cfd in _cfds:
+                _ckva = round((pole_subtree_by_fd.get((_cfd, _hb)) or {}).get("kva", 0.0), 1)
+                _mid_desc.append(f"Lộ {_cfd} rẽ tại cột giữa tuyến {_hb} ({_ckva} kVA)")
+        topology_anomalies.append({
+            "code": "MIDLINE_HUB_FEEDER",
+            "severity": "info",
+            "title": f"Phát hiện {len(_mid_desc)} nhánh lộ rẽ từ cột giữa tuyến (không đi riêng từ TBA)",
+            "detail": "; ".join(_mid_desc[:4]) + ". Hệ thống đã tự kế thừa điện áp tại nút rẽ và cộng truyền ngược dòng tải về đầu nguồn TBA.",
+        })
+    # Shared-tail check: shared poles with >=2 feeders that have no downstream split beyond a certain pole
+    if len(shared_poles_map) >= 3:
+        _leaf_shared = [sc for sc in sorted(shared_poles_map) if not any(ch in pole_map and ch not in shared_poles_map for ch in undirected_adj.get(sc, []))]
+        if len(_leaf_shared) >= 2:
+            topology_anomalies.append({
+                "code": "SHARED_TAIL_SUSPECT",
+                "severity": "info",
+                "title": f"Có {len(_leaf_shared)} cột ngọn/cuối tuyến mang tên đi chung ({', '.join(_leaf_shared[:4])}...)",
+                "detail": "Kiểm tra thực địa xem đoạn cuối thực sự treo 2–3 mạch song song hay chỉ còn 1 mạch mang tên ghép cũ từ TTHT.",
+            })
+    # Wire 4-source triangulation conflicts & Tier 4 fallback alerts
+    if conn is not None and ma_diem_do:
+        try:
+            _tri_rows = conn.execute(
+                "SELECT feeder, grade, recommended_wire, cad_trunk_wire, note FROM lv_wire_triangulation WHERE ma_diem_do=?",
+                (ma_diem_do,),
+            ).fetchall()
+            _tri_warns = []
+            for _tr in _tri_rows:
+                _g = (_tr["grade"] or "").upper()
+                if _g.startswith("C") or _g.startswith("D") or _g == "B3_CAD_RESCUED_TIER4":
+                    _tri_warns.append(f"Lộ {_tr['feeder']} [{_tr['recommended_wire']}]: {_tr['note']}")
+            if _tri_warns:
+                topology_anomalies.append({
+                    "code": "WIRE_TRIANGULATION_ANOMALY",
+                    "severity": "warning",
+                    "title": f"Cảnh báo đối soát tiết diện dây 4 nguồn ({len(_tri_warns)} lộ)",
+                    "detail": " | ".join(_tri_warns[:4]),
+                })
+        except Exception:
+            pass
+    _tier4_fds = [
+        f"Lộ {f['feeder']} ({f['wire_type']})"
+        for f in feeder_summary
+        if f.get("feeder") != "TBA_TU" and int(f.get("wire_tier") or 4) >= 4
+    ]
+    if _tier4_fds:
+        topology_anomalies.append({
+            "code": "WIRE_TIER4_FALLBACK",
+            "severity": "warning",
+            "title": f"Có {len(_tier4_fds)} lộ đang dùng dây ước lượng (Tier 4, chưa xác nhận BM2/CAD)",
+            "detail": f"Các lộ chưa có dữ liệu chuẩn BM2/CAD: {', '.join(_tier4_fds)}. Nên kiểm tra thực địa hoặc chỉnh tay cỡ dây.",
         })
 
     return {
@@ -2269,6 +2561,7 @@ def analyze_lv_transfer(
             "headroom_kva": round(headroom_kva, 1),
             "distance_m": dist_m,
             "is_confirmed_tie": is_tie,
+            "is_single_phase": bool(cb_is_1p),
             "lat": gb.get("lat") if gb else None,
             "lon": gb.get("lon") if gb else None,
         }
@@ -2461,7 +2754,14 @@ def analyze_lv_transfer(
             feeder_target_real_ties[ft_key] = kept_ties
 
         # Evaluate each (pole, neighbor) pair as a candidate boundary tie-in
+        true_tba_set_a = {
+            sc_t for sc_t, po_t in pmap.items()
+            if (po_t.get("lk_type") or "").strip().upper() in ("SPUBLIC", "SPRIVATE")
+            or ((po_t.get("feeder") or "").strip().upper() == "TBA_TU" and not _get_pole_feeders(sc_t))
+        }
         for sc, p_obj in pmap.items():
+            if sc in true_tba_set_a:
+                continue
             sh_fds = sorted(sh_map_a.get(sc, set()))
             if len(sh_fds) >= 2:
                 is_shared_cut = True
@@ -5045,6 +5345,7 @@ def analyze_lv_transfer(
             "typical_kva": round(s_a_p95, 1),
             "typical_pct": round((s_a_p95 / sdm_a * 100.0), 1) if sdm_a > 0 else 0.0,
             "is_one_day_spike": bool(s_a_p95 > 1.0 and s_a > 1.8 * s_a_p95),
+            "is_single_phase": bool(station_is_1p_a),
             "lat": lat_a,
             "lon": lon_a,
         },
@@ -5278,15 +5579,19 @@ def evaluate_lv_scenario_detail(
             if e.get("is_tie"):
                 continue
             to_p = e["to"]
+            sh_fds_e = e.get("shared_feeders") or []
             fd_e = e.get("feeder") or ""
+            fd_disp = "+".join(sh_fds_e) if len(sh_fds_e) >= 2 else fd_e
+            fd_keys = sh_fds_e if len(sh_fds_e) >= 2 else [fd_e]
             removed = to_p in excluded_a
             i_bef = float(e.get("i_amp") or 0.0)
-            i_aft = 0.0 if removed else float(i_aft_fd_a.get((fd_e, to_p), i_aft_map_a.get(to_p, i_bef)))
+            i_aft = 0.0 if removed else max((float(i_aft_fd_a.get((fk, to_p), i_aft_map_a.get(to_p, i_bef))) for fk in fd_keys), default=i_bef)
+            vd_aft = 0.0 if removed else max((float(vd_aft_fd_a.get((fk, to_p), vd_aft_map_a.get(to_p, e.get("vdrop_to_pct") or 0.0))) for fk in fd_keys), default=0.0)
             amp_e = float(e.get("ampacity") or 185.0)
             edges_a_comparison.append({
                 "from": e["from"],
                 "to": to_p,
-                "feeder": e["feeder"],
+                "feeder": fd_disp,
                 "wire_type": e.get("wire_type", wire_type),
                 "wire_source": e.get("wire_source", ""),
                 "length_m": float(e.get("length_m") or 0.0),
@@ -5296,7 +5601,7 @@ def evaluate_lv_scenario_detail(
                 "loading_before": round((i_bef / amp_e * 100.0), 1) if amp_e > 0 else 0.0,
                 "loading_after": round((i_aft / amp_e * 100.0), 1) if amp_e > 0 else 0.0,
                 "vdrop_before": round(float(e.get("vdrop_to_pct") or 0.0), 2),
-                "vdrop_after": 0.0 if removed else round(float(vd_aft_fd_a.get((fd_e, to_p), vd_aft_map_a.get(to_p, e.get("vdrop_to_pct") or 0.0))), 2),
+                "vdrop_after": round(vd_aft, 2),
                 "is_removed": removed,
             })
 
@@ -5382,14 +5687,18 @@ def evaluate_lv_scenario_detail(
                 if e.get("is_tie"):
                     continue
                 to_p = e["to"]
+                sh_fds_eb = e.get("shared_feeders") or []
                 fd_eb = e.get("feeder") or ""
+                fd_disp_b = "+".join(sh_fds_eb) if len(sh_fds_eb) >= 2 else fd_eb
+                fd_keys_b = sh_fds_eb if len(sh_fds_eb) >= 2 else [fd_eb]
                 i_bef = float(e.get("i_amp") or 0.0)
-                i_aft = float(i_aft_fd_b.get((fd_eb, to_p), i_aft_b.get(to_p, i_bef)))
+                i_aft = max((float(i_aft_fd_b.get((fk, to_p), i_aft_b.get(to_p, i_bef))) for fk in fd_keys_b), default=i_bef)
+                vd_aft_b_val = max((float(vd_aft_fd_b.get((fk, to_p), vd_aft_b.get(to_p, e.get("vdrop_to_pct") or 0.0))) for fk in fd_keys_b), default=0.0)
                 amp_e = float(e.get("ampacity") or 185.0)
                 b_rows.append({
                     "from": e["from"],
                     "to": to_p,
-                    "feeder": e["feeder"],
+                    "feeder": fd_disp_b,
                     "wire_type": e.get("wire_type", wire_type),
                     "wire_source": e.get("wire_source", ""),
                     "length_m": float(e.get("length_m") or 0.0),
@@ -5399,7 +5708,7 @@ def evaluate_lv_scenario_detail(
                     "loading_before": round((i_bef / amp_e * 100.0), 1) if amp_e > 0 else 0.0,
                     "loading_after": round((i_aft / amp_e * 100.0), 1) if amp_e > 0 else 0.0,
                     "vdrop_before": round(float(e.get("vdrop_to_pct") or 0.0), 2),
-                    "vdrop_after": round(float(vd_aft_fd_b.get((fd_eb, to_p), vd_aft_b.get(to_p, e.get("vdrop_to_pct") or 0.0))), 2),
+                    "vdrop_after": round(vd_aft_b_val, 2),
                 })
             edges_b_comparisons.append({
                 "ma_diem_do": tc,
