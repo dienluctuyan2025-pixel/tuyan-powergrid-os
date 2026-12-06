@@ -703,8 +703,9 @@ def resolve_station_conductors(
         u, v = e["u"], e["v"]
         fd = e.get("feeder", "A")
         is_lat = bool(e.get("is_lateral", False))
-        # Tier 1: Per-span manual GIS override wins over everything
-        ov_wire = span_overrides.get((u, v)) or span_overrides.get((v, u))
+        # Tier 1: Per-span manual GIS override wins over everything (check riser_u fallback for TBA->Pole1 risers)
+        ru = e.get("riser_u", "")
+        ov_wire = span_overrides.get((u, v)) or span_overrides.get((v, u)) or (span_overrides.get((ru, v)) or span_overrides.get((v, ru)) if ru else None)
         if ov_wire:
             w = normalize_wire_type(ov_wire, default=default_trunk_wire)
             span_wire_map[(u, v)] = {

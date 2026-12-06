@@ -715,10 +715,27 @@ def bind_ttht_station_mapping(ttht_ma_tram: str, ma_diem_do: str, note: str = ""
                 """,
                 (m_code, t_code, sub["ttht_ten_tram"], sub["tram_type"], sub["xuattuyen"], sub["so_cot"], sub["lat"], sub["lon"], now),
             )
+        try:
+            from app.services.lv_repair_engine import refresh_lv_diagnostic_index
+            refresh_lv_diagnostic_index(conn, m_code, commit=False)
+        except Exception:
+            pass
         conn.commit()
-        return {"success": True, "ttht_ma_tram": t_code, "ma_diem_do": m_code, "source": src}
     finally:
         conn.close()
+    try:
+        from app.db.firebase_sync import fb_put_json, fb_put_record
+        fb_put_record("ttht_station_mapping", t_code, {
+            "ttht_ma_tram": t_code,
+            "ma_diem_do": m_code,
+            "source": src,
+            "note": note,
+            "updated_at": now,
+        })
+        fb_put_json("ops_state/_meta/rev", {"rev": now, "last_code": m_code})
+    except Exception:
+        pass
+    return {"success": True, "ttht_ma_tram": t_code, "ma_diem_do": m_code, "source": src}
 
 
 def auto_match_spublic_substations(madviqly: str = "PC08EE", use_khang: bool = True) -> Dict[str, Any]:

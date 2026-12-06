@@ -200,6 +200,7 @@ async function openDrawer(sys, code) {
         <div class="font-bold text-blue-900">Tổng hợp Chẩn đoán &amp; Khuyến nghị Kỹ thuật (${r.issue_type || r.risk_level})</div>
         <div class="flex flex-wrap items-center gap-1.5">
           ${canQuickLv && typeof jumpToLvTransfer === 'function' ? `<button type="button" onclick="closeDrawer();jumpToLvTransfer('${r.ma_diem_do}')" class="px-2.5 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-[#164397] border border-sky-300 text-[11px] font-bold cursor-pointer">San tải 0.4kV →</button>` : ''}
+          ${r.tai_san === 'Ngành điện' && typeof jumpToLvTransfer === 'function' ? `<button type="button" onclick="closeDrawer();jumpToLvTransfer('${r.ma_diem_do}', { openStudio: true })" class="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 text-[11px] font-bold cursor-pointer">🎯 Sửa sơ đồ 0.4kV</button>` : ''}
           ${canQuickCap && typeof jumpToCapacity === 'function' ? `<button type="button" onclick="closeDrawer();jumpToCapacity('${r.ma_diem_do}')" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[11px] font-bold cursor-pointer">Nâng / Hoán đổi MBA →</button>` : ''}
           <button id="copyDispatchBtn" onclick="copyDrawerDispatchText(this)" class="px-2.5 py-1 rounded-lg bg-[#164397] hover:bg-blue-800 text-white text-[11px] font-semibold cursor-pointer">📋 Chép Phiếu giao việc</button>
         </div>

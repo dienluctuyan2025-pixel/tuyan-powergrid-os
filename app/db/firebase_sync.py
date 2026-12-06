@@ -26,32 +26,42 @@ def _safe_key(key: str) -> str:
     return re.sub(r"[.#$\[\]/]+", "_", str(key or "").strip()) or "empty"
 
 
-def fb_put_record(table: str, key: str, data: Dict[str, Any]) -> None:
+def fb_put_record(table: str, key: str, data: Dict[str, Any]) -> bool:
     if not fb_is_enabled():
-        return
-    try:
-        req = urllib.request.Request(
-            _fb_url(f"ops_state/{table}/{_safe_key(key)}"),
-            data=json.dumps(data, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="PUT",
-        )
-        urllib.request.urlopen(req, timeout=8.0).read()
-    except Exception:
-        pass
+        return False
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(
+                _fb_url(f"ops_state/{table}/{_safe_key(key)}"),
+                data=json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="PUT",
+            )
+            urllib.request.urlopen(req, timeout=8.0).read()
+            return True
+        except Exception as exc:
+            if attempt == 0:
+                continue
+            print(f"[firebase_sync] fb_put_record({table}/{key}) failed: {exc}")
+    return False
 
 
-def fb_delete_record(table: str, key: str) -> None:
+def fb_delete_record(table: str, key: str) -> bool:
     if not fb_is_enabled():
-        return
-    try:
-        req = urllib.request.Request(
-            _fb_url(f"ops_state/{table}/{_safe_key(key)}"),
-            method="DELETE",
-        )
-        urllib.request.urlopen(req, timeout=8.0).read()
-    except Exception:
-        pass
+        return False
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(
+                _fb_url(f"ops_state/{table}/{_safe_key(key)}"),
+                method="DELETE",
+            )
+            urllib.request.urlopen(req, timeout=8.0).read()
+            return True
+        except Exception as exc:
+            if attempt == 0:
+                continue
+            print(f"[firebase_sync] fb_delete_record({table}/{key}) failed: {exc}")
+    return False
 
 
 def fb_hydrate_sqlite(conn: Any) -> None:
@@ -64,6 +74,13 @@ def fb_hydrate_sqlite(conn: Any) -> None:
             state = json.loads(resp.read().decode("utf-8")) or {}
     except Exception:
         return
+    if not isinstance(state, dict):
+        return
+    fb_apply_ops_state(conn, state)
+
+
+def fb_apply_ops_state(conn: Any, state: Dict[str, Any]) -> None:
+    """Apply an `ops_state` snapshot dict onto SQLite deterministically."""
     if not isinstance(state, dict):
         return
 
@@ -144,11 +161,19 @@ def fb_hydrate_sqlite(conn: Any) -> None:
                     (k, ttht_sess[k], sess_ts),
                 )
 
-    topo_ovs = state.get("lv_topology_overrides") or {}
+    from app.services.lv_repair_engine import ensure_repair_tables, refresh_lv_diagnostic_index
+
+    ensure_repair_tables(conn)
+    touched_codes: set = set()
+
+    topo_ovs = state.get("lv_topology_overrides")
     if isinstance(topo_ovs, dict):
+        fb_codes: set = set()
         for ov in topo_ovs.values():
             if not isinstance(ov, dict) or not ov.get("ma_diem_do"):
                 continue
+            mc = str(ov.get("ma_diem_do")).strip()
+            fb_codes.add(mc)
             conn.execute(
                 """
                 INSERT INTO lv_topology_overrides (ma_diem_do, override_json, note, updated_at)
@@ -156,28 +181,29 @@ def fb_hydrate_sqlite(conn: Any) -> None:
                 ON CONFLICT(ma_diem_do) DO UPDATE SET
                     override_json=excluded.override_json, note=excluded.note, updated_at=excluded.updated_at
                 """,
-                (ov.get("ma_diem_do"), ov.get("override_json", "{}"), ov.get("note", ""), ov.get("updated_at", "")),
+                (mc, ov.get("override_json", "{}"), ov.get("note", ""), ov.get("updated_at", "")),
             )
+            touched_codes.add(mc)
+        # Reconcile deleted overrides when Firebase explicitly holds lv_topology_overrides key
+        local_codes = {r[0] for r in conn.execute("SELECT ma_diem_do FROM lv_topology_overrides").fetchall()}
+        for stale_c in (local_codes - fb_codes):
+            conn.execute("DELETE FROM lv_topology_overrides WHERE ma_diem_do=?", (stale_c,))
+            touched_codes.add(stale_c)
+    elif "lv_topology_overrides" in state or state:
+        # Firebase node deleted/emptied cleanly
+        stale_all = [r[0] for r in conn.execute("SELECT ma_diem_do FROM lv_topology_overrides").fetchall()]
+        if stale_all:
+            conn.execute("DELETE FROM lv_topology_overrides")
+            touched_codes.update(stale_all)
 
-    wire_ovs = state.get("lv_span_wire_overrides") or {}
-    if isinstance(wire_ovs, dict) and wire_ovs:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS lv_span_wire_overrides (
-                ma_diem_do TEXT NOT NULL,
-                pole_from TEXT NOT NULL,
-                pole_to TEXT NOT NULL,
-                wire_type TEXT NOT NULL,
-                note TEXT DEFAULT '',
-                updated_at TEXT DEFAULT '',
-                PRIMARY KEY (ma_diem_do, pole_from, pole_to)
-            )
-            """
-        )
+    wire_ovs = state.get("lv_span_wire_overrides")
+    if isinstance(wire_ovs, dict):
+        fb_w_codes: set = set()
         for st_obj in wire_ovs.values():
             if not isinstance(st_obj, dict) or not st_obj.get("ma_diem_do"):
                 continue
             code_w = str(st_obj["ma_diem_do"]).strip()
+            fb_w_codes.add(code_w)
             spans_w = st_obj.get("spans") or []
             if not isinstance(spans_w, list):
                 continue
@@ -200,7 +226,70 @@ def fb_hydrate_sqlite(conn: Any) -> None:
                         str(sp.get("updated_at") or ""),
                     ),
                 )
+            touched_codes.add(code_w)
+        local_w_codes = {r[0] for r in conn.execute("SELECT DISTINCT ma_diem_do FROM lv_span_wire_overrides").fetchall()}
+        for stale_w in (local_w_codes - fb_w_codes):
+            conn.execute("DELETE FROM lv_span_wire_overrides WHERE ma_diem_do=?", (stale_w,))
+            touched_codes.add(stale_w)
+    elif "lv_span_wire_overrides" in state:
+        stale_w_all = [r[0] for r in conn.execute("SELECT DISTINCT ma_diem_do FROM lv_span_wire_overrides").fetchall()]
+        if stale_w_all:
+            conn.execute("DELETE FROM lv_span_wire_overrides")
+            touched_codes.update(stale_w_all)
+
+    revs_map = state.get("lv_topology_revisions")
+    if isinstance(revs_map, dict):
+        for r_wrap in revs_map.values():
+            if not isinstance(r_wrap, dict) or not r_wrap.get("ma_diem_do"):
+                continue
+            mc_r = str(r_wrap["ma_diem_do"]).strip()
+            rlist = r_wrap.get("revisions") or []
+            if isinstance(rlist, list) and rlist:
+                conn.execute("DELETE FROM lv_topology_revisions WHERE ma_diem_do=?", (mc_r,))
+                for rv in rlist:
+                    if not isinstance(rv, dict):
+                        continue
+                    conn.execute(
+                        "INSERT INTO lv_topology_revisions (ma_diem_do, version, before_json, after_json, span_before_json, span_after_json, author, note, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            mc_r, int(rv.get("version") or 1),
+                            str(rv.get("before_json") or "{}"), str(rv.get("after_json") or "{}"),
+                            str(rv.get("span_before_json") or "[]"), str(rv.get("span_after_json") or "[]"),
+                            str(rv.get("author") or "admin"), str(rv.get("note") or ""), str(rv.get("created_at") or ""),
+                        ),
+                    )
+
+    st_maps = state.get("ttht_station_mapping")
+    if isinstance(st_maps, dict):
+        for sm in st_maps.values():
+            if not isinstance(sm, dict) or not sm.get("ttht_ma_tram") or not sm.get("ma_diem_do"):
+                continue
+            t_m = str(sm["ttht_ma_tram"]).strip()
+            m_d = str(sm["ma_diem_do"]).strip()
+            conn.execute(
+                "INSERT INTO ttht_station_mapping (ttht_ma_tram, ma_diem_do, source, note, updated_at) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(ttht_ma_tram) DO UPDATE SET ma_diem_do=excluded.ma_diem_do, source=excluded.source, note=excluded.note, updated_at=excluded.updated_at",
+                (t_m, m_d, str(sm.get("source") or "manual"), str(sm.get("note") or ""), str(sm.get("updated_at") or "")),
+            )
+            conn.execute("UPDATE ttht_all_substations SET matched_ma_diem_do=? WHERE ttht_ma_tram=?", (m_d, t_m))
+            sub_r = conn.execute("SELECT * FROM ttht_all_substations WHERE ttht_ma_tram=?", (t_m,)).fetchone()
+            if sub_r:
+                conn.execute(
+                    "INSERT INTO ttht_tba_gis (ma_diem_do, ttht_ma_tram, ttht_ten_tram, tram_type, xuattuyen, so_cot, lat, lon, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(ma_diem_do) DO UPDATE SET ttht_ma_tram=excluded.ttht_ma_tram, ttht_ten_tram=excluded.ttht_ten_tram, tram_type=excluded.tram_type, xuattuyen=excluded.xuattuyen, so_cot=excluded.so_cot, lat=excluded.lat, lon=excluded.lon, updated_at=excluded.updated_at",
+                    (m_d, t_m, sub_r["ttht_ten_tram"], sub_r["tram_type"], sub_r["xuattuyen"], sub_r["so_cot"], sub_r["lat"], sub_r["lon"], str(sm.get("updated_at") or "")),
+                )
+            touched_codes.add(m_d)
+
     conn.commit()
+    for tc in sorted(touched_codes):
+        try:
+            refresh_lv_diagnostic_index(conn, tc, commit=False)
+        except Exception:
+            pass
+    if touched_codes:
+        conn.commit()
 
 
 def fb_get_json(path: str, timeout: float = 8.0) -> Any:

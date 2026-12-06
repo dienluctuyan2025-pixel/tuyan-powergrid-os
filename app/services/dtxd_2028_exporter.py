@@ -114,6 +114,8 @@ def export_dtxd_2028_workbook(
         for r in conn.execute("SELECT * FROM ttht_lv_pole_loads").fetchall():
             loads_by_st.setdefault(r["ma_diem_do"], {})[r["so_cot"]] = dict(r)
 
+        from app.services.lv_repair_engine import ensure_repair_tables
+        ensure_repair_tables(conn)
         eval_cache: Dict[str, Dict[str, Any]] = {}
         audit_rows: List[List[Any]] = []
         fin_rows: List[List[Any]] = []
@@ -168,10 +170,15 @@ def export_dtxd_2028_workbook(
                 filled_counts["bf_bg"] += 1
                 changed_cols.append("BG(TP)")
 
-            # Radii & BFS
+            # Radii & BFS (honor sibling ttht_station_mapping / added_poles when raw ttht_lv_poles has 0 rows)
+            from app.services.lv_repair_engine import load_station_poles_and_loads, parse_topo_override
             poles = poles_by_st.get(code) or []
+            if not poles:
+                poles, _, _ = load_station_poles_and_loads(conn, code)
+            ov_r_exp = conn.execute("SELECT override_json FROM lv_topology_overrides WHERE ma_diem_do=?", (code,)).fetchone()
+            has_added_exp = bool(ov_r_exp and parse_topo_override(ov_r_exp["override_json"]).get("added_poles"))
             geom = None
-            if poles and s_max > 0:
+            if (poles or has_added_exp) and s_max > 0:
                 if code not in eval_cache:
                     try:
                         eval_cache[code] = evaluate_tba_investment(code)

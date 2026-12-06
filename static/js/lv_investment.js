@@ -277,6 +277,7 @@
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <button type="button" onclick="window.openInvTba360('${_esc(st.ma_diem_do)}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-[11px] font-bold hover:bg-slate-50 cursor-pointer">Hồ sơ 360°</button>
+            <button type="button" onclick="if (typeof jumpToLvTransfer === 'function') jumpToLvTransfer('${_esc(st.ma_diem_do)}', { openStudio: true })" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer">🎯 Sửa sơ đồ 0.4kV</button>
             <button type="button" onclick="if (typeof jumpToLvTransfer === 'function') jumpToLvTransfer('${_esc(st.ma_diem_do)}')" class="px-3 py-1.5 rounded-lg bg-white border border-emerald-500 text-emerald-700 text-[11px] font-bold hover:bg-emerald-50 cursor-pointer">San tải Tab 9</button>
             <button id="btnInvDocx" type="button" onclick="window.exportLvInvestmentDocx()" class="px-3.5 py-1.5 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer shadow-sm">Xuất Tờ trình (.docx)</button>
           </div>

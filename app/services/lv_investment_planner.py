@@ -59,6 +59,11 @@ _MV_NODES_CACHE: Dict[str, List[Tuple[float, float]]] = {}
 _SCREEN_RESULT_CACHE: Dict[Tuple[float, float, float], Dict[str, Any]] = {}
 
 
+def invalidate_lv_investment_cache(ma_diem_do: str = "") -> None:
+    """Clear in-memory screening cache when 0.4kV topology/conductors change."""
+    _SCREEN_RESULT_CACHE.clear()
+
+
 def _load_mv_line_nodes(xt_raw: str) -> List[Tuple[float, float]]:
     """Load real 22kV line node coordinates (WGS84) from mv_22kv_snapshot.json for accurate MV spur distance."""
     xt_key = (xt_raw or "").strip().upper().replace("/", "")
@@ -365,8 +370,47 @@ def screen_all_stations_for_investment(
                 with open(snap_p, "r", encoding="utf-8") as f:
                     snap_data = json.load(f)
                 if snap_data.get("stations"):
-                    _SCREEN_RESULT_CACHE[cache_key] = snap_data
-                    return snap_data
+                    c_chk = get_conn()
+                    try:
+                        from app.services.lv_repair_engine import ensure_repair_tables
+                        ensure_repair_tables(c_chk)
+                        ov_codes = {
+                            r[0]
+                            for q in (
+                                "SELECT ma_diem_do FROM lv_topology_overrides",
+                                "SELECT DISTINCT ma_diem_do FROM lv_span_wire_overrides",
+                                "SELECT ma_diem_do FROM ttht_station_mapping",
+                            )
+                            for r in c_chk.execute(q).fetchall()
+                            if r[0]
+                        }
+                    finally:
+                        c_chk.close()
+                    if not ov_codes:
+                        _SCREEN_RESULT_CACHE[cache_key] = snap_data
+                        return snap_data
+                    patched_st = []
+                    for st_it in snap_data["stations"]:
+                        mc = st_it.get("ma_diem_do")
+                        if mc in ov_codes:
+                            try:
+                                ev_ov = evaluate_tba_investment(mc)
+                                s_ev = ev_ov.get("station") or {}
+                                st_copy = dict(st_it)
+                                for kf in ("max_radius_m", "feeder_radii_m", "total_lv_km", "max_vdrop_pct", "bfs_loss_kw"):
+                                    if kf in s_ev:
+                                        st_copy[kf] = s_ev[kf]
+                                st_copy["vdrop_violation"] = float(st_copy.get("max_vdrop_pct") or 0.0) > float(vdrop_limit_pct)
+                                st_copy["radius_violation"] = float(st_copy.get("max_radius_m") or 0.0) > float(radius_limit_m)
+                                patched_st.append(st_copy)
+                                continue
+                            except Exception:
+                                pass
+                        patched_st.append(st_it)
+                    out_snap = dict(snap_data)
+                    out_snap["stations"] = patched_st
+                    _SCREEN_RESULT_CACHE[cache_key] = out_snap
+                    return out_snap
             except Exception:
                 pass
     conn = get_conn()
@@ -404,6 +448,8 @@ def screen_all_stations_for_investment(
         for r in conn.execute("SELECT * FROM ttht_lv_pole_loads").fetchall():
             loads_by_st[r["ma_diem_do"]][r["so_cot"]] = dict(r)
 
+        from app.services.lv_repair_engine import ensure_repair_tables
+        ensure_repair_tables(conn)
         items: List[Dict[str, Any]] = []
         summary = {"total_active": len(rows), "with_lv_grid": 0, "overloaded": 0, "radius_violation": 0, "vdrop_violation": 0, "high_loss": 0, "needs_investment": 0}
 
@@ -426,7 +472,13 @@ def screen_all_stations_for_investment(
                 k_kcb = 1.0
             energy = load_annual_energy_metrics(conn, c, sdm, sd_c, eff_ed)
 
+            from app.services.lv_repair_engine import load_station_poles_and_loads, parse_topo_override
             poles = poles_by_st.get(c) or []
+            loads_c = loads_by_st.get(c, {})
+            if not poles:
+                poles, loads_c, _ = load_station_poles_and_loads(conn, c)
+            ov_row_inv = conn.execute("SELECT override_json FROM lv_topology_overrides WHERE ma_diem_do=?", (c,)).fetchone()
+            has_added_p = bool(ov_row_inv and parse_topo_override(ov_row_inv["override_json"]).get("added_poles"))
             max_rad_m = 0.0
             feeder_radii_m: Dict[str, float] = {}
             total_lv_km = 0.0
@@ -434,12 +486,12 @@ def screen_all_stations_for_investment(
             loss_kw = 0.0
             bfs_loss_yr = 0.0
 
-            if poles and s_max > 0:
+            if (poles or has_added_p) and s_max > 0:
                 summary["with_lv_grid"] += 1
                 p95 = _load_station_p95_peak(conn, c, sd_c, eff_ed) or s_max
                 vt12 = _load_vt12_ratios(conn, c, sd_c, eff_ed, ref_peak_kva=s_max)
                 tree = _build_lv_tree_and_bfs(
-                    poles, loads_by_st.get(c, {}), s_max, st["lat"], st["lon"],
+                    poles, loads_c, s_max, st["lat"], st["lon"],
                     CONDUCTOR_SPECS["ABC70"], cosfi=cosphi, branch_spec=CONDUCTOR_SPECS["ABC50"],
                     conn=conn, ma_diem_do=c, ttht_ma_tram=st["ttht_ma_tram"] or "",
                     k_kcb=k_kcb, vdrop_cal_kva=p95, station_sdm_kva=sdm,
@@ -645,9 +697,11 @@ def evaluate_tba_investment(
         vt12 = _load_vt12_ratios(conn, code, sd_c, eff_ed, ref_peak_kva=s_max)
         energy = load_annual_energy_metrics(conn, code, sdm, sd_c, eff_ed)
 
-        poles = [dict(r) for r in conn.execute("SELECT * FROM ttht_lv_poles WHERE ma_diem_do=?", (code,)).fetchall()]
-        loads = {r["so_cot"]: dict(r) for r in conn.execute("SELECT * FROM ttht_lv_pole_loads WHERE ma_diem_do=?", (code,)).fetchall()}
-        if not poles:
+        from app.services.lv_repair_engine import load_station_poles_and_loads, parse_topo_override
+        poles, loads, _ = load_station_poles_and_loads(conn, code)
+        ov_ev_r = conn.execute("SELECT override_json FROM lv_topology_overrides WHERE ma_diem_do=?", (code,)).fetchone()
+        has_added_ev = bool(ov_ev_r and parse_topo_override(ov_ev_r["override_json"]).get("added_poles"))
+        if not poles and not has_added_ev:
             raise ValueError(f"Trạm {code} chưa có dữ liệu lưới cột 0.4kV để mô phỏng")
 
         # Neighbor san-tải feasibility (Tab 9 integration via GPS proximity <= 0.65 km + tba_adjacency)
@@ -758,7 +812,7 @@ def evaluate_tba_investment(
     parent_lookup: Dict[Tuple[str, str], str] = {}
     target_nodes: List[Tuple[str, str]] = []
     for e in tree.get("edges") or []:
-        if e.get("is_tie"):
+        if e.get("is_tie") or e.get("is_open_switch"):
             continue
         fd_e, fp_e, tp_e = e["feeder"], e["from"], e["to"]
         edge_lookup[(fd_e, tp_e)] = e

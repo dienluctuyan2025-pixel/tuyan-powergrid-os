@@ -117,6 +117,7 @@ _READONLY_POST_ALLOW = {
     "/api/warehouse/export-excel-filtered",
     "/api/capacity/simulate",
     "/api/capacity/lv-transfer-plan",
+    "/api/capacity/lv-topology-preview",
     "/api/capacity/lv-scenario-detail",
     "/api/capacity/lv-export-docx",
     "/api/investment/evaluate",
@@ -2575,6 +2576,8 @@ class LvTransferRequest(BaseModel):
     span_wires: Optional[List[Dict[str, str]]] = None
     start_date: str = ""
     end_date: str = ""
+    extra_topo_override: Optional[Dict[str, Any]] = None
+    extra_topo_overrides_by_station: Optional[Dict[str, Dict[str, Any]]] = None
 
 
 def _parse_extra_span_wires(items: Optional[List[Dict[str, str]]]) -> Dict[Any, str]:
@@ -2740,6 +2743,8 @@ def api_capacity_lv_transfer_plan(body: LvTransferRequest):
             start_date=body.start_date,
             end_date=body.end_date,
             extra_span_overrides=_parse_extra_span_wires(body.span_wires),
+            extra_topo_override=body.extra_topo_override,
+            extra_topo_overrides_by_station=body.extra_topo_overrides_by_station,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2811,6 +2816,8 @@ class LvScenarioDetailRequest(BaseModel):
     end_date: str = ""
     scenario_index: Optional[int] = None
     cuts: List[Dict[str, Any]] = []
+    extra_topo_override: Optional[Dict[str, Any]] = None
+    extra_topo_overrides_by_station: Optional[Dict[str, Dict[str, Any]]] = None
 
 
 @app.post("/api/capacity/lv-scenario-detail")
@@ -2830,6 +2837,8 @@ def api_capacity_lv_scenario_detail(body: LvScenarioDetailRequest):
             start_date=body.start_date,
             end_date=body.end_date,
             extra_span_overrides=_parse_extra_span_wires(body.span_wires),
+            extra_topo_override=body.extra_topo_override,
+            extra_topo_overrides_by_station=body.extra_topo_overrides_by_station,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -3130,6 +3139,8 @@ def api_capacity_lv_export_docx(body: LvScenarioDetailRequest):
             start_date=body.start_date,
             end_date=body.end_date,
             extra_span_overrides=_parse_extra_span_wires(body.span_wires),
+            extra_topo_override=body.extra_topo_override,
+            extra_topo_overrides_by_station=body.extra_topo_overrides_by_station,
         )
         docx_bytes = build_lv_scenario_docx_bytes(detail)
         fname = f"Bao_cao_San_tai_{body.ma_diem_do}.docx"
@@ -3462,15 +3473,24 @@ class LvSpanWireBatchRequest(BaseModel):
 @app.post("/api/capacity/lv-span-wire-batch")
 def api_capacity_lv_span_wire_batch(body: LvSpanWireBatchRequest):
     from app.services.lv_conductor_resolver import save_span_wire_overrides_batch
+    from app.services.lv_investment_planner import invalidate_lv_investment_cache
+    from app.services.lv_repair_engine import refresh_lv_diagnostic_index
     try:
         pairs = [(s.get("from", ""), s.get("to", "")) for s in (body.spans or [])]
-        return save_span_wire_overrides_batch(
+        res = save_span_wire_overrides_batch(
             ma_diem_do=body.ma_diem_do,
             spans=pairs,
             wire_type=body.wire_type,
             note=body.note,
             reset_all=body.reset_all,
         )
+        c_idx = get_conn()
+        try:
+            refresh_lv_diagnostic_index(c_idx, body.ma_diem_do, commit=True)
+        finally:
+            c_idx.close()
+        invalidate_lv_investment_cache(body.ma_diem_do)
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -3616,35 +3636,31 @@ class LvTopologyOverrideRequest(BaseModel):
 @app.post("/api/capacity/lv-topology-override")
 def api_save_lv_topology_override(req: LvTopologyOverrideRequest):
     from datetime import datetime
-    from app.db.firebase_sync import fb_put_record
+    from app.db.firebase_sync import fb_put_json, fb_put_record
+    from app.services.lv_investment_planner import invalidate_lv_investment_cache
+    from app.services.lv_repair_engine import ensure_repair_tables, parse_topo_override, refresh_lv_diagnostic_index
 
     code = (req.ma_diem_do or "").strip()
     if not code:
         raise HTTPException(status_code=400, detail="Thiếu ma_diem_do")
-    ov_obj = {
-        "root_pole": (req.root_pole or "").strip(),
-        "pole_feeders": {str(k).strip(): str(v).strip().upper() for k, v in (req.pole_feeders or {}).items() if str(k).strip() and str(v).strip()},
-        "connect_edges": [[str(p[0]).strip(), str(p[1]).strip()] for p in (req.connect_edges or []) if isinstance(p, list) and len(p) == 2 and p[0] and p[1]],
-    }
-    ov_json = json.dumps(ov_obj, ensure_ascii=False)
     now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
         conn = get_conn()
         try:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS lv_topology_overrides (
-                    ma_diem_do TEXT PRIMARY KEY,
-                    override_json TEXT NOT NULL,
-                    note TEXT,
-                    updated_at TEXT
-                )
-                """
-            )
+            ensure_repair_tables(conn)
+            old_row = conn.execute("SELECT override_json FROM lv_topology_overrides WHERE ma_diem_do=?", (code,)).fetchone()
+            merged_ov = parse_topo_override(old_row["override_json"]) if (old_row and old_row["override_json"]) else parse_topo_override({})
+            merged_ov["root_pole"] = (req.root_pole or "").strip().upper()
+            merged_ov["pole_feeders"] = {str(k).strip().upper(): str(v).strip().upper() for k, v in (req.pole_feeders or {}).items() if str(k).strip() and str(v).strip()}
+            merged_ov["connect_edges"] = [[str(p[0]).strip().upper(), str(p[1]).strip().upper()] for p in (req.connect_edges or []) if isinstance(p, list) and len(p) == 2 and p[0] and p[1]]
+            merged_ov["version"] = int(merged_ov.get("version") or 0) + 1
+            ov_obj = {k: v for k, v in merged_ov.items() if not k.startswith("_")}
+            ov_json = json.dumps(ov_obj, ensure_ascii=False)
             conn.execute(
                 "INSERT OR REPLACE INTO lv_topology_overrides (ma_diem_do, override_json, note, updated_at) VALUES (?, ?, ?, ?)",
                 (code, ov_json, req.note or "", now_iso),
             )
+            refresh_lv_diagnostic_index(conn, code, commit=False)
             try:
                 log_audit("LV_TOPOLOGY_OVERRIDE", code, ov_obj, conn=conn)
             except Exception:
@@ -3654,37 +3670,167 @@ def api_save_lv_topology_override(req: LvTopologyOverrideRequest):
             conn.close()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Lỗi lưu DB đính chính Topo: {exc}")
-    fb_put_record("lv_topology_overrides", code, {
+    fb_ok = fb_put_record("lv_topology_overrides", code, {
         "ma_diem_do": code,
         "override_json": ov_json,
         "note": req.note or "",
         "updated_at": now_iso,
     })
-    return {"ok": True, "ma_diem_do": code, "override": ov_obj, "updated_at": now_iso}
+    fb_put_json("ops_state/_meta/rev", {"rev": now_iso, "last_code": code})
+    invalidate_lv_investment_cache(code)
+    return {"ok": True, "ma_diem_do": code, "override": ov_obj, "synced_firebase": fb_ok, "updated_at": now_iso}
 
 
 @app.delete("/api/capacity/lv-topology-override/{ma_diem_do}")
 def api_delete_lv_topology_override(ma_diem_do: str):
-    from app.db.firebase_sync import fb_delete_record
+    from datetime import datetime
+    from app.db.firebase_sync import fb_delete_record, fb_put_json
+    from app.services.lv_investment_planner import invalidate_lv_investment_cache
+    from app.services.lv_repair_engine import ensure_repair_tables, refresh_lv_diagnostic_index
     code = (ma_diem_do or "").strip()
+    now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
         conn = get_conn()
         try:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS lv_topology_overrides (
-                    ma_diem_do TEXT PRIMARY KEY,
-                    override_json TEXT NOT NULL,
-                    note TEXT,
-                    updated_at TEXT
-                )
-                """
-            )
+            ensure_repair_tables(conn)
             conn.execute("DELETE FROM lv_topology_overrides WHERE ma_diem_do=?", (code,))
+            refresh_lv_diagnostic_index(conn, code, commit=False)
             conn.commit()
         finally:
             conn.close()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Lỗi xóa DB đính chính Topo: {exc}")
-    fb_delete_record("lv_topology_overrides", code)
-    return {"ok": True, "ma_diem_do": code}
+    fb_ok = fb_delete_record("lv_topology_overrides", code)
+    fb_put_json("ops_state/_meta/rev", {"rev": now_iso, "last_code": code})
+    invalidate_lv_investment_cache(code)
+    return {"ok": True, "ma_diem_do": code, "synced_firebase": fb_ok}
+
+
+class LvTopologyPreviewRequest(BaseModel):
+    ma_diem_do: str
+    scope: str = "single_tree"
+    topo_override: Optional[Dict[str, Any]] = None
+    span_wire_overrides: Optional[List[Dict[str, str]]] = None
+    neighbor_code: Optional[str] = None
+    neighbor_topo_override: Optional[Dict[str, Any]] = None
+
+
+class LvRepairCommitRequest(BaseModel):
+    ma_diem_do: str
+    expected_version: Optional[int] = None
+    topo_override: Optional[Dict[str, Any]] = None
+    span_wire_overrides: Optional[List[Dict[str, str]]] = None
+    note: str = ""
+
+
+class LvRepairRollbackRequest(BaseModel):
+    ma_diem_do: str
+    rev_id: int
+
+
+@app.get("/api/capacity/lv-repair-queue")
+def api_lv_repair_queue(filter: str = "all"):
+    from app.services.lv_repair_engine import get_lv_repair_queue
+    return get_lv_repair_queue(filter_key=filter)
+
+
+@app.get("/api/capacity/lv-repair-revisions/{ma_diem_do}")
+def api_lv_repair_revisions(ma_diem_do: str):
+    from app.services.lv_repair_engine import ensure_repair_tables
+    code = (ma_diem_do or "").strip()
+    conn = get_conn()
+    try:
+        ensure_repair_tables(conn)
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT rev_id, ma_diem_do, version, author, note, created_at FROM lv_topology_revisions WHERE ma_diem_do=? ORDER BY rev_id DESC LIMIT 10",
+                (code,),
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+    return {"ma_diem_do": code, "revisions": rows}
+
+
+@app.post("/api/capacity/lv-topology-preview")
+def api_lv_topology_preview(body: LvTopologyPreviewRequest):
+    from app.services.lv_repair_engine import preview_lv_repair
+    ov = body.topo_override or {}
+    if len(body.span_wire_overrides or []) > 500 or sum(len(ov.get(k) or []) if isinstance(ov.get(k), (list, dict)) else 0 for k in ("added_poles", "connect_edges", "remove_edges", "open_switches", "pole_coords", "pole_feeders", "customer_pole_map")) > 800:
+        raise HTTPException(status_code=422, detail="Bản nháp vượt quá kích thước cho phép trong 1 phiên mô phỏng.")
+    try:
+        res = preview_lv_repair(
+            ma_diem_do=body.ma_diem_do,
+            scope=body.scope,
+            topo_override=body.topo_override,
+            span_wire_overrides=body.span_wire_overrides,
+            neighbor_code=body.neighbor_code,
+            neighbor_topo_override=body.neighbor_topo_override,
+        )
+        if not res["ok"] and not (res.get("ma_diem_do") or "").strip():
+            return JSONResponse(status_code=422, content=res)
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/capacity/lv-repair-commit")
+def api_lv_repair_commit(body: LvRepairCommitRequest):
+    from app.services.lv_repair_engine import commit_lv_repair
+    status_code, payload = commit_lv_repair(
+        ma_diem_do=body.ma_diem_do,
+        expected_version=body.expected_version,
+        topo_override=body.topo_override,
+        span_wire_overrides=body.span_wire_overrides,
+        note=body.note,
+    )
+    if status_code >= 400:
+        return JSONResponse(status_code=status_code, content=payload)
+    return payload
+
+
+@app.post("/api/capacity/lv-repair-rollback")
+def api_lv_repair_rollback(body: LvRepairRollbackRequest):
+    from app.services.lv_repair_engine import rollback_lv_repair
+    status_code, payload = rollback_lv_repair(body.ma_diem_do, body.rev_id)
+    if status_code >= 400:
+        return JSONResponse(status_code=status_code, content=payload)
+    return payload
+
+
+@app.post("/api/capacity/lv-repair-resync-fb/{ma_diem_do}")
+def api_lv_repair_resync_fb(ma_diem_do: str):
+    from datetime import datetime
+    from app.services.lv_conductor_resolver import _sync_span_wires_firebase
+    from app.services.lv_repair_engine import _sync_fb_override_and_revisions, ensure_repair_tables
+    code = (ma_diem_do or "").strip()
+    now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = get_conn()
+    try:
+        ensure_repair_tables(conn)
+        row = conn.execute("SELECT override_json, note, updated_at FROM lv_topology_overrides WHERE ma_diem_do=?", (code,)).fetchone()
+        ov_json = row["override_json"] if row else None
+        note = (row["note"] if row else "") or ""
+        ts = (row["updated_at"] if row else now_iso) or now_iso
+        _sync_span_wires_firebase(conn, code)
+        fb_ok = _sync_fb_override_and_revisions(conn, code, ov_json, note, ts)
+    finally:
+        conn.close()
+    return {"ok": fb_ok, "ma_diem_do": code, "synced_firebase": fb_ok}
+
+
+@app.get("/api/capacity/ttht-substations")
+def api_ttht_substations():
+    conn = get_conn()
+    try:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT ttht_ma_tram, ttht_ten_tram, tram_type, xuattuyen, so_cot, lat, lon, matched_ma_diem_do "
+                "FROM ttht_all_substations ORDER BY matched_ma_diem_do IS NULL DESC, ttht_ten_tram"
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+    return {"items": rows}

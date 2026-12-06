@@ -117,9 +117,10 @@ function handleLvSearchKeydown(ev) {
   if (sel.value) runLvTabAnalysis();
 }
 
-async function loadLvTransferTab(preselectCode = null, preselectMode = null) {
+async function loadLvTransferTab(preselectCode = null, preselectMode = null, openStudio = false) {
   if (preselectCode) lvTabState.code = preselectCode;
   if (preselectMode) lvTabState.mode = preselectMode;
+  if (typeof loadLvRepairQueue === 'function') loadLvRepairQueue();
 
   const sd = '';
   const ed = '';
@@ -136,7 +137,7 @@ async function loadLvTransferTab(preselectCode = null, preselectMode = null) {
         lvTabState.stations = j.items || [];
         lvTabState._dateKey = dateKey;
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   if (sel && lvTabState.stations.length) {
@@ -146,6 +147,11 @@ async function loadLvTransferTab(preselectCode = null, preselectMode = null) {
 
   if (lvTabState.code) {
     await runLvTabAnalysis();
+    if (openStudio && typeof openLvRepairStudio === 'function') {
+      openLvRepairStudio(lvTabState.code);
+    }
+  } else if (openStudio && typeof openLvRepairStudio === 'function') {
+    openLvRepairStudio('');
   }
 }
 
@@ -177,6 +183,7 @@ async function runLvTabAnalysis() {
         branch_wire: lvTabState.branchWire,
         feeder_wires: lvTabState.feederWires,
         span_wires: Object.values(lvTabState.simSpanWires || {}),
+        extra_topo_overrides_by_station: typeof _lvGetStudioOverridesForTransfer === 'function' ? _lvGetStudioOverridesForTransfer() : {},
         start_date: sd,
         end_date: ed,
       }),
@@ -368,19 +375,19 @@ function renderLvTabContent(preserveScenario = false) {
   const feedersHtml = d.has_lv_topology && d.feeders.length ? `
     <div class="grid grid-cols-2 gap-2">
       ${d.feeders.map(f => {
-        const fw = lvTabState.feederWires[f.feeder] || f.wire_type || d.wire_type;
-        const wSrc = f.wire_source || 'Mặc định';
-        const srcCol = f.wire_tier === 1 ? 'bg-blue-100 text-blue-800 border-blue-200'
-          : f.wire_tier === 2 ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-          : f.wire_tier === 3 ? 'bg-amber-100 text-amber-800 border-amber-200'
+    const fw = lvTabState.feederWires[f.feeder] || f.wire_type || d.wire_type;
+    const wSrc = f.wire_source || 'Mặc định';
+    const srcCol = f.wire_tier === 1 ? 'bg-blue-100 text-blue-800 border-blue-200'
+      : f.wire_tier === 2 ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+        : f.wire_tier === 3 ? 'bg-amber-100 text-amber-800 border-amber-200'
           : 'bg-orange-100 text-orange-800 border-orange-200';
-        return `
+    return `
         <div class="border border-slate-200 rounded-xl p-2.5 bg-slate-50">
           <div class="flex items-center justify-between gap-1">
             <span class="font-bold text-[#164397] text-xs">${_lvEsc(f.feeder_label || ('Lộ ' + f.feeder))}</span>
             <div class="flex items-center gap-1">
               ${f.feeder !== 'TBA_TU' ? `<select onchange="setLvFeederWire('${_lvEsc(f.feeder)}', this.value)" class="px-1 py-0.5 rounded border border-slate-300 bg-white text-[10px] font-semibold" title="Chọn dây trục cho lộ này">
-                ${['ABC95_95','ABC95_70','ABC95_50','ABC120','ABC95','ABC70','ABC50','AV-120','AV-95','AV-70','AV-50'].map(w => `<option value="${w}" ${fw === w ? 'selected' : ''}>${w}</option>`).join('')}
+                ${['ABC95_95', 'ABC95_70', 'ABC95_50', 'ABC120', 'ABC95', 'ABC70', 'ABC50', 'AV-120', 'AV-95', 'AV-70', 'AV-50'].map(w => `<option value="${w}" ${fw === w ? 'selected' : ''}>${w}</option>`).join('')}
               </select>` : ''}
               <span class="text-[10px] text-slate-500">${f.pole_count} cột</span>
             </div>
@@ -393,7 +400,7 @@ function renderLvTabContent(preserveScenario = false) {
             ${f.feeder !== 'TBA_TU' ? `<span class="px-1.5 py-0.5 rounded border text-[9px] font-semibold ${srcCol}">${_lvEsc(wSrc)}</span>` : ''}
           </div>
         </div>`;
-      }).join('')}
+  }).join('')}
     </div>` : '<div class="p-4 text-center text-slate-500 text-xs bg-amber-50 border border-amber-200 rounded-xl">Bấm <b>🔄 Kéo Topo TTHT + Đo đếm KH Doxa2</b> để lấy cấu trúc từng lộ và sản lượng thực tế từng khách hàng.</div>';
 
   const ms = d.multi_station_plan;
@@ -446,9 +453,9 @@ function renderLvTabContent(preserveScenario = false) {
           </thead>
           <tbody class="divide-y divide-slate-100">
             ${combos.map((cb, idx) => {
-              const isAct = lvTabState.activeScenario?.type === 'combo' && lvTabState.activeScenario?.index === idx;
-              const isRecRow = d.recommended_scenario?.type === 'combo' && d.recommended_scenario?.index === idx;
-              return `
+    const isAct = lvTabState.activeScenario?.type === 'combo' && lvTabState.activeScenario?.index === idx;
+    const isRecRow = d.recommended_scenario?.type === 'combo' && d.recommended_scenario?.index === idx;
+    return `
               <tr id="lvComboRow_${idx}" onclick="selectLvScenario('combo', ${idx})" class="cursor-pointer hover:bg-indigo-50/40 ${isAct ? 'bg-indigo-50 ring-2 ring-inset ring-indigo-500' : ''}">
                 <td class="p-2"><b>Cột ${_lvEsc(cb.cut_1.so_cot)}</b> (Lộ ${_lvEsc(cb.cut_1.feeder)}) ${isRecRow ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold">⭐ Khuyến nghị</span>' : ''}<div class="text-[10px] text-slate-500">→ ${_lvEsc(cb.cut_1.target_name)} (${cb.cut_1.transfer_kva} kVA)</div></td>
                 <td class="p-2"><b>Cột ${_lvEsc(cb.cut_2.so_cot)}</b> (Lộ ${_lvEsc(cb.cut_2.feeder)})<div class="text-[10px] text-slate-500">→ ${_lvEsc(cb.cut_2.target_name)} (${cb.cut_2.transfer_kva} kVA)</div></td>
@@ -456,7 +463,7 @@ function renderLvTabContent(preserveScenario = false) {
                 <td class="p-2 text-center num"><span class="text-rose-600">${cb.a_before_pct}%</span> → <b class="text-emerald-700">${cb.a_after_pct}%</b></td>
                 <td class="p-2 text-right num font-bold ${cb.loss_saved_kw >= 0 ? 'text-emerald-700' : 'text-amber-700'}">${cb.loss_saved_kw >= 0 ? `Giảm ${cb.loss_saved_kw} kW` : `+${Math.abs(cb.loss_saved_kw)} kW`}<div class="text-[10px] font-semibold">${cb.loss_saved_kwh_year.toLocaleString('vi-VN')} kWh/năm</div></td>
               </tr>`;
-            }).join('')}
+  }).join('')}
           </tbody>
         </table>
       </div>
@@ -484,9 +491,9 @@ function renderLvTabContent(preserveScenario = false) {
           </thead>
           <tbody class="divide-y divide-slate-100">
             ${cuts.map((c, idx) => {
-              const dsLabel = (c.downstream_poles || []).slice(0, 4).join(' → ') + ((c.downstream_poles || []).length > 4 ? ` ... (+${c.downstream_poles.length - 4} cột)` : '');
-              const activeRow = (lvTabState.activeScenario?.type === 'single' && idx === lvTabState.activeScenario?.index) ? 'bg-amber-50/70 ring-1 ring-inset ring-amber-300' : '';
-              return `<tr id="lvCutRow_${idx}" onclick="selectLvCutOption(${idx})" class="hover:bg-emerald-50/40 cursor-pointer ${activeRow}">
+    const dsLabel = (c.downstream_poles || []).slice(0, 4).join(' → ') + ((c.downstream_poles || []).length > 4 ? ` ... (+${c.downstream_poles.length - 4} cột)` : '');
+    const activeRow = (lvTabState.activeScenario?.type === 'single' && idx === lvTabState.activeScenario?.index) ? 'bg-amber-50/70 ring-1 ring-inset ring-amber-300' : '';
+    return `<tr id="lvCutRow_${idx}" onclick="selectLvCutOption(${idx})" class="hover:bg-emerald-50/40 cursor-pointer ${activeRow}">
                 <td class="p-2.5">
                   <div class="font-bold text-[#164397]">✂️ Cột ${_lvEsc(c.so_cot)} <span class="text-[11px] font-semibold text-slate-600">(Lộ ${_lvEsc(c.feeder)})</span>${c.is_shared_pole_cut ? ` <span class="px-1.5 py-0.5 rounded bg-purple-100 border border-purple-300 text-purple-800 text-[9px] font-bold">🔀 Cắt trọn cụm (${_lvEsc((c.shared_cut_feeders || []).join('+'))})</span>` : ''}</div>
                   <div class="text-[10px] text-slate-500">Chuyển ${c.downstream_count} cột: ${_lvEsc(dsLabel)}</div>
@@ -509,7 +516,7 @@ function renderLvTabContent(preserveScenario = false) {
                   <button type="button" onclick="copyLvTabZalo('${_lvEsc(c.so_cot)}', '${_lvEsc(c.feeder)}', '${_lvEsc(c.target_name)}', ${c.transfer_kva}, ${c.a_after_pct}, ${c.b_after_pct}, ${c.loss_saved_kw})" class="px-2 py-1 rounded bg-[#0068FF] text-white text-[10px] font-semibold cursor-pointer" data-tip="Chép nhanh phiếu thao tác cắt chuyển nhánh này để gửi Zalo cho nhóm công tác hiện trường.">💬 Zalo</button>
                 </td>
               </tr>`;
-            }).join('')}
+  }).join('')}
           </tbody>
         </table>
       </div>
@@ -553,6 +560,7 @@ function renderLvTabContent(preserveScenario = false) {
         ${d.energy_closure && d.energy_closure.tba_kwh > 0 ? (d.energy_closure.cust_kwh > 0 ? `<div class="text-[11px] ${d.energy_closure.is_reliable ? 'text-emerald-700' : 'text-rose-700 font-bold'}">${d.energy_closure.is_reliable ? '✅' : '🚨'} Kiểm toán đo đếm Doxa2 (${d.energy_closure.days} ngày): A<sub>TBA</sub> = ${Number(d.energy_closure.tba_kwh).toLocaleString('vi-VN')} kWh • ∑A<sub>KH thực</sub> = ${Number(d.energy_closure.cust_kwh).toLocaleString('vi-VN')} kWh (Khép kín: <b>${d.energy_closure.closure_pct}%</b>${d.energy_closure.is_reliable ? '' : ` — CẢNH BÁO: Thiếu/lệch ${Math.abs(d.energy_closure.gap_kwh).toLocaleString('vi-VN')} kWh chưa định vị lên lưới!`})</div>` : `<div class="text-[11px] text-amber-700 font-semibold">⚠️ Trạm này chưa kéo sản lượng Doxa2 từng công tơ (0% thực đo) — ΔU đang mô phỏng theo phân bổ tải ước lượng; hãy bấm <b>🔄 Kéo Topo TTHT + Đo đếm KH Doxa2</b> để lấy số thực tế.</div>`) : ''}
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        ${d.has_lv_topology ? `<button type="button" onclick="if(typeof openLvRepairStudio==='function') openLvRepairStudio('${_lvEsc(st.ma_diem_do)}'); else openLvTopologyOverrideModal();" data-tip="Mở Repair Studio toàn màn hình (Map 60% ↔ SLD 40%, Soi ΔU đo xa, Auto-Spiderfy, Lưu/Rollback)." class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-sm">🎯 Repair Studio 0.4kV</button>` : ''}
         ${d.has_lv_topology ? `<button id="lvOpenWireEditorBtn" type="button" onclick="openLvWireEditorModal()" data-tip="Mở bảng chỉnh sửa tiết diện dây dẫn (ABC50/70/95, 2 mạch...) cho từng khoảng cột hoặc cả nhánh của trạm nguồn &amp; các trạm lân cận, rồi tính lại Power Flow ngay." class="px-3 py-2 rounded-lg bg-[#164397] hover:bg-blue-900 text-white text-xs font-bold cursor-pointer">🛠️ Chỉnh dây từng đoạn / nhánh</button>` : ''}
         <button id="lvTabSyncDoxaBtn" type="button" onclick="syncLvWithDoxa2Now()" data-tip="Kéo mới toàn bộ sơ đồ cột &amp; danh sách KH từ TTHT, đồng thời kéo sản lượng kWh từng công tơ KH + sụt áp đo xa ΔU từ Doxa2 trong 30 ngày cho trạm này và tối đa 3 trạm lân cận (≤1.000m)." class="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer">🔄 Kéo Topo TTHT + Đo đếm KH Doxa2</button>
       </div>
@@ -580,6 +588,7 @@ function renderLvTabContent(preserveScenario = false) {
               ${infoNotes.length ? `<details class="inline-block font-normal"><summary class="cursor-pointer text-[11px] text-slate-600 hover:text-slate-900 select-none">ℹ️ ${infoNotes.length} ghi chú tham khảo ▾</summary><ul class="mt-2 space-y-1 text-[11px] text-slate-700 list-none pl-1">${infoNotes.map(renderAnomLi).join('')}</ul></details>` : ''}
             </div>
             <div class="flex items-center gap-1.5">
+              ${d.has_lv_topology ? `<button type="button" onclick="if(typeof openLvRepairStudio==='function') openLvRepairStudio('${_lvEsc(st.ma_diem_do)}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer">🎯 Mở Repair Studio</button>` : ''}
               ${d.has_lv_topology ? `<button type="button" onclick="openLvWireEditorModal()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer">🔌 Chỉnh dây</button>` : ''}
               <button type="button" onclick="openLvTopologyOverrideModal()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer">🛠️ Sửa sơ đồ</button>
             </div>
@@ -594,6 +603,7 @@ function renderLvTabContent(preserveScenario = false) {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="text-xs font-extrabold">⚠️ Cần kiểm tra: ${_lvEsc(titleParts.join(' • '))}</div>
           <div class="flex items-center gap-1.5 flex-wrap">
+            ${d.has_lv_topology ? `<button type="button" onclick="if(typeof openLvRepairStudio==='function') openLvRepairStudio('${_lvEsc(st.ma_diem_do)}')" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold cursor-pointer shadow-sm">🎯 Mở Repair Studio</button>` : ''}
             ${d.has_lv_topology ? `<button type="button" onclick="openLvWireEditorModal()" class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer">🔌 Chỉnh dây</button>` : ''}
             <button type="button" onclick="openLvTopologyOverrideModal()" class="px-3 py-1 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">🛠️ Sửa sơ đồ</button>
           </div>
@@ -892,11 +902,11 @@ function renderLvTabContent(preserveScenario = false) {
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                       ${doms.map((dm, di) => {
-                        const isDomSel = lvTabState.activeDominoIdx === di;
-                        const domLoss = Number(dm.domino_loss_saved_kw || 0);
-                        const domVt12 = Number(dm.domino_vt12_kwh_year || 0);
-                        const domWarn = dm.is_feasible === false ? '<div class="mt-0.5"><span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[10px]">⚠️ Vượt ΔU/Tải</span></div>' : '';
-                        return `
+        const isDomSel = lvTabState.activeDominoIdx === di;
+        const domLoss = Number(dm.domino_loss_saved_kw || 0);
+        const domVt12 = Number(dm.domino_vt12_kwh_year || 0);
+        const domWarn = dm.is_feasible === false ? '<div class="mt-0.5"><span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[10px]">⚠️ Vượt ΔU/Tải</span></div>' : '';
+        return `
                         <tr onclick="selectLvDominoPlan(${di})" class="cursor-pointer hover:bg-indigo-50/70 ${isDomSel ? 'bg-indigo-50 ring-2 ring-inset ring-indigo-600' : ''}">
                           <td class="p-2 text-center font-bold">${di + 1}${domWarn}</td>
                           <td class="p-2">Cắt <b>${_lvEsc(dm.step1_cut_b)}</b> (${dm.step1_kva} kVA)<br><span class="text-[11px] text-purple-800">${_lvEsc(dm.relay_b_name)} (${_lvEsc(dm.step1_tie_b)}) ↔ ${_lvEsc(dm.target_c_name)} (${_lvEsc(dm.step1_tie_c)}, ${dm.step1_dist_m}m)</span></td>
@@ -907,31 +917,31 @@ function renderLvTabContent(preserveScenario = false) {
                           <td class="p-2 text-right num ${domLoss >= 0 && domVt12 >= 0 ? 'text-emerald-700' : 'text-rose-700'} font-semibold">${domLoss >= 0 ? 'Giảm' : 'Tăng'} ${Math.abs(domLoss).toFixed(3)} kW<br><span class="text-[10px]">${domVt12 >= 0 ? '+' : ''}${domVt12.toLocaleString('vi-VN')} kWh/năm</span></td>
                           <td class="p-2 text-center"><button type="button" class="px-2 py-1 rounded text-[11px] font-bold cursor-pointer ${isDomSel ? 'bg-indigo-700 text-white' : 'bg-indigo-100 text-indigo-900 hover:bg-indigo-200'}" data-tip="Thực hiện thao tác: 🗺️ Vẽ.">🗺️ Vẽ</button></td>
                         </tr>`;
-                      }).join('')}
+      }).join('')}
                     </tbody>
                   </table>
                 </div>
               </div>` : (fb.is_saturated && !fb.saturation_reason ? `<div class="text-slate-600 italic">Không tìm thấy phương án bắc cầu bậc 2 (B → C) khả dụng trong bán kính lân cận.</div>` : '')}
             ${(() => {
-              let secNo = doms.length ? 2 : 1;
-              const cuh = fb.conductor_upgrade_hint || null;
-              const whHtml = whs.length ? `
+          let secNo = doms.length ? 2 : 1;
+          const cuh = fb.conductor_upgrade_hint || null;
+          const whHtml = whs.length ? `
                 <div class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2.5 space-y-1.5">
                   <div class="font-bold text-amber-950">${secNo++}. Đề xuất nâng công suất MBA (${_lvEsc(st.ten_tba)}):</div>
                   ${whs.map(w => {
-                    const pSav = Number(w.peak_saved_kw || 0);
-                    const aSav = Number(w.annual_saved_kwh || 0);
-                    const moneyK = Math.round(Math.abs(aSav) * 2.1);
-                    const hasSim = w.after_pct != null;
-                    return `<div class="bg-white border border-amber-200 rounded-lg px-2.5 py-2 text-[11px] space-y-0.5">
+            const pSav = Number(w.peak_saved_kw || 0);
+            const aSav = Number(w.annual_saved_kwh || 0);
+            const moneyK = Math.round(Math.abs(aSav) * 2.1);
+            const hasSim = w.after_pct != null;
+            return `<div class="bg-white border border-amber-200 rounded-lg px-2.5 py-2 text-[11px] space-y-0.5">
                       <div><b>• Máy ${w.sdm} kVA (${w.phase_type || '3P'})</b> ${w.qty > 0 ? `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">Kho còn ${w.qty} máy</span>` : `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">Đề xuất chuẩn</span>`}</div>
                       ${hasSim ? `<div>— Mang tải MBA: <b>${w.before_pct}% → ${w.after_pct}%</b> • Tổn thất không tải ΔP<sub>0</sub>: <b>${w.fe_before_kw} → ${w.fe_after_kw} kW</b> • Tổn thất đồng ΔP<sub>Cu</sub>: <b>${w.cu_before_kw} → ${w.cu_after_kw} kW</b></div>
                       <div>— Hiệu quả tổn thất MBA: <b class="${pSav >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${pSav >= 0 ? 'Giảm' : 'Tăng'} ${Math.abs(pSav).toFixed(3)} kW giờ đỉnh</b> • Điện năng năm: <b class="${aSav >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${aSav >= 0 ? 'Tiết kiệm' : 'Tăng'} ${Math.abs(aSav).toLocaleString('vi-VN')} kWh/năm</b> (~${moneyK.toLocaleString('vi-VN')}k đ/năm)${w.capex_mil != null ? ` • CAPEX ước tính: <b>~${w.capex_mil} tr đ</b>${w.payback_years ? ` (hoàn vốn ~${w.payback_years} năm)` : ''}` : ''}</div>
                       <div class="text-slate-600 italic">— Lưu ý kỹ thuật: Nâng MBA giải quyết triệt để quá tải máy, nhưng <b>không làm giảm sụt áp đường dây hạ thế (${d.max_vdrop_before_pct ?? 0}%)</b>.</div>` : ''}
                     </div>`;
-                  }).join('')}
+          }).join('')}
                 </div>` : '';
-              const nshHtml = nsh ? `
+          const nshHtml = nsh ? `
                 <div class="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2.5 text-rose-950 space-y-1">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="font-bold">${secNo++}. Đề xuất cấy thêm TBA mới theo Tâm phụ tải (chống sụt áp đuôi sâu):</div>
@@ -947,7 +957,7 @@ function renderLvTabContent(preserveScenario = false) {
                     <div>— <b>Tổng cụm 2 trạm:</b> tổn thất lưới <b>${nsh.grid_loss_before_kw} → ${nsh.grid_loss_after_kw} kW</b> • Giờ đỉnh: <b class="${nsh.peak_saved_kw >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${nsh.peak_saved_kw >= 0 ? 'Giảm' : 'Tăng'} ${Math.abs(nsh.peak_saved_kw).toFixed(3)} kW</b> • Điện năng năm (đã trừ ΔP<sub>0</sub> máy mới): <b class="${nsh.annual_saved_kwh >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${nsh.annual_saved_kwh >= 0 ? 'Tiết kiệm' : 'Tăng'} ${Math.abs(nsh.annual_saved_kwh).toLocaleString('vi-VN')} kWh/năm</b>${nsh.capex_mil != null ? ` • CAPEX ước tính: <b>~${nsh.capex_mil} tr đ</b>${nsh.payback_years ? ` (hoàn vốn ~${nsh.payback_years} năm)` : ''}` : ''}</div>` : ''}
                   </div>
                 </div>` : '';
-              const cuhHtml = cuh ? `
+          const cuhHtml = cuh ? `
                 <div class="rounded-lg bg-sky-50 border border-sky-200 px-3 py-2.5 text-sky-950 space-y-1">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="font-bold">${secNo++}. Đề xuất nâng tiết diện dây nút cổ chai (Lộ ${_lvEsc((cuh.feeders && cuh.feeders.length ? cuh.feeders.join(', ') : cuh.feeder))}):</div>
@@ -960,7 +970,7 @@ function renderLvTabContent(preserveScenario = false) {
                     ${(cuh.top_spans || []).length ? `<div class="text-slate-600">— <b>Khoảng ưu tiên thi công trước:</b> ${_lvEsc((cuh.top_spans || []).join(' | '))}</div>` : ''}
                   </div>
                 </div>` : '';
-              const algoHtml = `
+          const algoHtml = `
                 <details class="rounded-lg border border-slate-200 bg-slate-50/70">
                   <summary class="px-3 py-2 text-[11px] font-bold text-slate-700 cursor-pointer select-none hover:bg-slate-100">📐 Cơ sở Thuật toán Domino &amp; Tiêu chuẩn Khoa học áp dụng</summary>
                   <div class="px-3 pb-2.5 pt-1 text-[11px] text-slate-600 space-y-1 border-t border-slate-200">
@@ -970,8 +980,8 @@ function renderLvTabContent(preserveScenario = false) {
                     <div><b>• Nâng tiết diện dây đa lộ:</b> Quét toàn bộ các lộ có cột <code>ΔU &gt; 5%</code> để nâng lên <code>ABC95</code>; nếu vẫn còn cột <code>&gt; 5%</code>, tự động thử nâng trục chính tải nặng lên <b>2 mạch <code>ABC95_95</code></b>.</div>
                   </div>
                 </details>`;
-              return whHtml + nshHtml + cuhHtml + algoHtml;
-            })()}
+          return whHtml + nshHtml + cuhHtml + algoHtml;
+        })()}
           </div>
         </div>`;
     })()}
@@ -1136,70 +1146,70 @@ function setLvScenarioFilter(tier, cutFilter) {
 }
 
 function _renderLvRankedScenarios() {
-function _buildLvScientificVerdictHtml(s, d) {
-  const t = Number(s.priority_tier || 4);
-  const tgt = Number(d.target_load_pct || 80);
-  const lpKw = Number(s.loss_saved_kw || 0);
-  const lpKwh = Number(s.loss_saved_kwh_year || 0);
-  const aBef = Number(s.a_before_pct || 0);
-  const aAft = Number(s.a_after_pct || 0);
-  const srcName = _lvEsc(d.station?.ten_tba || 'Trạm nguồn');
-  const sb = s.station_breakdown || [];
-  const srcSb = sb.find(r => r.role === 'source');
-  const tgtSbs = sb.filter(r => r.role === 'target');
-  const vdA_bef = srcSb ? Number(srcSb.vdrop_before_pct || 0) : Number(d.max_vdrop_before_pct || 0);
-  const vdA_aft = Number(s.vdrop_a_after_pct ?? srcSb?.vdrop_after_pct ?? vdA_bef);
-  const iAvg = Number(s.max_line_loading_pct || 0);
-  const iWorst = Number(s.max_line_worst_phase_pct || iAvg);
-  const moneyK = Math.round(Math.abs(lpKwh) * 2.1);
+  function _buildLvScientificVerdictHtml(s, d) {
+    const t = Number(s.priority_tier || 4);
+    const tgt = Number(d.target_load_pct || 80);
+    const lpKw = Number(s.loss_saved_kw || 0);
+    const lpKwh = Number(s.loss_saved_kwh_year || 0);
+    const aBef = Number(s.a_before_pct || 0);
+    const aAft = Number(s.a_after_pct || 0);
+    const srcName = _lvEsc(d.station?.ten_tba || 'Trạm nguồn');
+    const sb = s.station_breakdown || [];
+    const srcSb = sb.find(r => r.role === 'source');
+    const tgtSbs = sb.filter(r => r.role === 'target');
+    const vdA_bef = srcSb ? Number(srcSb.vdrop_before_pct || 0) : Number(d.max_vdrop_before_pct || 0);
+    const vdA_aft = Number(s.vdrop_a_after_pct ?? srcSb?.vdrop_after_pct ?? vdA_bef);
+    const iAvg = Number(s.max_line_loading_pct || 0);
+    const iWorst = Number(s.max_line_worst_phase_pct || iAvg);
+    const moneyK = Math.round(Math.abs(lpKwh) * 2.1);
 
-  let badge = '';
-  if (t === 1) badge = `<div class="font-bold text-emerald-700">✅ KHUYẾN NGHỊ ĐÓNG CỐ ĐỊNH — Hạ ${srcName} về ${aAft}%</div>`;
-  else if (t === 2) badge = `<div class="font-bold text-amber-700">⚡ CHỈ ĐÓNG GIỜ CAO ĐIỂM — Hạ ${srcName} về ${aAft}%</div>`;
-  else if (t === 3) badge = `<div class="font-bold text-sky-800">⚠️ ${_lvEsc(s.verdict || `Giải pháp bổ sung — Hạ ${srcName} về ${aAft}%`)}</div>`;
-  else badge = `<div class="font-bold text-rose-700">⛔ KHÔNG KHUYẾN NGHỊ — ${_lvEsc(s.verdict || '')}</div>`;
+    let badge = '';
+    if (t === 1) badge = `<div class="font-bold text-emerald-700">✅ KHUYẾN NGHỊ ĐÓNG CỐ ĐỊNH — Hạ ${srcName} về ${aAft}%</div>`;
+    else if (t === 2) badge = `<div class="font-bold text-amber-700">⚡ CHỈ ĐÓNG GIỜ CAO ĐIỂM — Hạ ${srcName} về ${aAft}%</div>`;
+    else if (t === 3) badge = `<div class="font-bold text-sky-800">⚠️ ${_lvEsc(s.verdict || `Giải pháp bổ sung — Hạ ${srcName} về ${aAft}%`)}</div>`;
+    else badge = `<div class="font-bold text-rose-700">⛔ KHÔNG KHUYẾN NGHỊ — ${_lvEsc(s.verdict || '')}</div>`;
 
-  const cutsDetail = (s.cuts || []).map(c => {
-    const iTie = ((Number(c.transfer_kva || 0) * 1000) / (Math.sqrt(3) * 400)).toFixed(1);
-    const shNote = c.is_shared_pole_cut ? ` <span class="text-purple-800 font-semibold">[Cắt trọn cụm ${(c.shared_cut_feeders || []).join('+')}]</span>` : '';
-    return `Mở lèo <b>${_lvEsc(c.so_cot)}</b> (Lộ ${_lvEsc(c.feeder)}${shNote}, ${c.transfer_kva} kVA / ${c.transfer_cust} KH) → đóng sang <b>${_lvEsc(c.target_name)}</b> tại <b>${_lvEsc(c.tie_pole_a)}↔${_lvEsc(c.tie_pole_b || c.target_name)}</b> (${c.distance_m}m, I<sub>cầu</sub>=${iTie}A)`;
-  }).join('; ');
+    const cutsDetail = (s.cuts || []).map(c => {
+      const iTie = ((Number(c.transfer_kva || 0) * 1000) / (Math.sqrt(3) * 400)).toFixed(1);
+      const shNote = c.is_shared_pole_cut ? ` <span class="text-purple-800 font-semibold">[Cắt trọn cụm ${(c.shared_cut_feeders || []).join('+')}]</span>` : '';
+      return `Mở lèo <b>${_lvEsc(c.so_cot)}</b> (Lộ ${_lvEsc(c.feeder)}${shNote}, ${c.transfer_kva} kVA / ${c.transfer_cust} KH) → đóng sang <b>${_lvEsc(c.target_name)}</b> tại <b>${_lvEsc(c.tie_pole_a)}↔${_lvEsc(c.tie_pole_b || c.target_name)}</b> (${c.distance_m}m, I<sub>cầu</sub>=${iTie}A)`;
+    }).join('; ');
 
-  const srcLossTxt = srcSb
-    ? `, ΔP lưới ${Number(srcSb.grid_loss_before_kw || 0).toFixed(2)}→${Number(srcSb.grid_loss_after_kw || 0).toFixed(2)} kW, Cu MBA ${Number(srcSb.mba_cu_before_kw || 0).toFixed(2)}→${Number(srcSb.mba_cu_after_kw || 0).toFixed(2)} kW`
-    : '';
-  const srcTxt = `<b>${srcName}</b>: tải <b>${aBef}% → ${aAft}%</b> (${aAft <= tgt ? `đạt ≤ ${tgt}%` : `còn vượt ${tgt}% thêm ${(aAft - tgt).toFixed(1)}%`}), ΔU <b>${vdA_bef.toFixed(2)}% → ${vdA_aft.toFixed(2)}%</b>${srcLossTxt}`;
+    const srcLossTxt = srcSb
+      ? `, ΔP lưới ${Number(srcSb.grid_loss_before_kw || 0).toFixed(2)}→${Number(srcSb.grid_loss_after_kw || 0).toFixed(2)} kW, Cu MBA ${Number(srcSb.mba_cu_before_kw || 0).toFixed(2)}→${Number(srcSb.mba_cu_after_kw || 0).toFixed(2)} kW`
+      : '';
+    const srcTxt = `<b>${srcName}</b>: tải <b>${aBef}% → ${aAft}%</b> (${aAft <= tgt ? `đạt ≤ ${tgt}%` : `còn vượt ${tgt}% thêm ${(aAft - tgt).toFixed(1)}%`}), ΔU <b>${vdA_bef.toFixed(2)}% → ${vdA_aft.toFixed(2)}%</b>${srcLossTxt}`;
 
-  const tgtTxt = tgtSbs.length
-    ? tgtSbs.map(r => {
+    const tgtTxt = tgtSbs.length
+      ? tgtSbs.map(r => {
         const vdB_aft = Number(r.vdrop_after_pct || 0);
         const vdB_cls = vdB_aft > 10.0 ? 'text-rose-700 font-bold' : '';
         return `<b>${_lvEsc(r.ten_tba)}</b>: tải <b>${r.before_pct}% → ${r.after_pct}%</b>, ΔU ${Number(r.vdrop_before_pct || 0).toFixed(2)}% → <span class="${vdB_cls}">${vdB_aft.toFixed(2)}%${vdB_aft > 10.0 ? ' (&gt;10%)' : ''}</span>, lưới ${Number(r.grid_loss_before_kw || 0).toFixed(2)}→${Number(r.grid_loss_after_kw || 0).toFixed(2)} kW, Cu MBA ${Number(r.mba_cu_before_kw || 0).toFixed(2)}→${Number(r.mba_cu_after_kw || 0).toFixed(2)} kW`;
       }).join('; ')
-    : `Trạm nhận lên <b>${Number(s.max_b_after_pct || 0)}%</b>`;
+      : `Trạm nhận lên <b>${Number(s.max_b_after_pct || 0)}%</b>`;
 
-  const imbCut = (s.cuts || []).find(c => (c.b_imbalance_pct || 0) > 20 && c.b_lightest_phase);
-  const thermalTxt = `Nhiệt dây: TB 3 pha <b>${iAvg.toFixed(1)}%</b>, pha nặng nhất <b class="${iWorst > 100 ? 'text-rose-700' : ''}">${iWorst.toFixed(1)}% I<sub>đm</sub></b>${iWorst > 100 ? ' (quá tải pha — cần nâng dây/cân pha)' : ''}${imbCut ? ` • Cân pha: đấu vào <b>Pha ${_lvEsc(imbCut.b_lightest_phase)}</b> của ${_lvEsc(imbCut.target_name)}` : ''}`;
+    const imbCut = (s.cuts || []).find(c => (c.b_imbalance_pct || 0) > 20 && c.b_lightest_phase);
+    const thermalTxt = `Nhiệt dây: TB 3 pha <b>${iAvg.toFixed(1)}%</b>, pha nặng nhất <b class="${iWorst > 100 ? 'text-rose-700' : ''}">${iWorst.toFixed(1)}% I<sub>đm</sub></b>${iWorst > 100 ? ' (quá tải pha — cần nâng dây/cân pha)' : ''}${imbCut ? ` • Cân pha: đấu vào <b>Pha ${_lvEsc(imbCut.b_lightest_phase)}</b> của ${_lvEsc(imbCut.target_name)}` : ''}`;
 
-  let lossReason = '';
-  if (lpKw >= 0 && lpKwh >= 0) {
-    lossReason = `Tối ưu kép: giảm <b>${lpKw} kW</b> giờ đỉnh &amp; tiết kiệm <b>${lpKwh} kWh/năm</b> (~${moneyK.toLocaleString('vi-VN')}k đ/năm).`;
-  } else if (lpKw < 0 && lpKwh >= 0) {
-    lossReason = `Công suất tổn thất giờ đỉnh (ΔP) tăng <b>+${Math.abs(lpKw)} kW</b> do kéo dài nhánh sang ${tgtSbs.map(r => _lvEsc(r.ten_tba)).join('/') || 'trạm nhận'}, nhưng nhờ <b>lệch giờ cao điểm</b> giữa 2 trạm nên tổng tổn thất điện năng cả năm vẫn tiết kiệm <b>${lpKwh} kWh/năm</b> (~${moneyK.toLocaleString('vi-VN')}k đ/năm).`;
-  } else if (lpKw >= 0 && lpKwh < 0) {
-    lossReason = `Giảm <b>${lpKw} kW</b> tổn thất giờ đỉnh nhưng đóng cố định cả năm làm tăng tổn thất điện năng thêm <b>+${Math.abs(lpKwh)} kWh/năm</b> — chỉ nên đóng giờ cao điểm.`;
-  } else {
-    lossReason = `Bất lợi tổn thất: tăng <b>+${Math.abs(lpKw)} kW</b> tổn thất giờ đỉnh và tăng tổn thất điện năng <b>+${Math.abs(lpKwh)} kWh/năm</b> (~${moneyK.toLocaleString('vi-VN')}k đ/năm) do đẩy tải sâu vào nhánh xa của ${tgtSbs.map(r => _lvEsc(r.ten_tba)).join('/') || 'trạm nhận'}.`;
-  }
+    let lossReason = '';
+    if (lpKw >= 0 && lpKwh >= 0) {
+      lossReason = `Tối ưu kép: giảm <b>${lpKw} kW</b> giờ đỉnh &amp; tiết kiệm <b>${lpKwh} kWh/năm</b> (~${moneyK.toLocaleString('vi-VN')}k đ/năm).`;
+    } else if (lpKw < 0 && lpKwh >= 0) {
+      lossReason = `Công suất tổn thất giờ đỉnh (ΔP) tăng <b>+${Math.abs(lpKw)} kW</b> do kéo dài nhánh sang ${tgtSbs.map(r => _lvEsc(r.ten_tba)).join('/') || 'trạm nhận'}, nhưng nhờ <b>lệch giờ cao điểm</b> giữa 2 trạm nên tổng tổn thất điện năng cả năm vẫn tiết kiệm <b>${lpKwh} kWh/năm</b> (~${moneyK.toLocaleString('vi-VN')}k đ/năm).`;
+    } else if (lpKw >= 0 && lpKwh < 0) {
+      lossReason = `Giảm <b>${lpKw} kW</b> tổn thất giờ đỉnh nhưng đóng cố định cả năm làm tăng tổn thất điện năng thêm <b>+${Math.abs(lpKwh)} kWh/năm</b> — chỉ nên đóng giờ cao điểm.`;
+    } else {
+      lossReason = `Bất lợi tổn thất: tăng <b>+${Math.abs(lpKw)} kW</b> tổn thất giờ đỉnh và tăng tổn thất điện năng <b>+${Math.abs(lpKwh)} kWh/năm</b> (~${moneyK.toLocaleString('vi-VN')}k đ/năm) do đẩy tải sâu vào nhánh xa của ${tgtSbs.map(r => _lvEsc(r.ten_tba)).join('/') || 'trạm nhận'}.`;
+    }
 
-  return `${badge}<div class="text-[10.5px] leading-snug text-slate-600 mt-1 space-y-0.5">
+    return `${badge}<div class="text-[10.5px] leading-snug text-slate-600 mt-1 space-y-0.5">
     <div><b>1) Thao tác:</b> ${cutsDetail}</div>
     <div><b>2) ${srcName}:</b> ${srcTxt}</div>
     <div><b>3) Nhận tải:</b> ${tgtTxt}</div>
     <div><b>4) ${thermalTxt}</b></div>
     <div><b>5) Tổn thất &amp; KT:</b> ${lossReason}</div>
   </div>`;
-}
+  }
 
   const host = document.getElementById('lvRankedScenariosSection');
   const d = lvTabState.data;
@@ -1243,19 +1253,19 @@ function _buildLvScientificVerdictHtml(s, d) {
         <div class="font-bold">🏆 Toàn bộ Phương án San tải Đã tính toán &amp; Xếp hạng (${allSc.length} phương án: 1 → ${Math.max(...allSc.map(s => s.cut_count))} điểm cắt)</div>
         <div class="flex flex-wrap items-center gap-1.5">
           ${[
-            ['ALL', `Tất cả (${allSc.length})`, 'Hiển thị toàn bộ các phương án đã tính toán từ Hạng 1 đến Hạng 4.'],
-            ['1', `Hạng 1 (${countsByTier[1]})`, 'Tối ưu toàn diện: Đóng lèo sẵn ≤65m, đạt tải/áp và tiết kiệm tổn thất điện năng năm.'],
-            ['2', `Hạng 2 (${countsByTier[2]})`, 'Đạt tải/áp (≤65m) nhưng tăng tổn thất điện năng năm — chỉ nên đóng giờ cao điểm.'],
-            ['3', `Hạng 3 (${countsByTier[3]})`, 'Cải thiện một phần tải hoặc cần kéo mới cầu nối >65m / xử lý thêm sụt áp.'],
-            ['4', `Hạng 4 (${countsByTier[4]})`, 'Bất lợi kỹ thuật/kinh tế (trạm chưa quá tải mà tăng tổn thất, hoặc quá tải trạm nhận/dây).'],
-          ].map(([val, lbl, tip]) => `<button type="button" onclick="setLvScenarioFilter('${val}', null)" data-tip="${tip}" class="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${tFlt === val ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-200 hover:bg-slate-600'}">${lbl}</button>`).join('')}
+      ['ALL', `Tất cả (${allSc.length})`, 'Hiển thị toàn bộ các phương án đã tính toán từ Hạng 1 đến Hạng 4.'],
+      ['1', `Hạng 1 (${countsByTier[1]})`, 'Tối ưu toàn diện: Đóng lèo sẵn ≤65m, đạt tải/áp và tiết kiệm tổn thất điện năng năm.'],
+      ['2', `Hạng 2 (${countsByTier[2]})`, 'Đạt tải/áp (≤65m) nhưng tăng tổn thất điện năng năm — chỉ nên đóng giờ cao điểm.'],
+      ['3', `Hạng 3 (${countsByTier[3]})`, 'Cải thiện một phần tải hoặc cần kéo mới cầu nối >65m / xử lý thêm sụt áp.'],
+      ['4', `Hạng 4 (${countsByTier[4]})`, 'Bất lợi kỹ thuật/kinh tế (trạm chưa quá tải mà tăng tổn thất, hoặc quá tải trạm nhận/dây).'],
+    ].map(([val, lbl, tip]) => `<button type="button" onclick="setLvScenarioFilter('${val}', null)" data-tip="${tip}" class="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${tFlt === val ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-200 hover:bg-slate-600'}">${lbl}</button>`).join('')}
           <span class="text-slate-400 mx-1">|</span>
           ${[
-            ['ALL', 'Mọi số điểm'],
-            ['1', '1 điểm'],
-            ['2', '2 điểm'],
-            ['3+', '3+ điểm'],
-          ].map(([val, lbl]) => `<button type="button" onclick="setLvScenarioFilter(null, '${val}')" data-tip="Lọc theo số điểm cắt mở lèo thực hiện đồng thời." class="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${cFlt === val ? 'bg-sky-400 text-slate-900' : 'bg-slate-700 text-slate-200 hover:bg-slate-600'}">${lbl}</button>`).join('')}
+      ['ALL', 'Mọi số điểm'],
+      ['1', '1 điểm'],
+      ['2', '2 điểm'],
+      ['3+', '3+ điểm'],
+    ].map(([val, lbl]) => `<button type="button" onclick="setLvScenarioFilter(null, '${val}')" data-tip="Lọc theo số điểm cắt mở lèo thực hiện đồng thời." class="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${cFlt === val ? 'bg-sky-400 text-slate-900' : 'bg-slate-700 text-slate-200 hover:bg-slate-600'}">${lbl}</button>`).join('')}
           <span class="text-slate-400 mx-1">|</span>
           <button type="button" onclick="lvTabState.scenarioRepOnly = !lvTabState.scenarioRepOnly; _renderLvRankedScenarios();" data-tip="Chỉ giữ lại 1 phương án đại diện tốt nhất cho mỗi hướng/nhánh cắt để bảng gọn gàng, không trùng lặp các cột kế tiếp nhau." class="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${lvTabState.scenarioRepOnly ? 'bg-emerald-400 text-slate-900' : 'bg-slate-700 text-slate-200 hover:bg-slate-600'}">⭐ Gọn theo nhánh</button>
           <input type="text" value="${_lvEsc(lvTabState.scenarioSearch || '')}" oninput="lvTabState.scenarioSearch = this.value; _renderLvRankedScenarios();" placeholder="🔍 Lọc cột / trạm nhận..." class="px-2 py-0.5 rounded bg-slate-900 border border-slate-600 text-white placeholder-slate-400 text-[11px] w-36 focus:outline-none focus:border-amber-400" />
@@ -1279,28 +1289,28 @@ function _buildLvScientificVerdictHtml(s, d) {
           </thead>
           <tbody class="divide-y divide-slate-100">
             ${filtered.map(s => {
-              const isSel = s._origIdx === activeIdx;
-              const expW = s.explanation || {};
-              const hasSharedCut = (s.cuts || []).some(c => c.is_shared_pole_cut);
-              const sharedFdsLbl = [...new Set((s.cuts || []).flatMap(c => c.shared_cut_feeders || []))].join('+');
-              const warnBadges = [
-                hasSharedCut ? `<span class="px-1.5 py-0.5 rounded bg-fuchsia-100 text-fuchsia-900 font-semibold text-[10px]">🔀 Trọn cụm (${_lvEsc(sharedFdsLbl)})</span>` : '',
-                expW.cross_xt ? '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold text-[10px]">Khác XT</span>' : '',
-                expW.b_vdrop_warn ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold text-[10px]">ΔU_B&gt;5%</span>' : '',
-                expW.has_3p_cust ? '<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold text-[10px]">3 pha</span>' : '',
-              ].filter(Boolean).join(' ');
-              const cutsSummary = (s.cuts || []).map(c => {
-                const dm = Number(c.distance_m || 0);
-                const cap = dm <= 35 ? 4 : (dm <= 100 ? Math.round(10 + (dm - 35) * 0.25) : Math.round(30 + (dm - 100) * 0.35));
-                const tieKind = dm <= 65 ? 'Đóng lèo' : 'Kéo mới';
-                return `<span class="inline-block mr-1.5"><b>${_lvEsc(c.so_cot)}</b>→${_lvEsc(c.target_name)} <span class="text-slate-500">(${dm}m · ${tieKind} ~${cap}tr)</span></span>`;
-              }).join('<br>') + (warnBadges ? `<div class="mt-0.5 flex flex-wrap gap-1">${warnBadges}</div>` : '');
-              const vdA = Number(s.vdrop_a_after_pct || 0);
-              const vdB = Number(s.max_vdrop_b_after_pct || 0);
-              const vdMax = Math.max(vdA, vdB);
-              const vdCls = vdMax <= 5 ? 'text-emerald-700' : (vdMax <= 10 ? 'text-amber-700' : 'text-rose-700');
-              const lpCls = s.loss_saved_kw >= 0 && s.loss_saved_kwh_year >= 0 ? 'text-emerald-700' : 'text-rose-700';
-              return `
+      const isSel = s._origIdx === activeIdx;
+      const expW = s.explanation || {};
+      const hasSharedCut = (s.cuts || []).some(c => c.is_shared_pole_cut);
+      const sharedFdsLbl = [...new Set((s.cuts || []).flatMap(c => c.shared_cut_feeders || []))].join('+');
+      const warnBadges = [
+        hasSharedCut ? `<span class="px-1.5 py-0.5 rounded bg-fuchsia-100 text-fuchsia-900 font-semibold text-[10px]">🔀 Trọn cụm (${_lvEsc(sharedFdsLbl)})</span>` : '',
+        expW.cross_xt ? '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold text-[10px]">Khác XT</span>' : '',
+        expW.b_vdrop_warn ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold text-[10px]">ΔU_B&gt;5%</span>' : '',
+        expW.has_3p_cust ? '<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold text-[10px]">3 pha</span>' : '',
+      ].filter(Boolean).join(' ');
+      const cutsSummary = (s.cuts || []).map(c => {
+        const dm = Number(c.distance_m || 0);
+        const cap = dm <= 35 ? 4 : (dm <= 100 ? Math.round(10 + (dm - 35) * 0.25) : Math.round(30 + (dm - 100) * 0.35));
+        const tieKind = dm <= 65 ? 'Đóng lèo' : 'Kéo mới';
+        return `<span class="inline-block mr-1.5"><b>${_lvEsc(c.so_cot)}</b>→${_lvEsc(c.target_name)} <span class="text-slate-500">(${dm}m · ${tieKind} ~${cap}tr)</span></span>`;
+      }).join('<br>') + (warnBadges ? `<div class="mt-0.5 flex flex-wrap gap-1">${warnBadges}</div>` : '');
+      const vdA = Number(s.vdrop_a_after_pct || 0);
+      const vdB = Number(s.max_vdrop_b_after_pct || 0);
+      const vdMax = Math.max(vdA, vdB);
+      const vdCls = vdMax <= 5 ? 'text-emerald-700' : (vdMax <= 10 ? 'text-amber-700' : 'text-rose-700');
+      const lpCls = s.loss_saved_kw >= 0 && s.loss_saved_kwh_year >= 0 ? 'text-emerald-700' : 'text-rose-700';
+      return `
                 <tr id="lvRankedRow_${s._origIdx}" data-sc-idx="${s._origIdx}" onclick="selectLvScenario('ranked', ${s._origIdx})" class="cursor-pointer hover:bg-sky-50/70 transition-colors ${isSel ? 'bg-sky-50 ring-2 ring-inset ring-[#164397]' : ''}">
                   <td class="p-2 text-center font-bold num">${s.rank}</td>
                   <td class="p-2 whitespace-nowrap">${tierBadge(s.priority_tier)}</td>
@@ -1313,7 +1323,7 @@ function _buildLvScientificVerdictHtml(s, d) {
                   <td class="p-2 text-right num whitespace-nowrap" title="ΔP giờ đỉnh: chênh lệch công suất tổn thất tức thời lúc phụ tải cực đại đồng thời (kW). Điện năng năm: tích phân tổn thất điện năng cả năm 8.760h theo biểu đồ phụ tải thực tế của từng trạm (kWh/năm)."><div class="font-bold ${s.loss_saved_kw >= 0 ? 'text-emerald-700' : 'text-rose-700'}">ΔP giờ đỉnh: ${s.loss_saved_kw >= 0 ? `Giảm ${s.loss_saved_kw}` : `Tăng +${Math.abs(s.loss_saved_kw)}`} kW</div><div class="text-[10.5px] font-semibold ${s.loss_saved_kwh_year >= 0 ? 'text-emerald-700' : 'text-rose-700'}">Điện năng năm: ${s.loss_saved_kwh_year >= 0 ? `Tiết kiệm ${s.loss_saved_kwh_year}` : `Tăng +${Math.abs(s.loss_saved_kwh_year)}`} kWh/năm</div></td>
                   <td class="p-2 text-[11px]">${_buildLvScientificVerdictHtml(s, d)}</td>
                 </tr>`;
-            }).join('')}
+    }).join('')}
           </tbody>
         </table>
       </div>
@@ -1351,6 +1361,7 @@ async function _loadLvScenarioDetail(idx) {
         branch_wire: lvTabState.branchWire,
         feeder_wires: lvTabState.feederWires,
         span_wires: Object.values(lvTabState.simSpanWires || {}),
+        extra_topo_overrides_by_station: typeof _lvGetStudioOverridesForTransfer === 'function' ? _lvGetStudioOverridesForTransfer() : {},
         scenario_index: idx,
         cuts: sc.cuts || [],
       }),
@@ -1382,6 +1393,7 @@ async function exportLvScenarioDocx() {
         branch_wire: lvTabState.branchWire,
         feeder_wires: lvTabState.feederWires,
         span_wires: Object.values(lvTabState.simSpanWires || {}),
+        extra_topo_overrides_by_station: typeof _lvGetStudioOverridesForTransfer === 'function' ? _lvGetStudioOverridesForTransfer() : {},
         scenario_index: lvTabState.activeScenario?.type === 'ranked' ? idx : null,
         cuts: sc?.cuts || [],
       }),
@@ -1538,11 +1550,11 @@ function _renderLvScenarioDetailPanel() {
         <div class="font-bold text-[#164397]">🔎 Diễn giải &amp; Kiểm kê Chi tiết: ${_lvEsc(sc.label)}</div>
         <div class="flex flex-wrap items-center gap-1.5">
           ${[
-            ['explain', '📋 Diễn giải Vật lý'],
-            ['spans_a', '🔌 Đoạn dây Trạm A (Trước→Sau)'],
-            ['spans_b', '🔌 Đoạn dây Trạm Nhận (Trước→Sau)'],
-            ['customers', '👥 Toàn bộ KH Chuyển'],
-          ].map(([tKey, tLbl]) => `<button type="button" onclick="setLvDetailSubTab('${tKey}')" class="px-2.5 py-1 rounded font-semibold cursor-pointer ${subTab === tKey ? 'bg-[#164397] text-white' : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'}" data-tip="Chuyển giữa các tab chi tiết của phương án đang chọn: Giải trình kỹ thuật, Phiếu thao tác hoặc Dự trù vật tư.">${tLbl}</button>`).join('')}
+      ['explain', '📋 Diễn giải Vật lý'],
+      ['spans_a', '🔌 Đoạn dây Trạm A (Trước→Sau)'],
+      ['spans_b', '🔌 Đoạn dây Trạm Nhận (Trước→Sau)'],
+      ['customers', '👥 Toàn bộ KH Chuyển'],
+    ].map(([tKey, tLbl]) => `<button type="button" onclick="setLvDetailSubTab('${tKey}')" class="px-2.5 py-1 rounded font-semibold cursor-pointer ${subTab === tKey ? 'bg-[#164397] text-white' : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'}" data-tip="Chuyển giữa các tab chi tiết của phương án đang chọn: Giải trình kỹ thuật, Phiếu thao tác hoặc Dự trù vật tư.">${tLbl}</button>`).join('')}
           <button type="button" onclick="saveLvScenarioPlan()" class="px-2.5 py-1 rounded bg-[#164397] hover:bg-blue-900 text-white font-bold cursor-pointer" data-tip="Lưu phương án san tải này vào kho theo dõi thực thi (tự động trừ phần headroom đã cam kết).">💾 Chốt phương án</button>
           <button type="button" onclick="exportLvScenarioDocx()" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer" data-tip="Xuất phiếu phương án kỹ thuật &amp; thao tác của kịch bản đang chọn ra file Word (.doc).">📥 Xuất Word (.docx) Chi tiết</button>
         </div>
@@ -1600,10 +1612,10 @@ function _renderLvScientificReport() {
         </thead>
         <tbody class="divide-y divide-slate-100">
           ${realFeeders.map(f => {
-            const lPct = f.loading_pct ?? 0;
-            const lCls = lPct > 90 ? 'text-rose-600 font-bold' : (lPct > 75 ? 'text-amber-700 font-semibold' : 'text-emerald-700');
-            const vObs = f.vdrop_obs_pct != null ? `${f.vdrop_obs_pct}% <span class="text-[9px] text-slate-400">(${_lvEsc(f.vdrop_obs_pole || '')}, ${f.vdrop_obs_count || 0}m)</span>` : '<span class="text-slate-400">—</span>';
-            return `<tr>
+    const lPct = f.loading_pct ?? 0;
+    const lCls = lPct > 90 ? 'text-rose-600 font-bold' : (lPct > 75 ? 'text-amber-700 font-semibold' : 'text-emerald-700');
+    const vObs = f.vdrop_obs_pct != null ? `${f.vdrop_obs_pct}% <span class="text-[9px] text-slate-400">(${_lvEsc(f.vdrop_obs_pole || '')}, ${f.vdrop_obs_count || 0}m)</span>` : '<span class="text-slate-400">—</span>';
+    return `<tr>
               <td class="p-2 font-bold text-[#164397]">Lộ ${_lvEsc(f.feeder)}</td>
               <td class="p-2 text-right num">${f.length_km ?? '—'}</td>
               <td class="p-2 text-right num">${f.pole_count} / ${f.cust_count}</td>
@@ -1614,7 +1626,7 @@ function _renderLvScientificReport() {
               <td class="p-2 text-right num">${vObs}</td>
               <td class="p-2 text-right num font-bold">${f.loss_kw}</td>
             </tr>`;
-          }).join('')}
+  }).join('')}
         </tbody>
       </table>
     </div>` : '';
@@ -1711,11 +1723,11 @@ function _renderLvScientificReport() {
         </thead>
         <tbody class="divide-y divide-slate-100">
           ${sbRows.map(r => {
-            const isSrc = r.role === 'source';
-            const badge = isSrc
-              ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[9px] font-bold">San tải</span>'
-              : '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">Nhận tải</span>';
-            return `<tr>
+    const isSrc = r.role === 'source';
+    const badge = isSrc
+      ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[9px] font-bold">San tải</span>'
+      : '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">Nhận tải</span>';
+    return `<tr>
               <td class="p-1.5 font-semibold">${_lvEsc(r.ten_tba)} <span class="text-[10px] text-slate-500">(${_lvEsc(r.ma_diem_do)})</span> ${badge}</td>
               <td class="p-1.5 text-right num">${r.cosphi} / ${r.k_kcb ?? 1.0}</td>
               <td class="p-1.5 text-right num">${r.before_kva} → <b>${r.after_kva}</b> / ${r.sdm_kva}</td>
@@ -1724,7 +1736,7 @@ function _renderLvScientificReport() {
               <td class="p-1.5 text-right num">${r.grid_loss_before_kw} → <b>${r.grid_loss_after_kw}</b> kW${r.tie_loss_kw > 0 ? ` <span class="text-[9px] text-slate-500">(gồm cầu nối ${r.tie_loss_kw})</span>` : ''}</td>
               <td class="p-1.5 text-right num">${r.mba_cu_before_kw} → <b>${r.mba_cu_after_kw}</b> kW</td>
             </tr>`;
-          }).join('')}
+  }).join('')}
           <tr class="bg-emerald-50/80 font-bold">
             <td class="p-1.5" colspan="5">TỔNG TỔN THẤT CỤM (${sbRows.length} TBA: Lưới + Cầu nối + Đồng MBA) &amp; HIỆU QUẢ TTĐN năm</td>
             <td class="p-1.5 text-right num" colspan="2">${sc.total_loss_before_kw} → ${sc.total_loss_after_kw} kW (<span class="${sc.loss_saved_kw >= 0 ? 'text-emerald-700' : 'text-amber-700'}">${sc.loss_saved_kw >= 0 ? `Giảm ${sc.loss_saved_kw} kW` : `Tăng +${Math.abs(sc.loss_saved_kw)} kW`}</span> • ${Math.abs(sc.loss_saved_kwh_year || 0).toLocaleString('vi-VN')} kWh/năm ≈ ${Math.abs(savedVndYear).toLocaleString('vi-VN')} đ/năm)</td>
@@ -1757,28 +1769,28 @@ function _renderLvScientificReport() {
     <div class="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs space-y-1.5">
       <div class="font-bold text-[#164397]">5. Kết luận &amp; Kiến nghị Kỹ thuật – Vận hành</div>
       <div>${(() => {
-        const t = Number(sc.priority_tier || 4);
-        const cutsBrief = (sc.cuts || []).map(c => `<b>${_lvEsc(c.so_cot)}</b> → <b>${_lvEsc(c.target_name)}</b> (${_lvEsc(c.tie_pole_a)}↔${_lvEsc(c.tie_pole_b || c.target_name)}, ${c.distance_m}m)`).join('; ');
-        const lossTxt = sc.loss_saved_kw >= 0 ? `giảm <b>${sc.loss_saved_kw} kW</b> đỉnh` : `tăng <b>+${Math.abs(sc.loss_saved_kw)} kW</b> đỉnh`;
-        const vtKwh = sc.loss_saved_kwh_year;
-        const vtMoney = vtKwh !== undefined ? Math.round(Math.abs(vtKwh) * 2.1) : 0;
-        const vtTxt = vtKwh !== undefined
-          ? (vtKwh >= 0 ? `tiết kiệm <b>${vtKwh} kWh/năm</b> (~${vtMoney.toLocaleString('vi-VN')} nghìn đ/năm)` : `tăng thêm <b>+${Math.abs(vtKwh)} kWh/năm</b> (~${vtMoney.toLocaleString('vi-VN')} nghìn đ/năm)`)
-          : '';
-        const bTxt = tgtSbs.map(r => `${_lvEsc(r.ten_tba)} (${r.before_pct}% → <b>${r.after_pct}%</b>)`).join(', ');
-        const opStats = `Chuyển <b>${sc.transfer_kva} kVA</b> (${sc.transfer_cust} KH) qua ${cutsBrief}. Tải <b>${_lvEsc(st.ten_tba)}</b>: <b>${sc.a_before_pct}% → ${sc.a_after_pct}%</b>; Trạm nhận: ${bTxt}; Sụt áp: <b>${vdropAbef}% → ${vdropAaft}%</b>; Tổn thất cụm: ${lossTxt}${vtTxt ? `, ${vtTxt}` : ''}.`;
-        const phaseNote = imbCut ? ` Lưu ý đấu nối vào <b>Pha ${_lvEsc(imbCut.b_lightest_phase)}</b> của ${_lvEsc(imbCut.target_name)} để cân pha.` : '';
-        if (t === 1) {
-          return `✅ <b>KHUYẾN NGHỊ ĐÓNG CỐ ĐỊNH (Hạng 1):</b> ${opStats} Toàn bộ 5 tiêu chí tải, sụt áp, nhiệt dây và hiệu quả giảm tổn thất đều đạt chuẩn — đề xuất triển khai đóng lèo vận hành thường xuyên.${phaseNote}`;
-        }
-        if (t === 2) {
-          return `⚡ <b>CHỈ ĐÓNG GIỜ CAO ĐIỂM / CHỐNG QUÁ TẢI (Hạng 2):</b> ${opStats} Đạt mục tiêu giảm tải và áp, nhưng đóng cố định cả năm không có lợi về tổn thất điện năng — chỉ thao tác chuyển tải trong khung giờ cao điểm hoặc khi trạm nguồn vượt ngưỡng.${phaseNote}`;
-        }
-        if (t === 3) {
-          return `⚠️ <b>CẦN KÉO MỚI CẦU NỐI / XỬ LÝ BỔ SUNG (Hạng 3):</b> ${opStats} Phương án có hiệu quả kỹ thuật nhưng phải kéo mới khoảng <b>${estWireM} m</b> cáp ABC (${totalDistM} m tuyến > 65 m) hoặc trạm vẫn còn chạm ngưỡng — cần đối chiếu chi phí vật tư nhân công với lợi ích tiết kiệm điện trước khi duyệt.${phaseNote}`;
-        }
-        return `⛔ <b>KHÔNG KHUYẾN NGHỊ THỰC HIỆN (Hạng 4):</b> ${opStats} Phương án làm tăng tổn thất điện năng hoặc vi phạm giới hạn mang tải/sụt áp vận hành — không đưa vào kế hoạch thi công.`;
-      })()}</div>
+      const t = Number(sc.priority_tier || 4);
+      const cutsBrief = (sc.cuts || []).map(c => `<b>${_lvEsc(c.so_cot)}</b> → <b>${_lvEsc(c.target_name)}</b> (${_lvEsc(c.tie_pole_a)}↔${_lvEsc(c.tie_pole_b || c.target_name)}, ${c.distance_m}m)`).join('; ');
+      const lossTxt = sc.loss_saved_kw >= 0 ? `giảm <b>${sc.loss_saved_kw} kW</b> đỉnh` : `tăng <b>+${Math.abs(sc.loss_saved_kw)} kW</b> đỉnh`;
+      const vtKwh = sc.loss_saved_kwh_year;
+      const vtMoney = vtKwh !== undefined ? Math.round(Math.abs(vtKwh) * 2.1) : 0;
+      const vtTxt = vtKwh !== undefined
+        ? (vtKwh >= 0 ? `tiết kiệm <b>${vtKwh} kWh/năm</b> (~${vtMoney.toLocaleString('vi-VN')} nghìn đ/năm)` : `tăng thêm <b>+${Math.abs(vtKwh)} kWh/năm</b> (~${vtMoney.toLocaleString('vi-VN')} nghìn đ/năm)`)
+        : '';
+      const bTxt = tgtSbs.map(r => `${_lvEsc(r.ten_tba)} (${r.before_pct}% → <b>${r.after_pct}%</b>)`).join(', ');
+      const opStats = `Chuyển <b>${sc.transfer_kva} kVA</b> (${sc.transfer_cust} KH) qua ${cutsBrief}. Tải <b>${_lvEsc(st.ten_tba)}</b>: <b>${sc.a_before_pct}% → ${sc.a_after_pct}%</b>; Trạm nhận: ${bTxt}; Sụt áp: <b>${vdropAbef}% → ${vdropAaft}%</b>; Tổn thất cụm: ${lossTxt}${vtTxt ? `, ${vtTxt}` : ''}.`;
+      const phaseNote = imbCut ? ` Lưu ý đấu nối vào <b>Pha ${_lvEsc(imbCut.b_lightest_phase)}</b> của ${_lvEsc(imbCut.target_name)} để cân pha.` : '';
+      if (t === 1) {
+        return `✅ <b>KHUYẾN NGHỊ ĐÓNG CỐ ĐỊNH (Hạng 1):</b> ${opStats} Toàn bộ 5 tiêu chí tải, sụt áp, nhiệt dây và hiệu quả giảm tổn thất đều đạt chuẩn — đề xuất triển khai đóng lèo vận hành thường xuyên.${phaseNote}`;
+      }
+      if (t === 2) {
+        return `⚡ <b>CHỈ ĐÓNG GIỜ CAO ĐIỂM / CHỐNG QUÁ TẢI (Hạng 2):</b> ${opStats} Đạt mục tiêu giảm tải và áp, nhưng đóng cố định cả năm không có lợi về tổn thất điện năng — chỉ thao tác chuyển tải trong khung giờ cao điểm hoặc khi trạm nguồn vượt ngưỡng.${phaseNote}`;
+      }
+      if (t === 3) {
+        return `⚠️ <b>CẦN KÉO MỚI CẦU NỐI / XỬ LÝ BỔ SUNG (Hạng 3):</b> ${opStats} Phương án có hiệu quả kỹ thuật nhưng phải kéo mới khoảng <b>${estWireM} m</b> cáp ABC (${totalDistM} m tuyến > 65 m) hoặc trạm vẫn còn chạm ngưỡng — cần đối chiếu chi phí vật tư nhân công với lợi ích tiết kiệm điện trước khi duyệt.${phaseNote}`;
+      }
+      return `⛔ <b>KHÔNG KHUYẾN NGHỊ THỰC HIỆN (Hạng 4):</b> ${opStats} Phương án làm tăng tổn thất điện năng hoặc vi phạm giới hạn mang tải/sụt áp vận hành — không đưa vào kế hoạch thi công.`;
+    })()}</div>
     </div>` : `<div class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">Chưa có điểm cắt lèo nào thỏa mãn ngưỡng địa hình (≤ 65 m) và dung lượng dự phòng của trạm lân cận trong bán kính đã chọn.</div>`;
 
   const ec = d.energy_closure;
@@ -1881,7 +1893,7 @@ function _renderLvSciCharts(d, sc) {
   if (typeof Chart === 'undefined' || !sc) return;
   ['compare', 'vt12'].forEach(k => {
     if (lvTabState.sciCharts[k]) {
-      try { lvTabState.sciCharts[k].destroy(); } catch (_) {}
+      try { lvTabState.sciCharts[k].destroy(); } catch (_) { }
       lvTabState.sciCharts[k] = null;
     }
   });
@@ -2245,7 +2257,7 @@ function resetLvMapView() {
         lvTabState.map.setView([lvTabState.data.station.lat, lvTabState.data.station.lon], 17);
       }
       return;
-    } catch (_) {}
+    } catch (_) { }
   }
   if (lvTabState.data) _renderLvLeafletMap(lvTabState.data);
 }
@@ -2342,7 +2354,7 @@ function _renderLvLeafletMap(d) {
       } else {
         lvTabState.mapCamera = null;
       }
-    } catch (_) {}
+    } catch (_) { }
     lvTabState.map.remove();
     lvTabState.map = null;
   }
@@ -2356,7 +2368,7 @@ function _renderLvLeafletMap(d) {
         center: map.getCenter(),
         zoom: map.getZoom(),
       };
-    } catch (_) {}
+    } catch (_) { }
   });
   if (lvTabState.satellite) {
     L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
@@ -2435,16 +2447,18 @@ function _renderLvLeafletMap(d) {
     const o2 = map.layerPointToLatLng([pt2.x + nx, pt2.y + ny]);
     return [[o1.lat, o1.lng], [o2.lat, o2.lng]];
   };
-  map.on('zoomend', () => {
+  const _lvZoomHandler = () => {
     sharedOffsetPolylines.forEach(item => item.pl.setLatLngs(_calcOffsetLatLngs(item.p1, item.p2, item.offsetPx)));
-  });
+  };
+  map.on('zoomend', _lvZoomHandler);
 
-  // Draw quarantined TTHT loop chords with purple dashed line so map visually shows 100% TTHT links without breaking radial BFS
+  // Draw quarantined TTHT loop chords with purple dashed line + 16px hitbox
   (d.chord_loop_edges || []).forEach(c => {
     const p1 = pmap[c.from];
     const p2 = pmap[c.to];
     if (!p1 || !p2 || !p1.lat || !p1.lon || !p2.lat || !p2.lon) return;
-    L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], { color: '#9333ea', weight: 2.2, dashArray: '3, 5', opacity: 0.85 })
+    L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], { color: '#9333ea', weight: 2.2, dashArray: '3, 5', opacity: 0.85, interactive: false }).addTo(map);
+    L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], { color: '#000', weight: 16, opacity: 0 })
       .addTo(map).bindTooltip(`🔁 Cạnh vòng TTHT tách tia: ${c.from} ↔ ${c.to} (${c.length_m || '?'}m — tách khỏi BFS để giữ cây hình tia)`);
   });
 
@@ -2455,7 +2469,8 @@ function _renderLvLeafletMap(d) {
     const p2 = pmap[e.to];
     if (!p1 || !p2 || !p1.lat || !p1.lon || !p2.lat || !p2.lon) return;
     if (e.is_tie) {
-      L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], { color: '#06b6d4', weight: 2.5, dashArray: '4, 6', opacity: 0.9 })
+      L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], { color: '#06b6d4', weight: 2.5, dashArray: '4, 6', opacity: 0.9, interactive: false }).addTo(map);
+      L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], { color: '#000', weight: 16, opacity: 0 })
         .addTo(map).bindTooltip(`🔗 Tie-Switch: ${e.from} ↔ ${e.to}`);
       return;
     }
@@ -2505,6 +2520,12 @@ function _renderLvLeafletMap(d) {
         opacity: isDisc ? 0.85 : 0.92,
       }).addTo(map);
       if (offsetPx !== 0) sharedOffsetPolylines.push({ pl, p1, p2, offsetPx });
+      const hitPl = L.polyline(_calcOffsetLatLngs(p1, p2, offsetPx), {
+        color: '#000000',
+        weight: 16,
+        opacity: 0,
+      }).addTo(map);
+      if (offsetPx !== 0) sharedOffsetPolylines.push({ pl: hitPl, p1, p2, offsetPx });
 
       const totClusterI = e.total_i_amp ?? fdI;
       const sharedBadge = isShared ? ` | 🔀 Đi chung ${fdList.length} lộ (${fdList.join(' + ')}) · Tổng cụm ${totClusterI}A` : '';
@@ -2519,7 +2540,7 @@ function _renderLvLeafletMap(d) {
               : 'text-[9px] font-bold text-slate-800 bg-white/90 border border-slate-300 px-1 py-0 rounded shadow-sm'),
         });
       } else {
-        pl.bindTooltip(
+        hitPl.bindTooltip(
           isDisc
             ? `⚠️ ĐỨT MẠCH KHỎI TBA: ${_lvEsc(e.from)} → ${_lvEsc(e.to)} · ${lenM}m | Chưa nối nguồn (I=0A, ΔU=0%)`
             : `${_lvEsc(e.from)} → ${_lvEsc(e.to)} (Mạch Lộ ${_lvEsc(fdName)}${sharedBadge}) | <b>${_lvEsc(fdWire)}</b> · ${lenM}m | I=${fdI}A (${fdLoadPct}%) | ΔU=${fdVdropPct}%`,
@@ -2527,14 +2548,14 @@ function _renderLvLeafletMap(d) {
         );
       }
       if (!lvTabState.rulerActive && !lvTabState.connectMode) {
-        pl.bindPopup(() => {
+        hitPl.bindPopup(() => {
           const opts = ['ABC95_95', 'ABC95_70', 'ABC95_50', 'ABC120', 'ABC95', 'ABC70', 'ABC50', 'AV-120', 'AV-95', 'AV-70', 'AV-50', 'CV-95', 'CV-70', 'AUTO'];
           const dsSpans = _getLvSubtreeSpans(d.edges, e.from, e.to, isShared ? '' : fdName);
           const perCircuitHtml = isShared && e.circuit_details
             ? `<div class="bg-slate-50 border border-slate-200 rounded px-2 py-1 text-[10px] space-y-0.5">${fdList.map(fk => {
-                const cInfo = e.circuit_details[fk];
-                return cInfo ? `<div>• <b>Mạch Lộ ${_lvEsc(fk)}:</b> I=<b>${cInfo.i_amp}A</b> (${cInfo.loading_pct}% Iđm) • ΔU=${cInfo.vdrop_to_pct}%</div>` : '';
-              }).join('')}<div class="font-bold text-purple-900 border-t border-slate-200 pt-0.5">⇒ Tổng dòng cụm qua khoảng cột: ${totClusterI} A</div></div>`
+              const cInfo = e.circuit_details[fk];
+              return cInfo ? `<div>• <b>Mạch Lộ ${_lvEsc(fk)}:</b> I=<b>${cInfo.i_amp}A</b> (${cInfo.loading_pct}% Iđm) • ΔU=${cInfo.vdrop_to_pct}%</div>` : '';
+            }).join('')}<div class="font-bold text-purple-900 border-t border-slate-200 pt-0.5">⇒ Tổng dòng cụm qua khoảng cột: ${totClusterI} A</div></div>`
             : '';
           return `<div class="text-xs space-y-1.5 min-w-[250px]">
             <div class="font-bold text-[#164397]">Khoảng cột ${_lvEsc(e.from)} → ${_lvEsc(e.to)} (${isShared ? `🔀 Đi chung Lộ ${_lvEsc(fdList.join(' + '))}` : `Lộ ${_lvEsc(fdName)}`})</div>
@@ -2819,22 +2840,22 @@ function _renderLvLeafletMap(d) {
         .bindTooltip(`✂️ B2 Cắt ${activeDom.step2_cut_a} (${activeDom.step2_kva} kVA)`, { permanent: true, direction: 'top', offset: [0, -8], className: 'text-[10px] font-bold text-orange-950 bg-amber-100 border border-orange-500 px-1.5 py-0.5 rounded shadow' });
     }
   } else {
-  activeCuts.forEach(ac => {
-    if (ac && ac.tie_pole_a_lat && ac.tie_pole_a_lon && ac.tie_pole_b_lat && ac.tie_pole_b_lon) {
-      const jumper = L.polyline([[ac.tie_pole_a_lat, ac.tie_pole_a_lon], [ac.tie_pole_b_lat, ac.tie_pole_b_lon]], {
-        color: isAfterPhase ? '#10b981' : '#ea580c',
-        weight: 4,
-        dashArray: isAfterPhase ? null : '6, 5',
-      }).addTo(map);
-      const tieVerb = (ac.distance_m <= 65)
-        ? (isAfterPhase ? 'Đã đóng lèo' : 'Đóng lèo')
-        : (isAfterPhase ? 'Đã kéo cầu nối' : 'Kéo mới cầu nối');
-      const lbl = ac.is_pole_tie
-        ? `🔗 ${tieVerb} ${ac.tie_pole_a} ↔ ${ac.tie_pole_b} (${ac.distance_m}m • ${ac.transfer_kva} kVA)`
-        : `➜ Nối ${ac.distance_m}m • ${ac.transfer_kva} kVA`;
-      jumper.bindTooltip(lbl, { permanent: true, direction: 'center', className: 'text-[10px] font-bold text-orange-950 bg-orange-100/95 border border-orange-400 px-1.5 py-0.5 rounded shadow' });
-    }
-  });
+    activeCuts.forEach(ac => {
+      if (ac && ac.tie_pole_a_lat && ac.tie_pole_a_lon && ac.tie_pole_b_lat && ac.tie_pole_b_lon) {
+        const jumper = L.polyline([[ac.tie_pole_a_lat, ac.tie_pole_a_lon], [ac.tie_pole_b_lat, ac.tie_pole_b_lon]], {
+          color: isAfterPhase ? '#10b981' : '#ea580c',
+          weight: 4,
+          dashArray: isAfterPhase ? null : '6, 5',
+        }).addTo(map);
+        const tieVerb = (ac.distance_m <= 65)
+          ? (isAfterPhase ? 'Đã đóng lèo' : 'Đóng lèo')
+          : (isAfterPhase ? 'Đã kéo cầu nối' : 'Kéo mới cầu nối');
+        const lbl = ac.is_pole_tie
+          ? `🔗 ${tieVerb} ${ac.tie_pole_a} ↔ ${ac.tie_pole_b} (${ac.distance_m}m • ${ac.transfer_kva} kVA)`
+          : `➜ Nối ${ac.distance_m}m • ${ac.transfer_kva} kVA`;
+        jumper.bindTooltip(lbl, { permanent: true, direction: 'center', className: 'text-[10px] font-bold text-orange-950 bg-orange-100/95 border border-orange-400 px-1.5 py-0.5 rounded shadow' });
+      }
+    });
   }
 
   // VIP PRO GIS Overlays: New Substation (Anchor + Cut + Load Centroid) & Bottleneck Conductor Spans
@@ -2900,7 +2921,7 @@ function _renderLvLeafletMap(d) {
       if (!lvTabState.mapCamera && bounds.length > 1) {
         map.fitBounds(bounds, { padding: [25, 25] });
       }
-    } catch (_) {}
+    } catch (_) { }
   }, 100);
 
   // Dynamic Legend update
@@ -3236,8 +3257,8 @@ function renderLvWireModalRows() {
     const isLat = (e.to || '').includes('/');
     const badgeCol = e.wire_tier === 1 ? 'bg-blue-100 text-blue-800'
       : e.wire_tier === 2 ? 'bg-emerald-100 text-emerald-800'
-      : e.wire_tier === 3 ? 'bg-sky-100 text-sky-800'
-      : 'bg-amber-100 text-amber-800';
+        : e.wire_tier === 3 ? 'bg-sky-100 text-sky-800'
+          : 'bg-amber-100 text-amber-800';
     return `<tr class="hover:bg-slate-50">
       <td class="p-2 font-semibold text-slate-900">${_lvEsc(e.from)} → ${_lvEsc(e.to)}</td>
       <td class="p-2 text-center font-bold text-[#164397]">${_lvEsc(e.feeder)}</td>

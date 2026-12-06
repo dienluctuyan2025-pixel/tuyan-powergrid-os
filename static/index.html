@@ -2168,7 +2168,7 @@
       <section id="view-lv-transfer" class="view-panel hidden space-y-4">
         <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
           <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
-            <div class="md:col-span-5">
+            <div class="md:col-span-4">
               <label class="block text-[11px] font-semibold text-slate-600 mb-1">Chọn Trạm Biến Áp cần San tải / Sự cố
                 (Ngành điện)</label>
               <div class="flex gap-1.5">
@@ -2197,7 +2197,7 @@
                   Có Doxa2 thật</button>
               </div>
             </div>
-            <div class="md:col-span-3">
+            <div class="md:col-span-2">
               <label class="block text-[11px] font-semibold text-slate-600 mb-1">Bài toán xử lý</label>
               <select id="lvTabModeSelect" onchange="runLvTabAnalysis()"
                 class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold">
@@ -2224,7 +2224,7 @@
                 <option value="100">Khẩn cấp (≤100%)</option>
               </select>
             </div>
-            <div class="md:col-span-1">
+            <div class="md:col-span-3">
               <label class="block text-[11px] font-semibold text-slate-600 mb-1">Dây trục / Nhánh</label>
               <div class="flex gap-1">
                 <select id="lvTabWireSelect" onchange="runLvTabAnalysis()" title="Dây trục chính mặc định"
@@ -2245,6 +2245,7 @@
             </div>
           </div>
         </div>
+        <div id="lvTriageQueueMount"></div>
         <div id="lvTabContent" class="space-y-4"></div>
       </section>
 
@@ -2660,14 +2661,15 @@
 
   <script src="/static/js/utils.js?v=20261202_06"></script>
   <script src="/static/js/smart_search.js?v=20261204_vip"></script>
-  <script src="/static/js/drawers.js?v=20261203_02"></script>
+  <script src="/static/js/drawers.js?v=20261206_studio"></script>
   <script src="/static/js/admin.js?v=20261202_06"></script>
   <script src="/static/js/capacity.js?v=20261202_31"></script>
   <script src="/static/js/lifecycle.js?v=20261205_1400"></script>
-  <script src="/static/js/lv_transfer.js?v=20261206_2045"></script>
-  <script src="/static/js/lv_investment.js?v=20261205_1400"></script>
+  <script src="/static/js/lv_transfer.js?v=20261206_studio"></script>
+  <script src="/static/js/lv_repair_studio.js?v=20261207_02"></script>
+  <script src="/static/js/lv_investment.js?v=20261206_studio"></script>
   <script src="/static/js/mv_investment.js?v=20261205_01"></script>
-  <script src="/static/js/app.js?v=20261206_2112"></script>
+  <script src="/static/js/app.js?v=20261206_studio"></script>
   <script>
     if (!['localhost', '127.0.0.1'].includes(window.location.hostname)) {
       ['quickSyncBtn', 'syncBtn'].forEach(id => {

@@ -84,6 +84,17 @@ def _push_job_state(fb_job: Dict[str, Any]) -> None:
 
 
 def _push_db_to_vercel_release() -> None:
+    try:
+        from app.db.database import get_conn
+        from app.db.firebase_sync import fb_hydrate_sqlite
+        if fb_is_enabled():
+            c_rev = get_conn()
+            try:
+                fb_hydrate_sqlite(c_rev)
+            finally:
+                c_rev.close()
+    except Exception:
+        pass
     prep = os.path.join(BASE_DIR, "prepare_firebase_db.py")
     subprocess.run([sys.executable, prep], cwd=BASE_DIR, check=True)
     gh_candidates = [

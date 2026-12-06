@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import urllib.parse
@@ -17,6 +18,17 @@ from app.services.lv_conductor_resolver import (
     CONDUCTOR_SPECS,
     normalize_wire_type,
     resolve_station_conductors,
+)
+from app.services.lv_repair_engine import (
+    _norm_edge_key,
+    build_structured_diagnostics,
+    build_unmatched_customer_diagnostics,
+    calc_customer_load_weight,
+    ensure_repair_tables,
+    parse_topo_override,
+    refresh_lv_diagnostic_index,
+    reconcile_overrides_with_ttht,
+    resolve_effective_station_poles_and_loads,
 )
 from app.services.ttht_sync import (
     TthtAuthError,
@@ -205,14 +217,11 @@ def sync_lv_topology_for_station(ma_diem_do: str, madviqly: str = "PC08EE") -> D
             continue
         agg = pole_loads.setdefault(sc, {"c1": 0, "c3": 0, "sx": 0, "w": 0.0, "ma_lo": (cu.get("MA_LO") or "").strip()})
         so_pha = int(cu.get("SO_PHA") or 1)
-        gia = (cu.get("GIA_DIEN") or "").upper()
-        is_sx = any(k in gia for k in ("SX", "KD", "BƠM", "BOM", "CN"))
+        w, is_sx = calc_customer_load_weight(so_pha, cu.get("GIA_DIEN"))
         if so_pha >= 3:
             agg["c3"] += 1
-            w = 3.5 + (1.5 if is_sx else 0.0)
         else:
             agg["c1"] += 1
-            w = 1.0 + (0.8 if is_sx else 0.0)
         if is_sx:
             agg["sx"] += 1
         agg["w"] += w
@@ -298,6 +307,11 @@ def sync_lv_topology_for_station(ma_diem_do: str, madviqly: str = "PC08EE") -> D
             pass
 
         log_audit("TTHT_LV_SYNC", code, {"ttht_ma_tram": ttht_ma_tram, "poles": pole_count, "customers": len(customers)}, conn=conn)
+        try:
+            reconcile_overrides_with_ttht(conn, code)
+            refresh_lv_diagnostic_index(conn, code, commit=False)
+        except Exception:
+            pass
         conn.commit()
     except Exception:
         conn.rollback()
@@ -1095,6 +1109,8 @@ def _build_lv_tree_and_bfs(
     station_sdm_kva: float = 0.0,
     extra_span_overrides: Optional[Dict[Tuple[str, str], str]] = None,
     is_single_phase_station: Optional[bool] = None,
+    extra_topo_override: Optional[Dict[str, Any]] = None,
+    extra_topo_overrides_by_station: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Construct feeder radial trees, run Auto-Scale Load Calibration & iterative BFS (50°C)."""
     sdm_val = float(station_sdm_kva or 0.0)
@@ -1105,28 +1121,61 @@ def _build_lv_tree_and_bfs(
                 sdm_val = float(r_sdm["sdm"])
         except Exception:
             pass
-    if is_single_phase_station is None:
+
+    # Load user-saved topology overrides (v1/v2) + merge any live preview patch
+    raw_topo_src: Any = {}
+    if conn is not None and ma_diem_do:
+        try:
+            ensure_repair_tables(conn)
+            ov_row = conn.execute("SELECT override_json, note, updated_at FROM lv_topology_overrides WHERE ma_diem_do=?", (ma_diem_do,)).fetchone()
+            if ov_row and ov_row["override_json"]:
+                raw_topo_src = json.loads(ov_row["override_json"]) or {}
+                raw_topo_src["_note"] = ov_row["note"] or ""
+                raw_topo_src["_updated_at"] = ov_row["updated_at"] or ""
+        except Exception:
+            raw_topo_src = {}
+    if extra_topo_overrides_by_station and ma_diem_do and ma_diem_do in extra_topo_overrides_by_station:
+        raw_topo_src = extra_topo_overrides_by_station[ma_diem_do]
+    elif extra_topo_override is not None:
+        raw_topo_src = extra_topo_override
+
+    topo_ov = parse_topo_override(raw_topo_src)
+    ov_phase_mode = str(topo_ov.get("phase_mode_override") or "auto").upper()
+    if ov_phase_mode == "1P":
+        is_1p_station = True
+    elif ov_phase_mode == "3P":
+        is_1p_station = False
+    elif is_single_phase_station is None:
         is_1p_station = _is_station_1p(conn, ma_diem_do, sdm_val=sdm_val)
     else:
         is_1p_station = bool(is_single_phase_station)
     v_root_pu = _calc_mba_vroot_pu(station_kva, sdm_val, cosfi)
+
+    # Stage 1 normalization: TBA coords, added/merged/deleted poles, GPS coords, and synced loads
+    poles, loads, station_lat, station_lon, _naming_errors, _stale_notes = resolve_effective_station_poles_and_loads(
+        conn, ma_diem_do, poles, loads, station_lat, station_lon, topo_ov
+    )
+    ov_feeder_wires = {
+        k: v for k, v in (topo_ov.get("feeder_wire_overrides") or {}).items()
+        if v and v != "AUTO"
+    }
+    if ov_feeder_wires or explicit_feeder_wires:
+        merged_explicit_fw: Dict[str, str] = dict(ov_feeder_wires)
+        for fk, fv in (explicit_feeder_wires or {}).items():
+            if fv:
+                merged_explicit_fw[fk] = fv
+        explicit_feeder_wires = merged_explicit_fw
+        feeder_specs = dict(feeder_specs or {})
+        for fk, fv in merged_explicit_fw.items():
+            if fv in CONDUCTOR_SPECS and fk not in feeder_specs:
+                feeder_specs[fk] = CONDUCTOR_SPECS[fv]
+
     pole_map = {p["so_cot"]: dict(p) for p in poles}
     for _sc_p, _p_obj in pole_map.items():
         _lk_p = (_p_obj.get("lk_type") or "").strip().upper()
         if _lk_p in ("SPUBLIC", "SPRIVATE") and not _get_pole_feeders(_sc_p):
             _p_obj["feeder"] = "TBA_TU"
 
-    # Load user-saved topology overrides (for TTHT field-entry mistakes)
-    topo_ov: Dict[str, Any] = {}
-    if conn is not None and ma_diem_do:
-        try:
-            ov_row = conn.execute("SELECT override_json, note, updated_at FROM lv_topology_overrides WHERE ma_diem_do=?", (ma_diem_do,)).fetchone()
-            if ov_row and ov_row["override_json"]:
-                topo_ov = json.loads(ov_row["override_json"]) or {}
-                topo_ov["_note"] = ov_row["note"] or ""
-                topo_ov["_updated_at"] = ov_row["updated_at"] or ""
-        except Exception:
-            topo_ov = {}
     ov_root_pole = str(topo_ov.get("root_pole") or "").strip()
     ov_pole_feeders: Dict[str, Set[str]] = {
         str(k).strip(): {x.strip().upper() for x in str(v).split(",") if x.strip()}
@@ -1138,6 +1187,24 @@ def _build_lv_tree_and_bfs(
         for pair in (topo_ov.get("connect_edges") or [])
         if isinstance(pair, (list, tuple)) and len(pair) == 2
     ]
+    ov_remove_set: Set[Tuple[str, str]] = {
+        ek for pair in (topo_ov.get("remove_edges") or [])
+        for ek in [_norm_edge_key(pair[0], pair[1])] if ek
+    }
+    ov_open_list: List[Tuple[str, str]] = [
+        (str(pair[0]).strip(), str(pair[1]).strip())
+        for pair in (topo_ov.get("open_switches") or [])
+        if isinstance(pair, (list, tuple)) and len(pair) == 2 and str(pair[0]).strip() and str(pair[1]).strip()
+    ]
+    ov_open_set: Set[Tuple[str, str]] = {
+        ek for pair in ov_open_list
+        for ek in [_norm_edge_key(pair[0], pair[1])] if ek
+    }
+    ov_dismissed_set: Set[str] = {str(x).strip() for x in (topo_ov.get("dismissed_anomalies") or []) if str(x).strip()}
+    def _effective_feeders(sc_name: str) -> Set[str]:
+        if sc_name in ov_pole_feeders and ov_pole_feeders[sc_name]:
+            return set(ov_pole_feeders[sc_name])
+        return _get_pole_feeders(sc_name)
     total_weight = sum(float(l.get("load_weight") or 0) for l in loads.values())
     if total_weight <= 0:
         total_weight = float(max(1, len(poles)))
@@ -1172,13 +1239,18 @@ def _build_lv_tree_and_bfs(
         lp_vals = [x.strip() for x in (p.get("lk_prev") or "").split("$") if x.strip() and x.strip() in pole_map and x.strip() != sc]
         for ref in ln_vals:
             ek1 = tuple(sorted((sc, ref)))
+            if ek1 in ov_remove_set or ek1 in ov_open_set:
+                continue
             if ek1 not in seen_lk1:
                 seen_lk1.add(ek1)
                 lk1_pairs.append((sc, ref))
         for ref in lp_vals:
+            ek3 = tuple(sorted((sc, ref)))
+            if ek3 in ov_remove_set or ek3 in ov_open_set:
+                continue
             lk3_pairs.append((sc, ref))
-        neighbors_raw.extend(ln_vals)
-        neighbors_raw.extend(lp_vals)
+        neighbors_raw.extend(ref for ref in ln_vals if tuple(sorted((sc, ref))) not in ov_remove_set and tuple(sorted((sc, ref))) not in ov_open_set)
+        neighbors_raw.extend(ref for ref in lp_vals if tuple(sorted((sc, ref))) not in ov_remove_set and tuple(sorted((sc, ref))) not in ov_open_set)
         raw_nb_lookup[sc] = list(dict.fromkeys(neighbors_raw))
         raw_nb_sets[sc] = set(raw_nb_lookup[sc])
 
@@ -1218,8 +1290,8 @@ def _build_lv_tree_and_bfs(
     def _register_pair(sc: str, nb_sc: str, require_disconnected: bool = False) -> None:
         ek = tuple(sorted((sc, nb_sc)))
         d_raw = _raw_pair_dist_m(sc, nb_sc)
-        f_cur = _get_pole_feeders(sc)
-        f_nb = _get_pole_feeders(nb_sc)
+        f_cur = _effective_feeders(sc)
+        f_nb = _effective_feeders(nb_sc)
         is_r_cur = sc.upper().startswith("R")
         is_cross_fd = bool(not is_r_cur and not nb_sc.upper().startswith("R") and f_cur and f_nb and not (f_cur & f_nb))
         is_collision = bool(
@@ -1247,6 +1319,27 @@ def _build_lv_tree_and_bfs(
 
     for sc, nb_sc in lk1_pairs:
         _register_pair(sc, nb_sc, require_disconnected=False)
+    # Apply explicit user connect_edges BEFORE reachability & LK_COT3 fallback
+    for sc_a, sc_b in ov_connect_edges:
+        if sc_a in pole_map and sc_b in pole_map and sc_a != sc_b:
+            ek = tuple(sorted((sc_a, sc_b)))
+            _uf_union(sc_a, sc_b)
+            if ek not in seen_raw_edges:
+                seen_raw_edges.add(ek)
+                all_raw_edges.append((sc_a, sc_b))
+            undirected_adj[sc_a].append(sc_b)
+            undirected_adj[sc_b].append(sc_a)
+    # Record user open switches (normally-open NO inter-feeder / tie points) without energizing them in BFS
+    for sc_a, sc_b in ov_open_list:
+        if sc_a in pole_map and sc_b in pole_map and sc_a != sc_b:
+            f_a_op = _effective_feeders(sc_a) or {str(pole_map[sc_a].get("feeder") or "?").upper()}
+            f_b_op = _effective_feeders(sc_b) or {str(pole_map[sc_b].get("feeder") or "?").upper()}
+            tie_switches.append({
+                "from": sc_a,
+                "to": sc_b,
+                "feeders": f"{','.join(sorted(f_a_op))}↔{','.join(sorted(f_b_op))}",
+                "is_open_switch": True,
+            })
     # Sort LK_COT3-only fallback candidates by shortest GPS span so isolated poles bridge via nearest physical link
     lk3_unique: List[Tuple[float, str, str]] = []
     seen_lk3_cand: Set[Tuple[str, str]] = set()
@@ -1267,7 +1360,8 @@ def _build_lv_tree_and_bfs(
     if candidate_tie_edges:
         tba_seeds = [
             sc for sc in pole_map
-            if (pole_map[sc].get("feeder") or "").strip().upper() == "TBA_TU"
+            if (ov_root_pole and sc == ov_root_pole)
+            or (pole_map[sc].get("feeder") or "").strip().upper() == "TBA_TU"
             or _extract_feeder_name(sc) == "TBA_TU"
         ]
         if not tba_seeds and pole_map and station_lat and station_lon:
@@ -1311,15 +1405,6 @@ def _build_lv_tree_and_bfs(
             remaining_ties = next_rem
         for sc, nb_sc, f_cur, f_nb in remaining_ties:
             tie_switches.append({"from": sc, "to": nb_sc, "feeders": f"{','.join(sorted(f_cur))}↔{','.join(sorted(f_nb))}"})
-
-    for sc_a, sc_b in ov_connect_edges:
-        if sc_a in pole_map and sc_b in pole_map and sc_a != sc_b:
-            ek = tuple(sorted((sc_a, sc_b)))
-            if ek not in seen_raw_edges:
-                seen_raw_edges.add(ek)
-                all_raw_edges.append((sc_a, sc_b))
-            undirected_adj[sc_a].append(sc_b)
-            undirected_adj[sc_b].append(sc_a)
 
     for k in list(undirected_adj.keys()):
         undirected_adj[k] = list(dict.fromkeys(undirected_adj[k]))
@@ -1367,7 +1452,7 @@ def _build_lv_tree_and_bfs(
             continue
         fset = _get_pole_feeders(sc)
         if len(fset) >= 2:
-            adj_f = {f for nb in undirected_adj.get(sc, []) for f in _get_pole_feeders(nb)}
+            adj_f = {f for nb in undirected_adj.get(sc, []) for f in _effective_feeders(nb)}
             adj_real_f = adj_f - {"TBA_TU"}
             db_fd = (pole_map[sc].get("feeder") or "").strip().upper()
             touches_tba_hub = any(nb in true_tba_nodes for nb in undirected_adj.get(sc, []))
@@ -1631,6 +1716,7 @@ def _build_lv_tree_and_bfs(
     span_wire_meta: Dict[Tuple[str, str], Dict[str, Any]] = {}
     bm2_ref_map: Dict[str, Dict[str, Any]] = {}
     wire_suspect_notes: List[Tuple[str, str, str, float]] = []
+    pvd_rows_raw: List[Dict[str, Any]] = []
     if conn is not None and ma_diem_do:
         feeder_currents_est: Dict[str, float] = {}
         edges_meta: List[Dict[str, Any]] = []
@@ -1649,13 +1735,21 @@ def _build_lv_tree_and_bfs(
             vd_by_fd = {str(r["feeder"]).upper(): dict(r) for r in vd_rows}
         except Exception:
             vd_by_fd = {}
+        pvd_rows_raw = []
+        pole_effective_fd_map = dict(pole_feeder)
         try:
             pvd_rows = conn.execute(
                 "SELECT feeder, so_cot, vdrop_peak_pct, sample_count FROM lv_pole_vdrop_obs WHERE ma_diem_do=?",
                 (ma_diem_do,),
             ).fetchall()
             for r_pv in pvd_rows:
-                pole_vd_by_fd[str(r_pv["feeder"]).upper()].append(dict(r_pv))
+                rd_pv = dict(r_pv)
+                pvd_rows_raw.append(rd_pv)
+                sc_pv = str(rd_pv.get("so_cot") or "").strip().upper()
+                eff_fd_pv = str(rd_pv["feeder"]).upper()
+                if ov_pole_feeders and sc_pv in pole_effective_fd_map and pole_effective_fd_map[sc_pv] not in ("", "TBA_TU"):
+                    eff_fd_pv = pole_effective_fd_map[sc_pv]
+                pole_vd_by_fd[eff_fd_pv].append(rd_pv)
         except Exception:
             pole_vd_by_fd = defaultdict(list)
 
@@ -1756,9 +1850,10 @@ def _build_lv_tree_and_bfs(
                             best_rmse = cand_rmse
                             best_slope_ok = cand_slope_ok
                     allow_ov_bm2 = False
+                    user_confirmed_fd = bool(explicit_feeder_wires and fd in explicit_feeder_wires)
                     if not bm2_w_fd:
                         allow_ov_bm2 = True
-                    elif best_cand and best_cand != bm2_w_fd:
+                    elif best_cand and best_cand != bm2_w_fd and not user_confirmed_fd:
                         rk_best = _wire_rank_idx.get(best_cand, 2)
                         rk_bm2 = _wire_rank_idx.get(bm2_w_fd, 2)
                         if rk_best < rk_bm2:
@@ -1790,6 +1885,7 @@ def _build_lv_tree_and_bfs(
                     "feeder": fd,
                     "is_lateral": is_lat,
                     "i_amp": i_span,
+                    "riser_u": phys_parent.get(cur) or ov_root_pole or "",
                 })
         resolved_cond = resolve_station_conductors(
             conn=conn,
@@ -1805,9 +1901,22 @@ def _build_lv_tree_and_bfs(
             extra_span_overrides=extra_span_overrides,
         )
         span_wire_meta = resolved_cond.get("span_wire_map", {})
+
+        def _lookup_span_meta(p_node: Optional[str], c_node: str) -> Optional[Dict[str, Any]]:
+            sw_exact = span_wire_meta.get((p_node or "", c_node))
+            if sw_exact:
+                return sw_exact
+            _pp = phys_parent.get(c_node)
+            if _pp and (_pp, c_node) in span_wire_meta and int((span_wire_meta[(_pp, c_node)] or {}).get("tier") or 4) == 1:
+                return span_wire_meta[(_pp, c_node)]
+            for _tb in true_tba_nodes:
+                if (_tb, c_node) in span_wire_meta and int((span_wire_meta[(_tb, c_node)] or {}).get("tier") or 4) == 1:
+                    return span_wire_meta[(_tb, c_node)]
+            return None
+
         for fd in all_feeders:
             for cur, par, _ in orders[fd]:
-                sw = span_wire_meta.get((par or "", cur))
+                sw = _lookup_span_meta(par, cur)
                 if sw and sw.get("spec"):
                     span_spec_map[cur] = sw["spec"]
                     span_spec_map[(fd, cur)] = sw["spec"]
@@ -1835,7 +1944,7 @@ def _build_lv_tree_and_bfs(
         max_sp_map: Dict[Any, Dict[str, Any]] = {}
         for fd in all_feeders:
             for cur, par, _ in orders[fd]:
-                sw = span_wire_meta.get((par or "", cur))
+                sw = (span_wire_meta.get((par or "", cur)) or span_wire_meta.get((phys_parent.get(cur) or "", cur)) or span_wire_meta.get(("", cur))) if span_wire_meta else None
                 if sw and sw.get("tier") in (1, 2):
                     min_sp_map[(fd, cur)] = sw["spec"]
                     max_sp_map[(fd, cur)] = sw["spec"]
@@ -2079,7 +2188,18 @@ def _build_lv_tree_and_bfs(
     for ts in tie_switches:
         ek = tuple(sorted((ts["from"], ts["to"])))
         seen_map_edges.add(ek)
-        edges.append({"from": ts["from"], "to": ts["to"], "feeder": "TIE", "is_tie": True, "is_disconnected": False, "wire_type": default_trunk_wire, "wire_source": "Đấu nối dự phòng", "wire_tier": 4})
+        is_no = bool(ts.get("is_open_switch"))
+        edges.append({
+            "from": ts["from"],
+            "to": ts["to"],
+            "feeder": "TIE",
+            "is_tie": True,
+            "is_open_switch": is_no,
+            "is_disconnected": False,
+            "wire_type": default_trunk_wire,
+            "wire_source": "Điểm mở thường trực (NO)" if is_no else "Đấu nối dự phòng",
+            "wire_tier": 1 if is_no else 4,
+        })
     # Ensure physical TBA riser spans (e.g. E463<->CB1, T457<->AB1) are drawn, track disconnected island spans,
     # and quarantine redundant cyclic triangle/chord edges inside the already-connected tree into chord_loop_edges.
     _real_fds_on_node: Dict[str, Set[str]] = defaultdict(set)
@@ -2119,8 +2239,11 @@ def _build_lv_tree_and_bfs(
                 _len_m = round(max(2.0, min(500.0, _exact_gps_dist_km(float(_pu["lat"]), float(_pu["lon"]), float(_pv["lat"]), float(_pv["lon"])) * 1000.0)), 2)
             else:
                 _len_m = 25.0
-        _ew = _fd_wire_map.get(_edge_fd, default_trunk_wire)
-        _ew_spec = CONDUCTOR_SPECS.get(_ew, spec)
+        _ew_sw = span_wire_meta.get((u, v)) or span_wire_meta.get((v, u)) or {}
+        _ew = _ew_sw.get("wire_type") or _fd_wire_map.get(_edge_fd, default_trunk_wire)
+        _ew_tier = _ew_sw.get("tier") or (2 if (_shared_fds and _edge_fd in _fd_wire_map and not is_disconnected_span) else 4)
+        _ew_src = _ew_sw.get("source") if _ew_sw.get("source") and not is_disconnected_span else ("Đứt mạch khỏi TBA" if is_disconnected_span else ("Xuất tuyến tổng (" + "+".join(_shared_fds) + ")" if _shared_fds else "Liên kết GIS"))
+        _ew_spec = _ew_sw.get("spec") or CONDUCTOR_SPECS.get(_ew, spec)
         _e_amp_base = float(_ew_spec.get("ampacity") or 210.0)
         if _shared_fds and not is_disconnected_span:
             _bc_by_fd = bfs_final.get("branch_currents_by_fd") or {}
@@ -2167,8 +2290,8 @@ def _build_lv_tree_and_bfs(
             "is_tie": False,
             "is_disconnected": bool(is_disconnected_span),
             "wire_type": _ew,
-            "wire_source": "Đứt mạch khỏi TBA" if is_disconnected_span else ("Xuất tuyến tổng (" + "+".join(_shared_fds) + ")" if _shared_fds else "Liên kết GIS"),
-            "wire_tier": 2 if (_shared_fds and _edge_fd in _fd_wire_map and not is_disconnected_span) else 4,
+            "wire_source": _ew_src,
+            "wire_tier": _ew_tier,
             "length_m": _len_m,
             "i_amp": _e_i,
             "ampacity": _e_amp,
@@ -2216,7 +2339,7 @@ def _build_lv_tree_and_bfs(
     chord_loop_edges: List[Tuple[str, str, float]] = []
     for u, v in all_raw_edges:
         ek = tuple(sorted((u, v)))
-        if ek in seen_map_edges:
+        if ek in seen_map_edges or ek in ov_remove_set or ek in ov_open_set:
             continue
         seen_map_edges.add(ek)
         if _vis_e and u in _vis_e and v in _vis_e:
@@ -2316,12 +2439,13 @@ def _build_lv_tree_and_bfs(
             "title": f"Đã tự lọc {len(filtered_collision_edges)} liên kết trùng tên cột sang trạm lân cận trên TTHT",
             "detail": "TTHT ghi tham chiếu cột sang trạm bên cạnh trùng tên ký hiệu cột nội trạm ở xa (>160–220m): " + ", ".join(f"{u}↔{v} ({dm:.0f}m)" for u, v, dm in filtered_collision_edges[:5]),
         })
-    if tie_switches:
+    _fake_ties_only = [t for t in tie_switches if not t.get("is_open_switch")]
+    if _fake_ties_only:
         topology_anomalies.append({
             "code": "FAKE_TIE_LOOP",
             "severity": "warning",
-            "title": f"Phát hiện {len(tie_switches)} liên kết vòng/nhầm giữa các lộ",
-            "detail": ", ".join(f"{t['from']}↔{t['to']} ({t['feeders']})" for t in tie_switches[:4]),
+            "title": f"Phát hiện {len(_fake_ties_only)} liên kết vòng/nhầm giữa các lộ",
+            "detail": ", ".join(f"{t['from']}↔{t['to']} ({t['feeders']})" for t in _fake_ties_only[:4]),
         })
     # Disconnected/orphan poles & smart bridge suggestions
     _orphans = sorted(_orphan_set)
@@ -2451,6 +2575,7 @@ def _build_lv_tree_and_bfs(
                 _geom_segs.append((_u, _v, (float(_pu["lat"]), float(_pu["lon"])), (float(_pv["lat"]), float(_pv["lon"])), _dm_g))
 
     _cross_pairs: List[str] = []
+    _cross_items: List[Dict[str, str]] = []
     for _i in range(len(_geom_segs)):
         _u1, _v1, _a1, _b1, _ = _geom_segs[_i]
         for _j in range(_i + 1, len(_geom_segs)):
@@ -2459,6 +2584,7 @@ def _build_lv_tree_and_bfs(
                 continue
             if _seg_cross(_a1, _b1, _a2, _b2):
                 _cross_pairs.append(f"{_u1}–{_v1} × {_u2}–{_v2}")
+                _cross_items.append({"u1": _u1, "v1": _v1, "u2": _u2, "v2": _v2})
     if _cross_pairs:
         topology_anomalies.append({
             "code": "WIRE_CROSSING",
@@ -2468,6 +2594,7 @@ def _build_lv_tree_and_bfs(
         })
 
     _fold_notes: List[str] = []
+    _fold_items: List[Dict[str, Any]] = []
     for _sc_f, _nbs_f in _deg_map.items():
         if len(_nbs_f) < 2 or pole_feeder.get(_sc_f) == "TBA_TU":
             continue
@@ -2492,6 +2619,7 @@ def _build_lv_tree_and_bfs(
                 _ang = math.degrees(math.acos(_cos))
                 if _ang < 15.0:
                     _fold_notes.append(f"{_sc_f}: {_n1} vs {_n2} ({_ang:.1f}°)")
+                    _fold_items.append({"pivot": _sc_f, "n1": _n1, "n2": _n2, "angle_deg": round(_ang, 1)})
     if _fold_notes:
         topology_anomalies.append({
             "code": "SHARP_FOLD_BACK",
@@ -2529,6 +2657,43 @@ def _build_lv_tree_and_bfs(
             "title": f"Có {len(_long_spans)} khoảng cột dài bất thường (>150m)",
             "detail": f"Kiểm tra khả năng nhập thiếu cột trung gian hoặc lệch GPS: {', '.join(_long_spans[:4])}.",
         })
+    # Build per-pole measured ΔU comparison points (lv_pole_vdrop_obs vs BFS)
+    vdrop_obs_points: List[Dict[str, Any]] = []
+    _fd_with_span_ov = {
+        str(_e.get("feeder") or "").upper()
+        for _e in edges
+        if int(_e.get("wire_tier") or 4) == 1
+    }
+    _fd_max_obs_err: Dict[str, float] = defaultdict(float)
+    for r_pv in pvd_rows_raw:
+        sc_pv = str(r_pv.get("so_cot") or "").strip().upper()
+        if sc_pv not in pole_map:
+            continue
+        obs_pct = float(r_pv.get("vdrop_peak_pct") or 0.0)
+        bfs_pct = float(bfs_final["vdrop_by_pole"].get(sc_pv, 0.0))
+        eff_fd_pv = pole_feeder.get(sc_pv)
+        if not eff_fd_pv or eff_fd_pv == "TBA_TU":
+            eff_fd_pv = str(r_pv.get("feeder") or "").upper()
+        diff_pct = round(bfs_pct - obs_pct, 2)
+        if abs(diff_pct) > _fd_max_obs_err[eff_fd_pv]:
+            _fd_max_obs_err[eff_fd_pv] = abs(diff_pct)
+        vdrop_obs_points.append({
+            "so_cot": sc_pv,
+            "feeder": eff_fd_pv,
+            "obs_pct": round(obs_pct, 2),
+            "bfs_pct": round(bfs_pct, 2),
+            "diff_pct": diff_pct,
+            "depth": int(pole_depth.get(sc_pv) or 1),
+            "sample_count": int(r_pv.get("sample_count") or 0),
+        })
+
+    # Suppress WIRE_BM2_SUSPECT on feeders where user applied Tier 1 span wire overrides AND obs error < 2.5%
+    if wire_suspect_notes:
+        wire_suspect_notes = [
+            (fd_w, bm2w, calw, vpct)
+            for fd_w, bm2w, calw, vpct in wire_suspect_notes
+            if not (fd_w in _fd_with_span_ov and _fd_max_obs_err.get(fd_w, 99.0) < 2.5)
+        ]
     if wire_suspect_notes:
         topology_anomalies.append({
             "code": "WIRE_BM2_SUSPECT",
@@ -2621,6 +2786,33 @@ def _build_lv_tree_and_bfs(
             "detail": f"Các lộ chưa có dữ liệu chuẩn BM2/CAD: {', '.join(_tier4_fds)}. Nên kiểm tra thực địa hoặc chỉnh tay cỡ dây.",
         })
 
+    _chord_dicts = [{"from": u, "to": v, "length_m": dm} for u, v, dm in chord_loop_edges]
+    diagnostic_items, _active_diag_items = build_structured_diagnostics(
+        ma_diem_do=ma_diem_do,
+        pole_map=pole_map,
+        edges=edges,
+        poles_detail=poles_detail,
+        topology_anomalies=topology_anomalies,
+        disconnected_bridges=disconnected_bridges,
+        chord_loop_edges=_chord_dicts,
+        tie_switches=tie_switches,
+        wire_crossings=_cross_items,
+        fold_backs=_fold_items,
+        vdrop_obs_points=vdrop_obs_points,
+        unmatched_customers=[],
+        station_lat=station_lat,
+        station_lon=station_lon,
+        stale_notes=_stale_notes,
+        dismissed_ids=ov_dismissed_set,
+    )
+    if ov_dismissed_set:
+        _active_diag_codes = {it.get("code") for it in _active_diag_items}
+        _dismissable_codes = {"WIRE_CROSSING", "SHARP_FOLD_BACK", "FAKE_TIE_LOOP", "TTHT_CHORD_LOOP"}
+        topology_anomalies = [
+            a for a in topology_anomalies
+            if not (a.get("code") in _dismissable_codes and a.get("code") not in _active_diag_codes)
+        ]
+
     return {
         "feeders": feeder_summary,
         "pole_map": pole_map,
@@ -2643,12 +2835,16 @@ def _build_lv_tree_and_bfs(
         "wire_tier_counts": resolved_cond.get("tier_counts", {}),
         "wire_confidence_pct": resolved_cond.get("confidence_pct", 0.0),
         "tie_switches": tie_switches,
-        "chord_loop_edges": [{"from": u, "to": v, "length_m": dm} for u, v, dm in chord_loop_edges],
+        "chord_loop_edges": _chord_dicts,
         "island_poles": island_poles,
         "disconnected_bridges": disconnected_bridges,
         "disconnected_kva": disc_kva_total,
         "topology_anomalies": topology_anomalies,
         "topology_override": topo_ov,
+        "diagnostic_items": diagnostic_items,
+        "vdrop_obs_points": vdrop_obs_points,
+        "_naming_errors": _naming_errors,
+        "_stale_notes": _stale_notes,
         "_bfs_ctx": {
             "children": children,
             "orders": orders,
@@ -2759,6 +2955,8 @@ def analyze_lv_transfer(
     start_date: str = "",
     end_date: str = "",
     extra_span_overrides: Optional[Dict[Tuple[str, str], str]] = None,
+    extra_topo_override: Optional[Dict[str, Any]] = None,
+    extra_topo_overrides_by_station: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     code = (ma_diem_do or "").strip()
     if not code:
@@ -2814,6 +3012,28 @@ def analyze_lv_transfer(
             pass
         gis_a = gis_map.get(code, {})
         lat_a, lon_a = gis_a.get("lat"), gis_a.get("lon")
+        ensure_repair_tables(conn)
+        saved_ov_map: Dict[str, Dict[str, Any]] = {}
+        try:
+            for ovr in conn.execute("SELECT ma_diem_do, override_json, note, updated_at FROM lv_topology_overrides").fetchall():
+                if ovr["override_json"]:
+                    parsed_o = parse_topo_override(ovr["override_json"])
+                    saved_ov_map[ovr["ma_diem_do"]] = parsed_o
+        except Exception:
+            saved_ov_map = {}
+        if extra_topo_overrides_by_station:
+            for ek_st, ev_st in extra_topo_overrides_by_station.items():
+                saved_ov_map[ek_st] = parse_topo_override(ev_st)
+        elif extra_topo_override is not None:
+            saved_ov_map[code] = parse_topo_override(extra_topo_override)
+        for st_ov_code, st_ov_obj in saved_ov_map.items():
+            tc_ov = st_ov_obj.get("tba_coords")
+            if isinstance(tc_ov, dict) and tc_ov.get("lat") is not None and tc_ov.get("lon") is not None:
+                gm_entry = gis_map.setdefault(st_ov_code, {"ma_diem_do": st_ov_code})
+                gm_entry["lat"] = float(tc_ov["lat"])
+                gm_entry["lon"] = float(tc_ov["lon"])
+        gis_a = gis_map.get(code, {})
+        lat_a, lon_a = gis_a.get("lat"), gis_a.get("lon")
 
         adj_rows = conn.execute(
             "SELECT ma_diem_do_a, ma_diem_do_b FROM tba_adjacency WHERE ma_diem_do_a=? OR ma_diem_do_b=?",
@@ -2841,11 +3061,18 @@ def analyze_lv_transfer(
         station_is_1p_a = station_is_1p_map.get(code, _is_station_1p(conn, code, sdm_val=sdm_a))
         if station_is_1p_a:
             k_kcb_a, k_phase_worst_a = 1.0, 1.0
-        poles = [dict(r) for r in conn.execute("SELECT * FROM ttht_lv_poles WHERE ma_diem_do=?", (code,)).fetchall()]
-        loads = {
-            r["so_cot"]: dict(r)
-            for r in conn.execute("SELECT * FROM ttht_lv_pole_loads WHERE ma_diem_do=?", (code,)).fetchall()
-        }
+        from app.services.lv_repair_engine import load_station_poles_and_loads
+        raw_poles_a, raw_loads_a, eff_pole_code_a = load_station_poles_and_loads(conn, code)
+        raw_lat_a, raw_lon_a = lat_a, lon_a
+        ov_a = saved_ov_map.get(code) or {}
+        if ov_a:
+            poles, loads, lat_a, lon_a, _, _ = resolve_effective_station_poles_and_loads(
+                conn, code, raw_poles_a, raw_loads_a, raw_lat_a, raw_lon_a, ov_a
+            )
+        else:
+            poles, loads = raw_poles_a, raw_loads_a
+        cust_pole_ov_a = ov_a.get("customer_pole_map") or {}
+        merged_pole_ov_a = ov_a.get("merged_poles") or {}
         doxa_actual_count = 0
         total_cust_count = 0
         kwh_period_total = 0.0
@@ -2872,9 +3099,15 @@ def analyze_lv_transfer(
                 """,
                 (code,),
             ).fetchall():
-                sc_c = (cr["so_cot"] or "").strip().upper()
+                c_dict = dict(cr)
+                ddo_c = str(c_dict.get("ma_ddo") or "").strip()
+                sc_c = (c_dict.get("so_cot") or "").strip().upper()
+                if ddo_c in cust_pole_ov_a:
+                    sc_c = cust_pole_ov_a[ddo_c]
+                sc_c = merged_pole_ov_a.get(sc_c, sc_c)
+                c_dict["so_cot"] = sc_c
                 if sc_c:
-                    customers_by_pole[sc_c].append(dict(cr))
+                    customers_by_pole[sc_c].append(c_dict)
         except Exception:
             pass
     finally:
@@ -2888,8 +3121,19 @@ def analyze_lv_transfer(
     conn_nb = get_conn()
     try:
         if poles_a_gps:
-            for pr in conn_nb.execute("SELECT ma_diem_do, lat, lon FROM ttht_lv_poles WHERE lat IS NOT NULL AND lon IS NOT NULL").fetchall():
-                pole_gps_by_station[pr["ma_diem_do"]].append((float(pr["lat"]), float(pr["lon"])))
+            raw_by_st_tmp: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+            for pr in conn_nb.execute("SELECT ma_diem_do, so_cot, feeder, lat, lon, lk_next, lk_prev, lk_type FROM ttht_lv_poles WHERE lat IS NOT NULL AND lon IS NOT NULL").fetchall():
+                if pr["ma_diem_do"] in saved_ov_map:
+                    raw_by_st_tmp[pr["ma_diem_do"]].append(dict(pr))
+                else:
+                    pole_gps_by_station[pr["ma_diem_do"]].append((float(pr["lat"]), float(pr["lon"])))
+            for ov_m, ov_p_list in raw_by_st_tmp.items():
+                eff_nb_p, _, _, _, _, _ = resolve_effective_station_poles_and_loads(
+                    conn_nb, ov_m, ov_p_list, {}, None, None, saved_ov_map[ov_m]
+                )
+                for ep in eff_nb_p:
+                    if ep.get("lat") is not None and ep.get("lon") is not None:
+                        pole_gps_by_station[ov_m].append((float(ep["lat"]), float(ep["lon"])))
         if lat_a and lon_a:
             try:
                 for ur in conn_nb.execute(
@@ -3009,19 +3253,14 @@ def analyze_lv_transfer(
         try:
             has_cookie = bool(_get_setting(conn2, "ttht_cookie"))
             for nbc in nb_codes:
-                nb_poles = [dict(r) for r in conn2.execute("SELECT so_cot, feeder, lat, lon, lk_prev, lk_next, lk_type FROM ttht_lv_poles WHERE ma_diem_do=?", (nbc,)).fetchall()]
+                nb_poles, nb_loads, _ = load_station_poles_and_loads(conn2, nbc)
                 if not nb_poles and has_cookie and len(neighbor_poles_map) < 5:
                     try:
                         sync_lv_topology_for_station(nbc)
-                        nb_poles = [dict(r) for r in conn2.execute("SELECT so_cot, feeder, lat, lon, lk_prev, lk_next, lk_type FROM ttht_lv_poles WHERE ma_diem_do=?", (nbc,)).fetchall()]
+                        nb_poles, nb_loads, _ = load_station_poles_and_loads(conn2, nbc)
                     except Exception:
                         pass
-                if nb_poles:
-                    neighbor_poles_map[nbc] = nb_poles
-                    nb_loads = {
-                        r["so_cot"]: dict(r)
-                        for r in conn2.execute("SELECT * FROM ttht_lv_pole_loads WHERE ma_diem_do=?", (nbc,)).fetchall()
-                    }
+                if nb_poles or (saved_ov_map.get(nbc) or {}).get("added_poles"):
                     nb_meta = all_nb_meta.get(nbc, {})
                     nb_gis = gis_map.get(nbc, {})
                     nb_ttht_tram = (nb_gis.get("ttht_ma_tram") or "").strip()
@@ -3039,7 +3278,7 @@ def analyze_lv_transfer(
                     neighbor_k_kcb_map[nbc] = nb_k_kcb
                     neighbor_kpw_map[nbc] = nb_kpw
                     neighbor_vt12_map[nbc] = nb_vt12
-                    neighbor_trees_map[nbc] = _build_lv_tree_and_bfs(
+                    nb_tree_res = _build_lv_tree_and_bfs(
                         nb_poles, nb_loads, float(nb_meta.get("cur_kva") or 0.0),
                         nb_meta.get("lat"), nb_meta.get("lon"), spec, cosfi=nb_cosphi, branch_spec=b_spec,
                         conn=conn2, ma_diem_do=nbc, ttht_ma_tram=nb_ttht_tram,
@@ -3047,11 +3286,15 @@ def analyze_lv_transfer(
                         k_kcb=nb_k_kcb, vdrop_cal_kva=nb_p95,
                         station_sdm_kva=float(nb_meta.get("sdm") or 0.0),
                         is_single_phase_station=nb_is_1p,
+                        extra_topo_overrides_by_station=saved_ov_map,
                     )
-                    nb_pmap = {p["so_cot"]: p for p in nb_poles}
+                    neighbor_trees_map[nbc] = nb_tree_res
+                    nb_poles_eff = list((nb_tree_res.get("pole_map") or {}).values()) or nb_poles
+                    neighbor_poles_map[nbc] = nb_poles_eff
+                    nb_pmap = {p["so_cot"]: p for p in nb_poles_eff}
                     nb_edges: List[Dict[str, Any]] = []
                     seen_e: Set[Tuple[str, str]] = set()
-                    for p in nb_poles:
+                    for p in nb_poles_eff:
                         sc_b = p["so_cot"]
                         for field in ("lk_prev", "lk_next"):
                             for ref in (p.get(field) or "").split("$"):
@@ -3062,7 +3305,7 @@ def analyze_lv_transfer(
                                         seen_e.add(ek)
                                         nb_edges.append({"from": sc_b, "to": ref_s})
                     nb_meta = all_nb_meta.get(nbc, {})
-                    nb_tree_obj = neighbor_trees_map.get(nbc) or {}
+                    nb_tree_obj = nb_tree_res
                     nb_tree_edges = nb_tree_obj.get("edges") or nb_edges
                     try:
                         nb_doxa_cnt = int(conn2.execute("SELECT COUNT(*) FROM lv_customer_loads WHERE ma_diem_do=? AND is_actual=1", (nbc,)).fetchone()[0])
@@ -3072,7 +3315,7 @@ def analyze_lv_transfer(
                     neighbor_grids.append({
                         "ma_diem_do": nbc,
                         "ten_tba": nb_meta.get("ten_tba") or nbc,
-                        "poles": nb_poles,
+                        "poles": nb_poles_eff,
                         "edges": nb_tree_edges,
                         "feeders": nb_tree_obj.get("feeders") or [],
                         "total_loss_kw": nb_tree_obj.get("total_loss_before_kw"),
@@ -3082,6 +3325,9 @@ def analyze_lv_transfer(
                         "wire_confidence_pct": nb_tree_obj.get("wire_confidence_pct", 0.0),
                         "doxa2_actual_count": nb_doxa_cnt,
                         "total_cust_count": nb_cust_cnt,
+                        "topology_override": nb_tree_obj.get("topology_override", {}),
+                        "topology_anomalies": nb_tree_obj.get("topology_anomalies", []),
+                        "diagnostic_items": nb_tree_obj.get("diagnostic_items", []),
                     })
         finally:
             conn2.close()
@@ -3097,7 +3343,7 @@ def analyze_lv_transfer(
                 tr_a_row = conn_tree.execute("SELECT ttht_ma_tram FROM ttht_tba_gis WHERE ma_diem_do=?", (code,)).fetchone()
                 ttht_ma_tram_a = (tr_a_row["ttht_ma_tram"] or "").strip() if tr_a_row else ""
             tree = _build_lv_tree_and_bfs(
-                poles, loads, s_a, lat_a, lon_a, spec,
+                raw_poles_a, raw_loads_a, s_a, raw_lat_a, raw_lon_a, spec,
                 cosfi=cosphi_a, branch_spec=b_spec, feeder_specs=f_specs,
                 conn=conn_tree, ma_diem_do=code, ttht_ma_tram=ttht_ma_tram_a,
                 explicit_feeder_wires=feeder_wires, default_trunk_wire=wire_type, default_branch_wire=branch_wire,
@@ -3105,6 +3351,8 @@ def analyze_lv_transfer(
                 station_sdm_kva=sdm_a,
                 extra_span_overrides=extra_span_overrides,
                 is_single_phase_station=station_is_1p_a,
+                extra_topo_override=extra_topo_override,
+                extra_topo_overrides_by_station=extra_topo_overrides_by_station,
             )
         finally:
             conn_tree.close()
@@ -5776,8 +6024,11 @@ def analyze_lv_transfer(
 
     # Detect CMIS customers whose pole code does not exist in TTHT LV poles
     _topo_anomalies_out = list(tree.get("topology_anomalies", []) if tree else [])
+    unmatched_customers_out: List[Dict[str, Any]] = []
+    diag_items_out: List[Dict[str, Any]] = list(tree.get("diagnostic_items") or []) if tree else []
     if tree and customers_by_pole:
         _pole_keys_up = {str(sc_p).strip().upper() for sc_p in (tree.get("pole_map") or {})}
+        _all_pole_names = sorted(_pole_keys_up)
         _unmatched_poles = sorted(k for k in customers_by_pole if k not in _pole_keys_up)
         if _unmatched_poles:
             _unmatched_cnt = sum(len(customers_by_pole[k]) for k in _unmatched_poles)
@@ -5787,6 +6038,17 @@ def analyze_lv_transfer(
                 "title": f"Có {_unmatched_cnt} KH trên CMIS lệch tên cột TTHT ({', '.join(_unmatched_poles[:4])})",
                 "detail": "Các mã cột này có trong danh sách khách hàng CMIS/Doxa2 nhưng chưa có cột tương ứng trên bản đồ TTHT nên chưa ghim đúng tọa độ cột.",
             })
+            for uk in _unmatched_poles:
+                for cu_u in customers_by_pole[uk]:
+                    sugg_u = [pn for pn in _all_pole_names if uk and (uk.startswith(pn) or pn.startswith(uk[:2]))][:3]
+                    unmatched_customers_out.append({
+                        "ma_ddo": cu_u.get("ma_ddo") or "",
+                        "ten_khang": cu_u.get("ten_khang") or "",
+                        "so_cot_cmis": uk,
+                        "so_pha": int(cu_u.get("so_pha") or 1),
+                        "suggested_poles": sugg_u,
+                    })
+            diag_items_out.extend(build_unmatched_customer_diagnostics(unmatched_customers_out, tree.get("pole_map") or {}))
 
     return {
         "data_gate": data_gate,
@@ -5846,6 +6108,9 @@ def analyze_lv_transfer(
         "disconnected_kva": tree.get("disconnected_kva", 0.0) if tree else 0.0,
         "topology_anomalies": _topo_anomalies_out,
         "topology_override": tree.get("topology_override", {}) if tree else {},
+        "diagnostic_items": diag_items_out,
+        "unmatched_customers": unmatched_customers_out,
+        "vdrop_obs_points": tree.get("vdrop_obs_points", []) if tree else [],
         "temp_50c": True,
         "vt12_ratios": vt12_ratios,
         "vt12_equiv_hours": round(sum((r ** 2) * dur for r, (_, _, dur) in zip(vt12_ratios, VT12_SLOTS)) * 365.0, 1),
@@ -5949,6 +6214,8 @@ def evaluate_lv_scenario_detail(
     start_date: str = "",
     end_date: str = "",
     extra_span_overrides: Optional[Dict[Tuple[str, str], str]] = None,
+    extra_topo_override: Optional[Dict[str, Any]] = None,
+    extra_topo_overrides_by_station: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Return full Before -> After per-span & per-customer audit detail for a selected scenario."""
     plan = analyze_lv_transfer(
@@ -5962,6 +6229,8 @@ def evaluate_lv_scenario_detail(
         start_date=start_date,
         end_date=end_date,
         extra_span_overrides=extra_span_overrides,
+        extra_topo_override=extra_topo_override,
+        extra_topo_overrides_by_station=extra_topo_overrides_by_station,
     )
     scenarios = plan.get("all_scenarios") or []
     selected_sc: Optional[Dict[str, Any]] = None
@@ -5992,11 +6261,8 @@ def evaluate_lv_scenario_detail(
     b_spec = CONDUCTOR_SPECS.get(branch_wire, CONDUCTOR_SPECS["ABC50"])
     conn = get_conn()
     try:
-        poles_a = [dict(r) for r in conn.execute("SELECT * FROM ttht_lv_poles WHERE ma_diem_do=?", (code,)).fetchall()]
-        loads_a = {
-            r["so_cot"]: dict(r)
-            for r in conn.execute("SELECT * FROM ttht_lv_pole_loads WHERE ma_diem_do=?", (code,)).fetchall()
-        }
+        from app.services.lv_repair_engine import load_station_poles_and_loads
+        poles_a, loads_a, _ = load_station_poles_and_loads(conn, code)
         cosphi_a = _load_station_cosphi(conn, code, start_date, end_date)
         k_kcb_a, k_phase_worst_a = _load_station_imbalance(conn, code, start_date, end_date)
         st_a = plan["station"]
@@ -6014,6 +6280,8 @@ def evaluate_lv_scenario_detail(
             k_kcb=k_kcb_a,
             extra_span_overrides=extra_span_overrides,
             is_single_phase_station=is_1p_a_det,
+            extra_topo_override=extra_topo_override,
+            extra_topo_overrides_by_station=extra_topo_overrides_by_station,
         )
         bfs_ctx_a = tree_a.get("_bfs_ctx") or {}
         a_aft_kva_det = max(0.0, float(st_a["cur_kva"]) - sum(float(cx.get("transfer_kva") or 0.0) for cx in cuts_list))
@@ -6076,11 +6344,7 @@ def evaluate_lv_scenario_detail(
             nb_inf = nb_info_map.get(tc) or {}
             if not ng:
                 continue
-            poles_b = [dict(r) for r in conn.execute("SELECT * FROM ttht_lv_poles WHERE ma_diem_do=?", (tc,)).fetchall()]
-            loads_b = {
-                r["so_cot"]: dict(r)
-                for r in conn.execute("SELECT * FROM ttht_lv_pole_loads WHERE ma_diem_do=?", (tc,)).fetchall()
-            }
+            poles_b, loads_b, _ = load_station_poles_and_loads(conn, tc)
             cos_b = _load_station_cosphi(conn, tc, start_date, end_date)
             k_kcb_b = _load_station_k_kcb(conn, tc, start_date, end_date)
             sdm_b_det = float(nb_inf.get("sdm") or 0.0)
@@ -6097,6 +6361,8 @@ def evaluate_lv_scenario_detail(
                 station_sdm_kva=sdm_b_det,
                 k_kcb=k_kcb_b,
                 is_single_phase_station=is_1p_b_det,
+                extra_span_overrides=extra_span_overrides,
+                extra_topo_overrides_by_station=extra_topo_overrides_by_station,
             )
             nb_ctx = tree_b.get("_bfs_ctx") or {}
             i_aft_b = {}

@@ -96,7 +96,12 @@ def reload_remote_db_now() -> bool:
     return changed
 
 
+_LAST_FB_REV_CHK_TS: float = 0.0
+_LAST_SEEN_FB_REV: str = ""
+
+
 def get_conn() -> Any:
+    global _LAST_FB_REV_CHK_TS, _LAST_SEEN_FB_REV
     turso_url = os.getenv("TURSO_DATABASE_URL", "").strip()
     turso_token = os.getenv("TURSO_AUTH_TOKEN", "").strip()
     if turso_url and turso_token:
@@ -110,6 +115,20 @@ def get_conn() -> Any:
     conn.execute("PRAGMA busy_timeout=5000;")
     if just_downloaded and fb_is_enabled():
         fb_hydrate_sqlite(conn)
+    elif os.getenv("VERCEL") and fb_is_enabled():
+        import time as _t
+        now_t = _t.time()
+        if (now_t - _LAST_FB_REV_CHK_TS) >= 20.0:
+            _LAST_FB_REV_CHK_TS = now_t
+            try:
+                from app.db.firebase_sync import fb_get_json
+                meta = fb_get_json("ops_state/_meta/rev", timeout=3.0)
+                cur_rev = str(meta.get("rev") or "") if isinstance(meta, dict) else ""
+                if cur_rev and cur_rev != _LAST_SEEN_FB_REV:
+                    fb_hydrate_sqlite(conn)
+                    _LAST_SEEN_FB_REV = cur_rev
+            except Exception:
+                pass
     return conn
 
 

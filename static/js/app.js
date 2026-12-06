@@ -344,10 +344,10 @@ function setExecActionFilter(act, autoScroll = false) {
   if (autoScroll) document.getElementById('execTableSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function jumpToLvTransfer(code) {
+function jumpToLvTransfer(code, opts = {}) {
   switchTab('lv-transfer');
   if (typeof loadLvTransferTab === 'function') {
-    loadLvTransferTab(code);
+    loadLvTransferTab(code, opts?.mode || null, Boolean(opts?.openStudio));
   }
 }
 
