@@ -623,17 +623,19 @@ def build_structured_diagnostics(
             item["dismissed"] = False
         items.append(item)
 
-    # 1. Disconnected islands + bridge candidates
+    # 1. Disconnected islands + bridge candidates + catch-all for any unbridged disconnected pole
+    covered_disc: Set[str] = set()
     if disconnected_bridges:
         for idx, br in enumerate(disconnected_bridges):
             nodes = [br["from"], br["to"]]
+            covered_disc.update(nodes)
             _push({
                 "id": f"DISC:{br['from']}-{br['to']}",
                 "layer": "L1_TOPOLOGY",
                 "code": "DISCONNECTED_POLES",
                 "severity": "warning" if (br.get("cluster_kva", 0) > 0 or br.get("cluster_poles", 0) >= 2) else "info",
-                "title": f"Cụm đứt mạch {br.get('cluster_poles', 1)} cột ({br.get('cluster_kva', 0)} kVA) gần {br['to']}",
-                "diagnosis_hint": f"Gợi ý nối cầu {br['from']} ↔ {br['to']} ({br.get('dist_m')}m)",
+                "title": f"Đứt mạch {br.get('cluster_poles', 1)} cột ({br.get('cluster_kva', 0)} kVA) tại {br['to']}",
+                "diagnosis_hint": f"Cột {br['to']} chưa nối dây về nguồn TBA nên {br.get('cluster_kva', 0)} kVA chưa được cấp điện. Gợi ý nối {br['from']} ↔ {br['to']} ({br.get('dist_m')}m).",
                 "focus_nodes": nodes,
                 "focus_edges": [[br["from"], br["to"]]],
                 "suggested_edges": [[br["from"], br["to"]]],
@@ -641,6 +643,27 @@ def build_structured_diagnostics(
                 "actions": [{"type": "connect_edge", "label": f"⚡ Nối {br['from']} ↔ {br['to']}", "from": br["from"], "to": br["to"]}],
                 "dismissible": False,
             })
+    unbridged_disc = [
+        p for p in poles_detail
+        if p.get("is_disconnected") and p.get("so_cot") not in covered_disc
+    ]
+    if unbridged_disc:
+        u_names = [str(p["so_cot"]) for p in unbridged_disc]
+        u_kva = round(sum(float(p.get("own_kva") or 0.0) for p in unbridged_disc), 2)
+        _push({
+            "id": f"DISC:UNBRIDGED:{'+'.join(u_names[:4])}",
+            "layer": "L1_TOPOLOGY",
+            "code": "DISCONNECTED_POLES",
+            "severity": "warning" if (u_kva > 0 or len(u_names) >= 2) else "info",
+            "title": f"Đứt mạch {len(u_names)} cột ({u_kva} kVA): {', '.join(u_names[:4])}",
+            "diagnosis_hint": "Các cột này trên TTHT chưa có liên kết về lưới chính TBA (vượt >150m hoặc thiếu tọa độ). Dùng 'Vẽ dây nối' hoặc kiểm tra lại cột cha.",
+            "focus_nodes": u_names[:6],
+            "focus_edges": [],
+            "suggested_edges": [],
+            "bbox": _bbox_for_nodes(u_names[:6], pole_map),
+            "actions": [],
+            "dismissible": False,
+        })
 
     # 2. Fake tie loops & chord loops (can be deleted OR marked Open Switch NO)
     for ts in tie_switches:
@@ -739,8 +762,8 @@ def build_structured_diagnostics(
             "layer": "L2_GEOMETRY",
             "code": "OVERLAP_POLES",
             "severity": "info",
-            "title": f"{len(pnames)} cột trùng/sát tọa độ (<2m): {', '.join(pnames)}",
-            "diagnosis_hint": "Bản đồ đã tự bung Spiderfy. Có thể Gộp 2 cột trùng hoặc kéo ghim GPS tách cột.",
+            "title": f"{len(pnames)} cột trùng tọa độ GPS (<2m): {', '.join(pnames)}",
+            "diagnosis_hint": "Hai ghim cột nằm chồng khít lên nhau trên bản đồ (đã tách nhẹ để bấm chọn). Nếu là 1 cột ghi nhầm 2 tên -> Bấm Gộp; nếu là 2 cột riêng -> Dời tọa độ.",
             "focus_nodes": pnames,
             "focus_edges": [],
             "suggested_edges": [],

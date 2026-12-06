@@ -2502,6 +2502,7 @@ def _build_lv_tree_and_bfs(
                     if _best_cand is None or cand[0] < _best_cand[0]:
                         _best_cand = cand
             # Detect blank single-pole relay (e.g. B5 --35m-- B5B --20m-- B6) sitting collinearly between connected pole and larger island
+            _relay_added = False
             if _best_cand and len(_cl) == 1 and _conn_coords:
                 _solo = _cl[0]
                 _p_solo = pole_map.get(_solo) or {}
@@ -2523,8 +2524,11 @@ def _build_lv_tree_and_bfs(
                                 "cluster_kva": round(_cl_kva + sum(own_kva.get(x, 0.0) for x in _cl2), 2),
                                 "label": f"{_best_cand[1]} ↔ {_solo} ↔ {dp2} ({_best_cand[3]:.0f}m + {d_sd:.0f}m • {len(_cl2)+1} cột)",
                             })
+                            _relay_added = True
                             break
-            elif _best_cand:
+                    if _relay_added:
+                        break
+            if _best_cand and not _relay_added:
                 disconnected_bridges.append({
                     "from": _best_cand[1],
                     "to": _best_cand[2],

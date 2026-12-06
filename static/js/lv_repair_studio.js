@@ -31,9 +31,10 @@ const lvStudioState = {
   dragSource: null, // { kind: 'pole'|'tba', so_cot, origLat, origLon }
   selectedDiagId: null,
   selectedItem: null, // { kind: 'pole'|'span'|'tba'|'obs', ... }
-  rightTab: 'sld', // 'sld' | 'unmatched' | 'obs' | 'transfer'
+  rightTab: 'issues', // 'issues' | 'sld' | 'unmatched' | 'obs' | 'transfer'
+  moreMenuOpen: false,
   layers: {
-    obsVdrop: true,
+    obsVdrop: false, // false = chỉ hiện điểm đo xa lệch >= 2.5%; true = hiện cả điểm khớp xanh
     neighborGhost: true,
     nameCollision: false,
     dimBackground: false,
@@ -490,7 +491,7 @@ function restoreLvStudioLocalDraft(code) {
 
 function dismissLvStudioLocalDraft(code) {
   _rsClearLocalDraft(code);
-  _rsRenderKpiAndGuards();
+  _rsRenderRightPane();
 }
 
 function _rsUpsertSpanInDraft(spans, poleFrom, poleTo, wireType) {
@@ -509,9 +510,15 @@ function _rsUpsertSpanInDraft(spans, poleFrom, poleTo, wireType) {
 
 /* ---------------- SPECIFIC REPAIR ACTIONS ---------------- */
 
+function rsToggleMoreMenu(force = null) {
+  lvStudioState.moreMenuOpen = force === null ? !lvStudioState.moreMenuOpen : Boolean(force);
+  _rsRenderHeaderAndQueue();
+}
+
 function rsSetCursorMode(mode) {
   lvStudioState.cursorMode = lvStudioState.cursorMode === mode ? 'inspect' : mode;
   lvStudioState.chainPoles = [];
+  lvStudioState.moreMenuOpen = false;
   if (lvStudioState.cursorMode !== 'drag_gps') lvStudioState.dragSource = null;
   _rsRenderHeaderAndQueue();
   _rsSyncMapCursor();
@@ -541,6 +548,7 @@ async function rsSwitchTargetStation(target, newCode = null) {
   lvStudioState.selectedItem = null;
   lvStudioState.cursorMode = 'inspect';
   lvStudioState.chainPoles = [];
+  lvStudioState.moreMenuOpen = false;
   const code = _rsActiveCode();
   if (!code) {
     _rsRenderAll();
@@ -551,13 +559,13 @@ async function rsSwitchTargetStation(target, newCode = null) {
   else _rsRenderAll();
 }
 
-function rsFocusDiagnostic(diagId) {
+function rsFocusDiagnostic(diagId, keepActive = false) {
   const code = _rsActiveCode();
   const pv = _rsGetBucket(code)?.preview;
   if (!pv) return;
-  if (lvStudioState.selectedDiagId === diagId) {
+  if (!keepActive && lvStudioState.selectedDiagId === diagId) {
     lvStudioState.selectedDiagId = null;
-    _rsRenderFocusBar();
+    _rsRenderRightPane();
     _rsRenderStudioMap();
     return;
   }
@@ -565,14 +573,20 @@ function rsFocusDiagnostic(diagId) {
   const item = (pv.diagnostic_items || []).find(it => it.id === diagId);
   if (item && Array.isArray(item.bbox) && item.bbox.length === 2 && lvStudioState.map) {
     try {
-      lvStudioState.map.flyToBounds(item.bbox, { padding: [55, 55], maxZoom: 19, duration: 0.45 });
+      lvStudioState.map.flyToBounds(item.bbox, { padding: [70, 70], maxZoom: 19, duration: 0.4 });
     } catch (_) {}
+  } else if (item && item.focus_nodes?.length && lvStudioState.map) {
+    const pm = pv.tree?.pole_map || {};
+    const pts = item.focus_nodes.map(n => pm[n]).filter(p => p?.lat && p?.lon).map(p => [Number(p.lat), Number(p.lon)]);
+    if (pts.length) {
+      try { lvStudioState.map.flyToBounds(pts, { padding: [70, 70], maxZoom: 19, duration: 0.4 }); } catch (_) {}
+    }
   }
   if (item && item.focus_nodes && item.focus_nodes.length === 1) {
     lvStudioState.selectedItem = { kind: 'pole', so_cot: item.focus_nodes[0] };
     _rsRenderInspector();
   }
-  _rsRenderFocusBar();
+  _rsRenderRightPane();
   _rsRenderStudioMap();
 }
 
@@ -789,7 +803,7 @@ async function resyncLvStudioFirebase() {
     const d = await res.json().catch(() => ({}));
     if (d.synced_firebase) {
       lvStudioState.lastCommitResult = { ...(lvStudioState.lastCommitResult || {}), synced_firebase: true };
-      _rsRenderKpiAndGuards();
+      _rsRenderRightPane();
       alert('✅ Đã đồng bộ lại Firebase RTDB thành công!');
     } else {
       alert('❌ Vẫn chưa đẩy được lên Firebase RTDB — kiểm tra kết nối mạng.');
@@ -944,16 +958,16 @@ function _rsEnsureModalShell() {
   el.className = 'fixed inset-0 z-[10020] bg-slate-900/65 backdrop-blur-[1px] flex flex-col hidden';
   el.innerHTML = `
     <div class="w-full h-full bg-slate-100 flex flex-col overflow-hidden">
-      <div id="lvStudioHeader" class="bg-white border-b border-slate-200 px-3 py-2 shrink-0"></div>
-      <div id="lvStudioKpiBar" class="bg-slate-50 border-b border-slate-200 px-3 py-1.5 shrink-0"></div>
-      <div id="lvStudioFocusBar" class="bg-white border-b border-slate-200 px-3 py-1.5 shrink-0"></div>
+      <div id="lvStudioHeader" class="bg-white border-b border-slate-200 px-3 py-2 shrink-0 relative z-[700]"></div>
       <div id="lvStudioBody" class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12">
         <div id="lvStudioMapPane" class="lg:col-span-7 relative bg-slate-200 min-h-[360px]">
           <div id="lvStudioMap" class="w-full h-full"></div>
+          <div id="lvStudioFloatTools" class="absolute top-2.5 left-12 z-[640] flex flex-wrap items-center gap-1 bg-white/95 backdrop-blur px-2 py-1.5 rounded-xl border border-slate-300 shadow-lg max-w-[calc(100%-320px)]"></div>
+          <div id="lvStudioFloatLayers" class="absolute top-2.5 right-2.5 z-[640] flex flex-wrap items-center justify-end gap-1 bg-white/95 backdrop-blur px-2 py-1.5 rounded-xl border border-slate-300 shadow-lg"></div>
           <div id="lvStudioMapEmpty" class="hidden absolute inset-0 z-[610] bg-slate-200 flex items-center justify-center text-xs text-slate-600 font-semibold">Chưa có tọa độ bản đồ — hãy dùng bảng Ánh xạ bên phải.</div>
-          <div id="lvStudioCursorBanner" class="hidden absolute top-2 left-1/2 -translate-x-1/2 z-[650] bg-rose-700 text-white text-xs font-bold px-3 py-1 rounded-full shadow-lg flex items-center gap-2"></div>
+          <div id="lvStudioCursorBanner" class="hidden absolute top-14 left-1/2 -translate-x-1/2 z-[650] bg-rose-700 text-white text-xs font-bold px-3.5 py-1.5 rounded-full shadow-lg flex items-center gap-2"></div>
           <div id="lvStudioInspector" class="hidden absolute bottom-3 right-3 z-[620] w-[340px] max-w-[92vw] max-h-[75%] overflow-y-auto bg-white/95 backdrop-blur rounded-xl border-2 border-[#164397] shadow-2xl p-3 text-xs"></div>
-          <div id="lvStudioMapLegend" class="absolute bottom-2 left-2 z-[550] bg-white/95 backdrop-blur border border-slate-300 rounded-lg px-2.5 py-1 text-[10px] shadow pointer-events-none"></div>
+          <div id="lvStudioMapLegend" class="hidden sm:block absolute bottom-2 left-2 z-[550] bg-white/95 backdrop-blur border border-slate-300 rounded-lg px-2.5 py-1 text-[10px] text-slate-700 shadow pointer-events-none"></div>
         </div>
         <div id="lvStudioRightPane" class="lg:col-span-5 bg-white border-l border-slate-200 flex flex-col min-h-0"></div>
       </div>
@@ -964,8 +978,6 @@ function _rsEnsureModalShell() {
 function _rsRenderAll() {
   if (!lvStudioState.open) return;
   _rsRenderHeaderAndQueue();
-  _rsRenderKpiAndGuards();
-  _rsRenderFocusBar();
   _rsRenderStudioMap();
   _rsRenderInspector();
   _rsRenderRightPane();
@@ -987,154 +999,96 @@ function _rsRenderHeaderAndQueue() {
       .map(q => `<option value="${_rsEsc(q.ma_diem_do)}" ${lvStudioState.stationCodeB === q.ma_diem_do ? 'selected' : ''}>${_rsEsc(q.ten_tba)} (${q.ma_diem_do})</option>`)
   ).join('');
 
-  const modeBtn = (k, lbl, tip) => {
-    const on = lvStudioState.cursorMode === k;
-    return `<button type="button" onclick="rsSetCursorMode('${k}')" title="${_rsEsc(tip)}" class="px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer border ${on ? 'bg-rose-600 text-white border-rose-700 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}">${lbl}</button>`;
-  };
-  const layerBtn = (k, lbl) => {
-    const on = lvStudioState.layers[k];
-    return `<button type="button" onclick="rsToggleLayer('${k}')" class="px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer border ${on ? 'bg-sky-100 text-[#164397] border-sky-400 font-bold' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}">${lbl}</button>`;
-  };
-
   hdr.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex flex-wrap items-center gap-2">
-        <span class="px-2 py-0.5 rounded-md bg-[#164397] text-white text-[11px] font-extrabold">🎯 0.4kV REPAIR STUDIO</span>
-        <span class="font-extrabold text-slate-900 text-xs">${_rsEsc(st.ten_tba || code || 'Chọn trạm')}</span>
-        ${code ? `<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">${_rsEsc(code)} • ${st.is_single_phase ? '1P 230V' : '3P 400V'} • v${b?.baseVersion ?? 0}</span>` : ''}
-        <div class="inline-flex rounded-lg border border-slate-300 overflow-hidden text-[11px]">
-          <button type="button" onclick="rsSwitchTargetStation('A')" class="px-2 py-0.5 font-bold cursor-pointer ${lvStudioState.activeTarget === 'A' ? 'bg-[#164397] text-white' : 'bg-white text-slate-700'}">Nguồn A</button>
-          <button type="button" onclick="rsSwitchTargetStation('B')" class="px-2 py-0.5 font-bold cursor-pointer ${lvStudioState.activeTarget === 'B' ? 'bg-emerald-700 text-white' : 'bg-white text-slate-700'}">Nhận B</button>
-        </div>
-        <select onchange="if(this.value) rsSwitchTargetStation('B', this.value)" class="max-w-[200px] px-2 py-0.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold">${nbOpts}</select>
-        <button type="button" onclick="openNextErrorStationInStudio()" class="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[11px] font-bold cursor-pointer">Tiếp theo →</button>
+      <div class="flex flex-wrap items-center gap-2 min-w-0">
+        <span class="px-2 py-0.5 rounded-md bg-[#164397] text-white text-[11px] font-extrabold whitespace-nowrap">⚡ Chuẩn hóa 0.4kV</span>
+        <span class="font-extrabold text-slate-900 text-sm truncate">${_rsEsc(st.ten_tba || code || 'Chọn trạm')}</span>
+        ${code ? `<span title="Mã ĐĐ: ${_rsEsc(code)}" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold whitespace-nowrap">${st.is_single_phase ? '1 Pha 230V' : '3 Pha 400V'} • Bản v${b?.baseVersion ?? 0}</span>` : ''}
+        ${lvStudioState.activeTarget === 'B' ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[11px] font-bold">Đang sửa Trạm Nhận B</span>` : ''}
+        <button type="button" onclick="openNextErrorStationInStudio()" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[11px] font-bold cursor-pointer whitespace-nowrap">Trạm tiếp theo →</button>
       </div>
-      <div class="flex flex-wrap items-center gap-1.5">
-        ${isDraft ? `<input id="lvStudioCommitNote" type="text" value="${_rsEsc(b.note || '')}" oninput="_rsGetBucket(_rsActiveCode()).note=this.value" placeholder="Ghi chú đính chính..." class="w-40 px-2 py-1 rounded-lg border border-slate-300 text-[11px]">` : ''}
-        <button id="lvStudioCommitBtn" type="button" onclick="commitLvStudioRepair()" class="px-2.5 py-1 rounded-lg ${guest ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'} text-white text-[11px] font-extrabold cursor-pointer shadow-sm">${guest ? '🔒 Mở PIN để Lưu' : '💾 Lưu Chính Thức'}</button>
-        <button type="button" onclick="toggleLvStudioRevisions()" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-[11px] font-bold cursor-pointer">📜 Lịch sử</button>
-        <button type="button" onclick="copyLvStudioQlvhChecklist()" class="px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-300 text-[#164397] text-[11px] font-bold cursor-pointer">📋 Phiếu QLVH</button>
-        <button type="button" onclick="exportLvStudioProposalJson()" class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer">📤 .json</button>
-        <label class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer">📥 Nhập<input type="file" accept=".json" onchange="importLvStudioProposalJson(this)" class="hidden"></label>
-        <button type="button" onclick="if(typeof exportLvScenarioDocx==='function') exportLvScenarioDocx()" class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer">📄 DOCX Nháp</button>
-        ${code ? `<button type="button" onclick="closeLvRepairStudio(); if(typeof switchTab==='function'){switchTab('lv-investment'); if(typeof selectInvStation==='function') selectInvStation('${_rsEsc(code)}');}" class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer">📈 ĐTXD</button>` : ''}
+      <div class="flex flex-wrap items-center gap-1.5 relative">
+        ${isDraft ? `<input id="lvStudioCommitNote" type="text" value="${_rsEsc(b.note || '')}" oninput="_rsGetBucket(_rsActiveCode()).note=this.value" placeholder="Ghi chú đính chính..." class="hidden sm:block w-40 px-2 py-1 rounded-lg border border-slate-300 text-[11px]">` : ''}
+        ${isDraft ? `<button type="button" onclick="undoLvStudioDraft()" class="px-2.5 py-1 rounded-lg border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-bold cursor-pointer">↩️ Hoàn tác (${b?.stack?.length || 0})</button>` : ''}
+        <button id="lvStudioCommitBtn" type="button" onclick="commitLvStudioRepair()" class="px-3 py-1 rounded-lg ${guest ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'} text-white text-[11px] font-extrabold cursor-pointer shadow-sm">${guest ? '🔒 Mở PIN để Lưu' : '💾 Lưu Chính Thức'}</button>
+        <button type="button" onclick="rsToggleMoreMenu()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-[11px] font-bold cursor-pointer">⚙️ Công cụ khác ▾</button>
         <button type="button" onclick="closeLvRepairStudio()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold cursor-pointer">✕ Đóng</button>
-      </div>
-    </div>
-    <div class="flex flex-wrap items-center justify-between gap-1.5 mt-1.5 pt-1.5 border-t border-slate-100">
-      <div class="flex flex-wrap items-center gap-1">
-        ${modeBtn('inspect', '👆 Soi', 'Click chọn cột, dây, KH hoặc trạm')}
-        ${modeBtn('chain', '🔗 Draw Chain', 'Bấm liên tiếp A→B→C→D để vẽ chuỗi nối')}
-        ${modeBtn('open_switch', '✂️ Dao Mở NO', 'Click đoạn dây để đặt/gỡ Điểm mở NO')}
-        ${modeBtn('drag_gps', '📍 Kéo GPS', 'Click cột hoặc TBA rồi click vị trí mới trên bản đồ')}
-        ${modeBtn('add_pole', '➕ Thêm Cột', 'Click trên bản đồ để tạo cột mới nối vào nhánh')}
-        <span class="mx-1 text-slate-300">|</span>
-        <button type="button" onclick="rsRunSafeAutoFixPreview()" class="px-2 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold cursor-pointer">🪄 Safe Auto-Fix Preview</button>
-        <button type="button" onclick="undoLvStudioDraft()" ${isDraft ? '' : 'disabled'} class="px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${isDraft ? 'bg-amber-50 border-amber-400 text-amber-900 hover:bg-amber-100' : 'bg-slate-50 border-slate-200 text-slate-400'}">↩️ Undo (${b?.stack?.length || 0})</button>
-        ${isDraft ? `<button type="button" onclick="discardLvStudioDraft()" class="px-2 py-1 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-[11px] font-bold cursor-pointer">🗑️ Hủy Nháp</button>` : ''}
-      </div>
-      <div class="flex flex-wrap items-center gap-1">
-        ${layerBtn('obsVdrop', '📉 Soi ΔU Thực Đo')}
-        ${layerBtn('neighborGhost', '👻 Lân cận B')}
-        ${layerBtn('labels', '🏷️ Nhãn')}
-        ${layerBtn('satellite', '🛰️ Vệ tinh')}
-        ${layerBtn('dimBackground', '🔦 Làm mờ nền')}
-        ${layerBtn('nameCollision', '🔀 Cạnh trùng tên')}
+        ${lvStudioState.moreMenuOpen ? `<div class="absolute right-0 top-full mt-1.5 w-80 bg-white rounded-xl border border-slate-300 shadow-2xl p-2.5 z-[800] text-xs space-y-2">
+          <div class="pb-2 border-b border-slate-100 space-y-1.5">
+            <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Chuyển đổi Trạm Nguồn A / Nhận B</div>
+            <div class="inline-flex rounded-lg border border-slate-300 overflow-hidden text-[11px] w-full">
+              <button type="button" onclick="rsSwitchTargetStation('A')" class="flex-1 py-1 font-bold cursor-pointer ${lvStudioState.activeTarget === 'A' ? 'bg-[#164397] text-white' : 'bg-white text-slate-700'}">Nguồn A</button>
+              <button type="button" onclick="rsSwitchTargetStation('B')" class="flex-1 py-1 font-bold cursor-pointer ${lvStudioState.activeTarget === 'B' ? 'bg-emerald-700 text-white' : 'bg-white text-slate-700'}">Nhận B</button>
+            </div>
+            <select onchange="if(this.value) rsSwitchTargetStation('B', this.value)" class="w-full px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold">${nbOpts}</select>
+          </div>
+          <div class="grid grid-cols-1 gap-1">
+            <button type="button" onclick="rsToggleMoreMenu(false); rsRunSafeAutoFixPreview()" class="text-left px-2.5 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-950 font-bold cursor-pointer">🪄 Tự sửa nháp các lỗi an toàn</button>
+            ${isDraft ? `<button type="button" onclick="rsToggleMoreMenu(false); discardLvStudioDraft()" class="text-left px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-900 font-bold cursor-pointer">🗑️ Hủy toàn bộ nháp đang sửa</button>` : ''}
+            <button type="button" onclick="rsToggleMoreMenu(false); toggleLvStudioRevisions()" class="text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer">📜 Lịch sử &amp; Khôi phục phiên bản</button>
+            <button type="button" onclick="rsToggleMoreMenu(false); copyLvStudioQlvhChecklist()" class="text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer">📋 Sao chép Phiếu QLVH thực địa</button>
+            <button type="button" onclick="rsToggleMoreMenu(false); if(typeof exportLvScenarioDocx==='function') exportLvScenarioDocx()" class="text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer">📄 Xuất DOCX Nháp</button>
+            ${code ? `<button type="button" onclick="rsToggleMoreMenu(false); closeLvRepairStudio(); if(typeof switchTab==='function'){switchTab('lv-investment'); if(typeof selectInvStation==='function') selectInvStation('${_rsEsc(code)}');}" class="text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 text-slate-800 font-semibold cursor-pointer">📈 Mở bảng ĐTXD của trạm này</button>` : ''}
+            <div class="flex gap-1.5 pt-1 border-t border-slate-100">
+              <button type="button" onclick="rsToggleMoreMenu(false); exportLvStudioProposalJson()" class="flex-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-semibold cursor-pointer">📤 Xuất .json</button>
+              <label class="flex-1 text-center px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-semibold cursor-pointer">📥 Nhập .json<input type="file" accept=".json" onchange="rsToggleMoreMenu(false); importLvStudioProposalJson(this)" class="hidden"></label>
+            </div>
+          </div>
+        </div>` : ''}
       </div>
     </div>`;
+
+  const modeBtn = (k, lbl, tip) => {
+    const on = lvStudioState.cursorMode === k;
+    return `<button type="button" onclick="rsSetCursorMode('${k}')" title="${_rsEsc(tip)}" class="px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer border whitespace-nowrap ${on ? 'bg-rose-600 text-white border-rose-700 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}">${lbl}</button>`;
+  };
+  const layerBtn = (k, lbl, tip) => {
+    const on = lvStudioState.layers[k];
+    return `<button type="button" onclick="rsToggleLayer('${k}')" title="${_rsEsc(tip)}" class="px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer border whitespace-nowrap ${on ? 'bg-sky-100 text-[#164397] border-sky-400 font-bold' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'}">${lbl}</button>`;
+  };
+
+  const floatTools = document.getElementById('lvStudioFloatTools');
+  if (floatTools) {
+    floatTools.innerHTML = `
+      ${modeBtn('inspect', '👆 Chọn', 'Bấm chọn cột, đoạn dây hoặc ghim trạm để xem chi tiết')}
+      ${modeBtn('chain', '🔗 Nối dây', 'Bấm lần lượt các cột cần nối dây với nhau')}
+      ${modeBtn('open_switch', '✂️ Điểm mở NO', 'Bấm vào khoảng dây để đặt hoặc gỡ điểm mở thường hở')}
+      ${modeBtn('drag_gps', '📍 Dời GPS', 'Bấm cột hoặc trạm rồi chọn vị trí mới trên bản đồ')}
+      ${modeBtn('add_pole', '➕ Thêm cột', 'Bấm lên bản đồ để cấy thêm cột mới')}`;
+  }
+  const floatLayers = document.getElementById('lvStudioFloatLayers');
+  if (floatLayers) {
+    floatLayers.innerHTML = `
+      ${layerBtn('obsVdrop', '📊 Hiện ΔU khớp', 'Bật để hiện thêm các điểm đo xa đang khớp xanh (điểm lệch đỏ luôn hiện)')}
+      ${layerBtn('neighborGhost', '👻 Trạm kề', 'Hiện lưới trạm lân cận để tham chiếu nối dây')}
+      ${layerBtn('labels', '🏷️ Tên cột', 'Hiện hoặc ẩn nhãn tên cột trên bản đồ')}
+      ${layerBtn('satellite', '🛰️ Vệ tinh', 'Chuyển nền bản đồ vệ tinh')}`;
+  }
 
   const banner = document.getElementById('lvStudioCursorBanner');
   if (banner) {
     let hint = '';
     if (lvStudioState.cursorMode === 'chain') {
       hint = lvStudioState.chainPoles.length
-        ? `🔗 Draw Chain: Đang ở <b>${_rsEsc(lvStudioState.chainPoles[lvStudioState.chainPoles.length - 1])}</b> (${lvStudioState.chainPoles.length} cột) → Click cột tiếp theo để nối (Esc thoát)`
-        : '🔗 Draw Chain: Bấm vào Cột bắt đầu trên bản đồ → tiếp tục bấm B → C → D...';
+        ? `🔗 Đang nối dây từ <b>${_rsEsc(lvStudioState.chainPoles[lvStudioState.chainPoles.length - 1])}</b> (${lvStudioState.chainPoles.length} cột) — bấm cột tiếp theo để nối (Esc thoát)`
+        : '🔗 Bấm vào cột đầu tiên trên bản đồ, sau đó bấm cột tiếp theo để nối dây';
     } else if (lvStudioState.cursorMode === 'open_switch') {
-      hint = '✂️ Chế độ Dao Mở (NO): Click vào khoảng dây nối giữa 2 lộ / vòng lặp để đặt hoặc gỡ Điểm mở NO';
+      hint = '✂️ Bấm vào khoảng dây cần đặt hoặc gỡ Điểm mở thường hở (NO)';
     } else if (lvStudioState.cursorMode === 'drag_gps') {
       hint = lvStudioState.dragSource
-        ? `📍 Đang di chuyển <b>${_rsEsc(lvStudioState.dragSource.label)}</b> → Click vị trí GPS mới trên bản đồ (Esc hủy)`
-        : '📍 Kéo GPS: Click vào Cột (hoặc ghim TBA) cần dịch tọa độ trên bản đồ';
+        ? `📍 Đang dời <b>${_rsEsc(lvStudioState.dragSource.label)}</b> — bấm vào vị trí GPS mới trên bản đồ (Esc hủy)`
+        : '📍 Bấm vào cột hoặc ghim TBA cần dời tọa độ trên bản đồ';
     } else if (lvStudioState.cursorMode === 'add_pole') {
-      hint = '➕ Thêm Cột Mới: Click vào vị trí cần cấy cột trên bản đồ';
+      hint = '➕ Bấm lên vị trí bất kỳ trên bản đồ để cấy cột mới vào lưới';
     }
     banner.innerHTML = hint ? `<span>${hint}</span><button type="button" onclick="rsSetCursorMode('inspect')" class="px-1.5 py-0.5 rounded bg-white/20 hover:bg-white/30 text-[10px] cursor-pointer">Hủy</button>` : '';
     banner.classList.toggle('hidden', !hint);
   }
 }
 
-function _rsRenderKpiAndGuards() {
-  const host = document.getElementById('lvStudioKpiBar');
-  if (!host) return;
-  const code = _rsActiveCode();
-  const b = _rsGetBucket(code);
-  const pv = b?.preview;
-  const savedDraft = code && b?.stack?.length === 0 ? _rsReadLocalDraft(code) : null;
-  const fbFailed = lvStudioState.lastCommitResult && lvStudioState.lastCommitResult.synced_firebase === false;
-
-  if (!pv || (!pv.station && !pv.metrics_after)) {
-    host.innerHTML = `<div class="text-[11px] text-slate-600">${b?.loading ? '⏳ Đang phân tích sơ đồ từ Engine v2...' : 'Chọn TBA hoặc ánh xạ TTHT để bắt đầu.'}</div>`;
-    return;
-  }
-  const mb = pv.metrics_before || {}, ma = pv.metrics_after || {}, dt = pv.delta || {};
-  const g = pv.guards || { ok: true, errors: [] };
-  const fmtD = (v, unit, goodDown = true) => {
-    if (!v) return '';
-    const cls = (goodDown ? v < 0 : v > 0) ? 'text-emerald-700' : 'text-rose-700';
-    return `<span class="font-bold ${cls}">(${v > 0 ? '+' : ''}${v}${unit})</span>`;
-  };
-  host.innerHTML = `
-    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-      <div class="flex flex-wrap items-center gap-3">
-        <span>📉 <b>ΔU Max:</b> ${mb.vdrop_max_pct ?? 0}% → <b>${ma.vdrop_max_pct ?? 0}%</b> ${fmtD(dt.vdrop_max_pct, '%')}</span>
-        <span>⚡ <b>Tổn thất:</b> ${mb.loss_kw ?? 0} → <b>${ma.loss_kw ?? 0} kW</b> ${fmtD(dt.loss_kw, ' kW')}</span>
-        <span>🎯 <b>Lệch đo xa Max:</b> ${mb.obs_max_err_pct ?? 0}% → <b>${ma.obs_max_err_pct ?? 0}%</b> ${fmtD(dt.obs_max_err_pct, '%')}</span>
-        <span>⚠️ <b>Cảnh báo:</b> ${mb.warn_cnt ?? 0} → <b>${ma.warn_cnt ?? 0}</b></span>
-        <span>🔌 <b>Cô lập:</b> <b class="${(ma.island_poles_cnt || 0) > 0 ? 'text-rose-700' : 'text-emerald-700'}">${ma.island_poles_cnt ?? 0} cột (${ma.disconnected_kva ?? 0} kVA)</b></span>
-      </div>
-      <div class="flex items-center gap-1.5">
-        <span class="px-2 py-0.5 rounded font-bold ${g.ok ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-rose-100 text-rose-900 border border-rose-400'}">${g.ok ? '✅ Hard Guards Đạt' : '🛑 Chặn Lưu (Hard Guard)'}</span>
-      </div>
-    </div>
-    ${!g.ok && g.errors?.length ? `<div class="mt-1 px-2.5 py-1 rounded bg-rose-50 border border-rose-300 text-[11px] text-rose-900 font-bold">🛑 ${g.errors.map(_rsEsc).join(' • ')}</div>` : ''}
-    ${fbFailed ? `<div class="mt-1 px-2.5 py-1 rounded bg-amber-50 border border-amber-400 text-[11px] text-amber-950 flex items-center justify-between gap-2"><span>⚠️ SQLite đã lưu nhưng Firebase Cloud đồng bộ thất bại!</span><button type="button" onclick="resyncLvStudioFirebase()" class="px-2 py-0.5 rounded bg-amber-600 text-white font-bold cursor-pointer">☁️ Đẩy lại Firebase</button></div>` : ''}
-    ${savedDraft ? `<div class="mt-1 px-2.5 py-1 rounded bg-sky-50 border border-sky-300 text-[11px] text-sky-900 flex items-center justify-between gap-2"><span>💾 Phát hiện bản nháp chưa lưu trên trình duyệt (${new Date(savedDraft.ts).toLocaleString('vi-VN')}).</span><div class="flex gap-1.5"><button type="button" onclick="restoreLvStudioLocalDraft('${_rsEsc(code)}')" class="px-2 py-0.5 rounded bg-[#164397] text-white font-bold cursor-pointer">Khôi phục</button><button type="button" onclick="dismissLvStudioLocalDraft('${_rsEsc(code)}')" class="px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-700 font-semibold cursor-pointer">Bỏ qua</button></div></div>` : ''}`;
-}
-
-function _rsRenderFocusBar() {
-  const host = document.getElementById('lvStudioFocusBar');
-  if (!host) return;
-  const pv = _rsGetBucket(_rsActiveCode())?.preview;
-  const items = pv?.diagnostic_items || [];
-  if (!items.length) {
-    host.innerHTML = `<div class="text-[11px] text-emerald-800 font-bold">🟢 Không phát hiện lỗi hình học, đứt mạch, lệch ΔU hay KH mồ côi trên trạm này.</div>`;
-    return;
-  }
-  const active = items.find(it => it.id === lvStudioState.selectedDiagId) || items[0];
-  const pillsHtml = items.map(it => {
-    const isSel = it.id === lvStudioState.selectedDiagId;
-    const isDim = it.dismissed;
-    const sevCls = it.severity === 'error' ? 'border-rose-400 bg-rose-50 text-rose-950' : (it.severity === 'warning' ? 'border-amber-400 bg-amber-50 text-amber-950' : 'border-sky-300 bg-sky-50 text-sky-950');
-    const ring = isSel ? 'ring-2 ring-[#164397] shadow-sm' : '';
-    return `<button type="button" onclick="rsFocusDiagnostic('${_rsEsc(it.id)}')" class="px-2 py-0.5 rounded-lg border text-[11px] font-bold whitespace-nowrap cursor-pointer ${sevCls} ${ring} ${isDim ? 'opacity-45 line-through' : ''}">[${_rsEsc(it.layer)}] ${_rsEsc(it.title)}</button>`;
-  }).join('');
-
-  const actsList = (active?.actions || []).map((a, ai) =>
-    `<button type="button" onclick="rsRunDiagnosticAction('${_rsEsc(active.id)}', ${ai})" class="px-2 py-0.5 rounded bg-[#164397] hover:bg-[#103274] text-white text-[10px] font-bold cursor-pointer whitespace-nowrap">${_rsEsc(a.label || a.type)}</button>`
-  );
-  if (active?.dismissible && !active?.dismissed) {
-    actsList.push(`<button type="button" onclick="rsRunDiagnosticAction('${_rsEsc(active.id)}', -1)" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 text-[10px] font-semibold cursor-pointer whitespace-nowrap">👁️ Đúng thực tế (ẩn)</button>`);
-  }
-  const actsHtml = actsList.join('');
-
-  host.innerHTML = `
-    <div class="flex items-center gap-1.5 overflow-x-auto pb-1">${pillsHtml}</div>
-    ${active ? `<div class="mt-1 pt-1 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-      <div class="text-slate-700"><b class="text-slate-900">${_rsEsc(active.code)}:</b> ${_rsEsc(active.diagnosis_hint || active.title)}</div>
-      <div class="flex flex-wrap items-center gap-1">${actsHtml}</div>
-    </div>` : ''}`;
-}
+function _rsRenderKpiAndGuards() { _rsRenderRightPane(); }
+function _rsRenderFocusBar() { _rsRenderRightPane(); }
 
 /* ---------------- PERSISTENT LEAFLET MAP + SPIDERFY + 16PX HITBOX + TELEMETRY ---------------- */
 
@@ -1424,7 +1378,8 @@ function _rsRenderStudioMap() {
     }),
     zIndexOffset: 900,
   }).addTo(gPoles);
-  tbaMk.bindTooltip(`⚡ TBA ${_rsEsc(st.ten_tba)} (${st.cur_pct ?? 0}% · ${st.sdm ?? 0} kVA)`, { permanent: true, direction: 'top', offset: [0, -14] });
+  tbaMk.bindTooltip(`⚡ TBA`, { permanent: true, direction: 'top', offset: [0, -14], className: 'text-[10px] font-extrabold text-rose-900 bg-white/95 border border-rose-300 px-1.5 py-0.5 rounded shadow-sm' });
+  tbaMk.bindPopup(`<b>⚡ TBA ${_rsEsc(st.ten_tba)}</b><br>Mang tải: ${st.cur_pct ?? 0}% • ${st.sdm ?? 0} kVA`);
   tbaMk.on('click', ev => {
     L.DomEvent.stopPropagation(ev);
     if (lvStudioState.cursorMode === 'drag_gps') {
@@ -1453,8 +1408,8 @@ function _rsRenderStudioMap() {
       fillColor: colors[p.feeder] || '#475569',
       fillOpacity: dimRest && !isFoc ? 0.3 : 0.95,
     }).addTo(gPoles);
-    if (lvStudioState.layers.labels || isSp || isFoc) {
-      mk.bindTooltip(`${_rsEsc(p.so_cot)}${isSp ? ' 🪆' : ''}${p.is_disconnected ? ' ⚠️' : ''}`, {
+    if (lvStudioState.layers.labels || isSp || isFoc || p.is_disconnected) {
+      mk.bindTooltip(`${_rsEsc(p.so_cot)}${p.is_disconnected ? ' 🔴' : ''}`, {
         permanent: true,
         direction: 'right',
         offset: [6, 0],
@@ -1478,7 +1433,7 @@ function _rsRenderStudioMap() {
         } else if (ch[ch.length - 1] !== p.so_cot) {
           const prevC = ch[ch.length - 1];
           ch.push(p.so_cot);
-          _rsMutateDraft(`Draw Chain ${prevC}→${p.so_cot}`, ov => {
+          _rsMutateDraft(`Nối ${prevC}→${p.so_cot}`, ov => {
             if (!ov.connect_edges.some(x => _rsPairEq(x, [prevC, p.so_cot]))) ov.connect_edges.push([prevC, p.so_cot]);
           });
         }
@@ -1490,26 +1445,25 @@ function _rsRenderStudioMap() {
     });
   });
 
-  // 5. Vdrop Obs Layer (Đo xa Doxa2 vs Tính toán)
-  if (lvStudioState.layers.obsVdrop) {
-    (pv.vdrop_obs_points || []).forEach(op => {
-      const pos = posOf(op.so_cot);
-      if (!pos) return;
-      const err = Math.abs(Number(op.diff_pct || 0));
-      const bad = err >= 2.5;
-      const bfsVal = op.bfs_pct ?? op.calc_pct ?? 0;
-      const badge = L.marker(pos, {
-        icon: L.divIcon({
-          className: 'lv-obs-badge',
-          html: `<div style="transform:translate(-50%,-135%);white-space:nowrap;padding:1px 5px;border-radius:4px;font-size:9px;font-weight:800;background:${bad ? '#fef2f2' : '#ecfdf5'};color:${bad ? '#991b1b' : '#065f46'};border:1.5px solid ${bad ? '#dc2626' : '#10b981'};box-shadow:0 1px 3px rgba(0,0,0,0.2);">${_rsEsc(op.so_cot)}: Đo ${op.obs_pct}% | Tính ${bfsVal}%</div>`,
-          iconSize: [0, 0],
-        }),
-        interactive: false,
-        zIndexOffset: 700,
-      }).addTo(gObs);
-      void badge;
-    });
-  }
+  // 5. Vdrop Obs Layer: mặc định chỉ hiện điểm lệch >= 2.5% (đỏ); chỉ hiện điểm khớp xanh khi bật "Hiện ΔU khớp"
+  (pv.vdrop_obs_points || []).forEach(op => {
+    const err = Math.abs(Number(op.diff_pct || 0));
+    const bad = err >= 2.5;
+    if (!bad && !lvStudioState.layers.obsVdrop) return;
+    const pos = posOf(op.so_cot);
+    if (!pos) return;
+    const bfsVal = op.bfs_pct ?? op.calc_pct ?? 0;
+    const badge = L.marker(pos, {
+      icon: L.divIcon({
+        className: 'lv-obs-badge',
+        html: `<div style="transform:translate(-50%,-135%);white-space:nowrap;padding:1px 5px;border-radius:4px;font-size:9px;font-weight:800;background:${bad ? '#fef2f2' : '#ecfdf5'};color:${bad ? '#991b1b' : '#065f46'};border:1.5px solid ${bad ? '#dc2626' : '#10b981'};box-shadow:0 1px 3px rgba(0,0,0,0.2);">${bad ? '⚠️ ' : ''}${_rsEsc(op.so_cot)}: Đo ${op.obs_pct}% | Tính ${bfsVal}%</div>`,
+        iconSize: [0, 0],
+      }),
+      interactive: false,
+      zIndexOffset: 700,
+    }).addTo(gObs);
+    void badge;
+  });
 
   // Only fitBounds when switching to a brand new station — NEVER jitter zoom on preview reload!
   if (lvStudioState.mapStationRendered !== code) {
@@ -1517,7 +1471,7 @@ function _rsRenderStudioMap() {
     setTimeout(() => {
       try {
         map.invalidateSize();
-        if (bounds.length > 1) map.fitBounds(bounds, { padding: [35, 35], maxZoom: 18 });
+        if (bounds.length > 1) map.fitBounds(bounds, { padding: [45, 45], maxZoom: 18 });
         else map.setView([centerLat, centerLon], 17);
       } catch (_) {}
     }, 60);
@@ -1527,7 +1481,7 @@ function _rsRenderStudioMap() {
 
   const leg = document.getElementById('lvStudioMapLegend');
   if (leg) {
-    leg.innerHTML = `<span><b>🪆 Tím viền:</b> Chồng &lt;2m (Spiderfy)</span> • <span><b>✂️ Đen đứt:</b> Điểm mở NO</span> • <span><b>🔁 Tím đứt:</b> Cạnh vòng</span> • <span><b>⚠️ Đỏ đứt:</b> Đứt mạch</span>`;
+    leg.innerHTML = `<span><b>🔴 Đỏ đứt:</b> Đứt mạch</span> • <span><b>✂️ Đen đứt:</b> Điểm mở NO</span> • <span><b>🟣 Tím viền:</b> Trùng GPS &lt;2m</span> • <span><b>🔁 Tím đứt:</b> Mạch vòng</span>`;
   }
 }
 
@@ -1746,23 +1700,50 @@ function _rsRenderRightPane() {
   }
 
   if (!pv) {
-    host.innerHTML = '<div class="p-6 text-center text-xs text-slate-400">⏳ Đang tải cây SLD...</div>';
+    host.innerHTML = '<div class="p-6 text-center text-xs text-slate-400">⏳ Đang tải phân tích sơ đồ trạm...</div>';
     return;
   }
 
+  const mb = pv.metrics_before || {}, ma = pv.metrics_after || {}, dt = pv.delta || {};
+  const g = pv.guards || { ok: true, errors: [] };
+  const savedDraft = code && b?.stack?.length === 0 ? _rsReadLocalDraft(code) : null;
+  const fbFailed = lvStudioState.lastCommitResult && lvStudioState.lastCommitResult.synced_firebase === false;
+  const fmtChg = (a, b2, unit) => (a !== undefined && b2 !== undefined && a !== b2) ? `${a}${unit} → <b>${b2}${unit}</b>` : `<b>${b2 ?? a ?? 0}${unit}</b>`;
+  const diagItems = pv.diagnostic_items || [];
+  const activeIssuesCount = diagItems.filter(it => !it.dismissed).length;
+
+  const summaryHtml = `
+    <div class="px-3 py-2 bg-slate-50 border-b border-slate-200 space-y-1.5 shrink-0">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-700">
+          <span>📉 ΔU Max: ${fmtChg(mb.vdrop_max_pct, ma.vdrop_max_pct, '%')}</span>
+          <span>⚡ Tổn thất: ${fmtChg(mb.loss_kw, ma.loss_kw, ' kW')}</span>
+          <span>🔌 Cô lập: <b class="${(ma.island_poles_cnt || 0) > 0 ? 'text-rose-700' : 'text-emerald-700'}">${ma.island_poles_cnt ?? 0} cột (${ma.disconnected_kva ?? 0} kVA)</b></span>
+        </div>
+        <span class="px-2 py-0.5 rounded-full font-bold text-[10px] ${g.ok ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-rose-100 text-rose-900 border border-rose-400'}">${g.ok ? '✅ Sẵn sàng lưu' : '🛑 Chưa đạt điều kiện lưu'}</span>
+      </div>
+      ${!g.ok && g.errors?.length ? `<div class="px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-300 text-[11px] text-rose-900 font-semibold">🛑 ${_rsEsc(g.errors.join(' • '))}</div>` : ''}
+      ${fbFailed ? `<div class="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-400 text-[11px] text-amber-950 flex items-center justify-between gap-2"><span>⚠️ SQLite đã lưu nhưng đồng bộ Firebase thất bại!</span><button type="button" onclick="resyncLvStudioFirebase()" class="px-2 py-0.5 rounded bg-amber-600 text-white font-bold cursor-pointer">☁️ Đẩy lại</button></div>` : ''}
+      ${savedDraft ? `<div class="px-2.5 py-1.5 rounded-lg bg-sky-50 border border-sky-300 text-[11px] text-sky-900 flex items-center justify-between gap-2"><span>💾 Còn bản nháp chưa lưu trên máy (${new Date(savedDraft.ts).toLocaleString('vi-VN')})</span><div class="flex gap-1"><button type="button" onclick="restoreLvStudioLocalDraft('${_rsEsc(code)}')" class="px-2 py-0.5 rounded bg-[#164397] text-white font-bold cursor-pointer">Khôi phục</button><button type="button" onclick="dismissLvStudioLocalDraft('${_rsEsc(code)}')" class="px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-700 font-semibold cursor-pointer">Bỏ qua</button></div></div>` : ''}
+    </div>`;
+
   const tabs = [
-    { key: 'sld', lbl: `🌿 Sơ đồ Cây SLD` },
-    { key: 'unmatched', lbl: `👥 KH Lệch cột (${(pv.unmatched_customers || []).length})` },
+    { key: 'issues', lbl: `🔧 Việc cần sửa (${activeIssuesCount})` },
+    { key: 'sld', lbl: `🌿 Cây Sơ đồ` },
     { key: 'obs', lbl: `📉 Soi ΔU (${(pv.vdrop_obs_points || []).length})` },
+    { key: 'unmatched', lbl: `👥 KH Lệch cột (${(pv.unmatched_customers || []).length})` },
     { key: 'transfer', lbl: `🌐 Liên trạm` },
   ];
-  const hdrTabs = `<div class="px-3 py-1.5 border-b bg-slate-50 flex flex-wrap items-center gap-1.5">${tabs.map(t => {
+  const hdrTabs = `<div class="px-3 py-1.5 border-b border-slate-200 bg-white flex flex-wrap items-center gap-1.5 shrink-0">${tabs.map(t => {
     const on = lvStudioState.rightTab === t.key;
-    return `<button type="button" onclick="rsSetRightTab('${t.key}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${on ? 'bg-[#164397] text-white' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'}">${t.lbl}</button>`;
+    const badgeAlert = t.key === 'issues' && activeIssuesCount > 0 && !on ? 'border-rose-300 bg-rose-50 text-rose-900' : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100';
+    return `<button type="button" onclick="rsSetRightTab('${t.key}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border ${on ? 'bg-[#164397] text-white border-[#164397] shadow-sm' : badgeAlert}">${t.lbl}</button>`;
   }).join('')}</div>`;
 
   let bodyHtml = '';
-  if (lvStudioState.rightTab === 'sld') {
+  if (lvStudioState.rightTab === 'issues') {
+    bodyHtml = _rsBuildIssuesTabHtml(pv);
+  } else if (lvStudioState.rightTab === 'sld') {
     bodyHtml = _rsBuildSldTreeHtml(pv);
   } else if (lvStudioState.rightTab === 'unmatched') {
     const list = pv.unmatched_customers || [];
@@ -1808,7 +1789,58 @@ function _rsRenderRightPane() {
     </div>` : '<div class="p-6 text-center text-xs text-slate-400">⏳ Đang tính tác động liên trạm...</div>';
   }
 
-  host.innerHTML = `${hdrTabs}<div class="flex-1 overflow-y-auto">${bodyHtml}</div>`;
+  host.innerHTML = `${summaryHtml}${hdrTabs}<div class="flex-1 overflow-y-auto">${bodyHtml}</div>`;
+}
+
+function _rsBuildIssuesTabHtml(pv) {
+  const items = (pv.diagnostic_items || []).slice();
+  if (!items.length) {
+    return `<div class="p-6 text-center space-y-3">
+      <div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-emerald-100 text-2xl">✅</div>
+      <div class="font-extrabold text-sm text-emerald-900">Sơ đồ trạm đã chuẩn!</div>
+      <div class="text-xs text-slate-600 max-w-sm mx-auto">Không phát hiện cột đứt mạch, trùng tọa độ GPS, lệch sụt áp đo xa hay khách hàng gắn sai cột trên trạm này.</div>
+      <button type="button" onclick="rsSetRightTab('sld')" class="px-3 py-1.5 rounded-lg bg-[#164397] text-white text-xs font-bold cursor-pointer">Xem Sơ đồ Cây →</button>
+    </div>`;
+  }
+  const sevRank = s => (s === 'error' ? 0 : (s === 'warning' ? 1 : 2));
+  items.sort((a, b) => (Number(Boolean(a.dismissed)) - Number(Boolean(b.dismissed))) || (sevRank(a.severity) - sevRank(b.severity)));
+
+  const sevMeta = s => {
+    if (s === 'error') return { icon: '🔴', label: 'Nghiêm trọng', card: 'border-rose-300 bg-rose-50/70', tag: 'bg-rose-100 text-rose-900 border-rose-300' };
+    if (s === 'warning') return { icon: '🟠', label: 'Cần kiểm tra', card: 'border-amber-300 bg-amber-50/70', tag: 'bg-amber-100 text-amber-900 border-amber-300' };
+    return { icon: '🔵', label: 'Lưu ý', card: 'border-sky-300 bg-sky-50/70', tag: 'bg-sky-100 text-sky-900 border-sky-300' };
+  };
+
+  return `<div class="p-3 space-y-2.5">${items.map((it, idx) => {
+    const m = sevMeta(it.severity);
+    const isSel = it.id === lvStudioState.selectedDiagId;
+    const ring = isSel ? 'ring-2 ring-[#164397] shadow-md' : 'shadow-sm';
+    const dim = it.dismissed ? 'opacity-55' : '';
+    const acts = (it.actions || []).map((a, ai) =>
+      `<button type="button" onclick="rsRunDiagnosticAction('${_rsEsc(it.id)}', ${ai})" class="px-2.5 py-1 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">${_rsEsc(a.label || a.type)}</button>`
+    ).join('');
+    const dismissBtn = (it.dismissible && !it.dismissed)
+      ? `<button type="button" onclick="rsRunDiagnosticAction('${_rsEsc(it.id)}', -1)" class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer">✓ Đúng thực tế (Bỏ qua)</button>`
+      : '';
+
+    return `<div class="rounded-xl border p-3 transition ${m.card} ${ring} ${dim}">
+      <div class="flex items-start justify-between gap-2">
+        <div class="space-y-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold ${m.tag}">${m.icon} #${idx + 1} • ${m.label}</span>
+            ${it.dismissed ? '<span class="text-[10px] font-bold text-slate-500">(Đã bỏ qua)</span>' : ''}
+          </div>
+          <div class="font-extrabold text-xs text-slate-900 leading-snug">${_rsEsc(it.title)}</div>
+          <div class="text-[11px] text-slate-700 leading-relaxed">${_rsEsc(it.diagnosis_hint || '')}</div>
+        </div>
+      </div>
+      <div class="mt-2.5 pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-1.5">
+        <button type="button" onclick="rsFocusDiagnostic('${_rsEsc(it.id)}', true)" class="px-2 py-1 rounded-lg bg-white hover:bg-sky-50 border border-slate-300 text-[#164397] text-[11px] font-bold cursor-pointer">🎯 Soi vị trí</button>
+        ${acts}
+        ${dismissBtn}
+      </div>
+    </div>`;
+  }).join('')}</div>`;
 }
 
 function _rsBuildTthtSubRowsHtml(subs, query) {
@@ -1842,6 +1874,17 @@ function _rsBuildSldTreeHtml(pv) {
   });
   (t.edges || []).forEach(e => { if (!e.is_tie && !e.is_open_switch && e.to) edgeByTo[e.to] = e; });
   const selPole = lvStudioState.selectedItem?.kind === 'pole' ? lvStudioState.selectedItem.so_cot : '';
+  const discPoles = poles.filter(p => p.is_disconnected);
+  const discBlock = discPoles.length ? `<div class="border-2 border-rose-300 rounded-xl p-2.5 bg-rose-50/70">
+    <div class="font-extrabold text-xs text-rose-900 mb-1.5 flex items-center justify-between">
+      <span>🔴 Cột đứt mạch chưa nối nguồn (${discPoles.length} cột)</span>
+      <span class="text-[11px]">${discPoles.reduce((s, p) => s + Number(p.local_kva || p.subtree_kva || 0), 0).toFixed(2)} kVA</span>
+    </div>
+    <div class="space-y-1">${discPoles.map(p => `<button type="button" onclick="rsSelectAndZoomPole('${_rsEsc(p.so_cot)}')" class="w-full text-left px-2 py-1 rounded-lg border text-[11px] flex items-center justify-between gap-1.5 cursor-pointer ${p.so_cot === selPole ? 'bg-rose-700 text-white border-rose-800' : 'bg-white border-rose-200 hover:bg-rose-100 text-rose-950'}">
+      <span>🔌 <b>${_rsEsc(p.so_cot)}</b> (Lộ ${_rsEsc(p.feeder || '?')})</span>
+      <span class="num font-semibold">${p.subtree_kva ?? 0} kVA</span>
+    </button>`).join('')}</div>
+  </div>` : '';
 
   const renderNode = (p, lvl, fd, vis) => {
     if (vis.has(p.so_cot)) return '';
@@ -1861,8 +1904,8 @@ function _rsBuildSldTreeHtml(pv) {
     </div>`;
   };
 
-  return `<div class="p-3 space-y-2.5">${(t.feeders || []).map(f => {
-    const fPoles = byFd[f.feeder] || [];
+  return `<div class="p-3 space-y-2.5">${discBlock}${(t.feeders || []).map(f => {
+    const fPoles = (byFd[f.feeder] || []).filter(p => !p.is_disconnected);
     const roots = fPoles.filter(p => !p.parent || !fPoles.some(x => x.so_cot === p.parent));
     const vis = new Set();
     return `<div class="border border-slate-200 rounded-xl p-2.5 bg-white">
@@ -1896,7 +1939,7 @@ document.addEventListener('keydown', ev => {
       rsSetCursorMode('inspect');
     } else if (lvStudioState.selectedDiagId) {
       lvStudioState.selectedDiagId = null;
-      _rsRenderFocusBar();
+      _rsRenderRightPane();
       _rsRenderStudioMap();
     } else if (lvStudioState.selectedItem) {
       lvStudioState.selectedItem = null;
