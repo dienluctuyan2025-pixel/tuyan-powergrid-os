@@ -296,6 +296,49 @@ def get_bm2_station_wires(conn: Any, ttht_ma_tram: str) -> Dict[str, Dict[str, A
     return out
 
 
+def get_cad_span_wires(conn: Any, ma_diem_do: str) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """Return {(u, v): {wire_type, raw_wire, is_2wire, is_av, feeder}} extracted from LV CAD DWG."""
+    out: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    try:
+        rows = conn.execute(
+            "SELECT u_pole, v_pole, feeder, wire_type, raw_wire, is_2wire, is_av FROM lv_cad_span_wires WHERE ma_diem_do = ?",
+            (ma_diem_do.strip(),),
+        ).fetchall()
+    except Exception:
+        return out
+    for r in rows:
+        u = str(r["u_pole"] or "").strip().upper()
+        v = str(r["v_pole"] or "").strip().upper()
+        wt = normalize_wire_type(r["wire_type"], default="ABC70")
+        info = {
+            "wire_type": wt,
+            "raw_wire": str(r["raw_wire"] or wt),
+            "is_2wire": bool(r["is_2wire"]),
+            "is_av": bool(r["is_av"]),
+            "feeder": str(r["feeder"] or "").strip().upper(),
+        }
+        out[(u, v)] = info
+        out[(v, u)] = info
+    return out
+
+
+def get_wire_triangulation(conn: Any, ma_diem_do: str) -> Dict[str, Dict[str, Any]]:
+    """Return {feeder: {grade, recommended_wire, cad_trunk_wire, has_scl_done, scl_wires, note}}."""
+    out: Dict[str, Dict[str, Any]] = {}
+    try:
+        rows = conn.execute(
+            "SELECT feeder, grade, recommended_wire, cad_trunk_wire, has_scl_done, scl_wires, note FROM lv_wire_triangulation WHERE ma_diem_do = ?",
+            (ma_diem_do.strip(),),
+        ).fetchall()
+    except Exception:
+        return out
+    for r in rows:
+        fd = str(r["feeder"] or "").strip().upper()
+        if fd:
+            out[fd] = dict(r)
+    return out
+
+
 def get_span_wire_overrides(conn: Any, ma_diem_do: str) -> Dict[Tuple[str, str], str]:
     """Return {(pole_from, pole_to): wire_type} manual overrides for a station."""
     _ensure_tables(conn)
@@ -487,6 +530,15 @@ def resolve_station_conductors(
             span_overrides[(u_s, v_s)] = norm_w
             span_overrides[(v_s, u_s)] = norm_w
     bm2_wires = get_bm2_station_wires(conn, ttht_ma_tram)
+    cad_spans = get_cad_span_wires(conn, ma_diem_do)
+    tri_map = get_wire_triangulation(conn, ma_diem_do)
+    _CAD_TRUSTED_GRADES = {
+        "A1_TRIPLE_MATCH",
+        "A2_CAD_EQ_BM2",
+        "B1_CAD_DX_BEAT_BM2",
+        "B2_CAD_RESCUED_TIER4_DX",
+        "B3_CAD_RESCUED_TIER4",
+    }
     explicit = explicit_feeder_wires or {}
     f_currents = feeder_currents_a or {}
     f_vdrops = feeder_vdrop_inputs or {}
@@ -510,6 +562,10 @@ def resolve_station_conductors(
                 p_kw, l_km, du_v_val = vd_item[0], vd_item[1], vd_item[2]
                 cal_w = calibrate_wire_by_vdrop(p_kw, l_km, du_v_val)
 
+        tri = tri_map.get(fd) or {}
+        tri_grade = str(tri.get("grade") or "")
+        cad_trunk_w = str(tri.get("cad_trunk_wire") or "")
+
         if fd in explicit and explicit[fd]:
             w = normalize_wire_type(explicit[fd], default=default_trunk_wire)
             feeder_wire_info[fd] = {
@@ -518,6 +574,34 @@ def resolve_station_conductors(
                 "tier": 1,
                 "raw": explicit[fd],
                 "verified": True,
+                "tri_grade": tri_grade,
+            }
+        elif tri_grade == "A3_UPGRADED_CONFIRMED_BM2" and fd in bm2_wires:
+            w = bm2_wires[fd]["wire_type"]
+            feeder_wire_info[fd] = {
+                "wire_type": w,
+                "source": "Đã nâng cấp sau 2022 (BM2 + Đo xa)",
+                "tier": 2,
+                "raw": f"BM2={w}, CAD cũ={cad_trunk_w}",
+                "verified": True,
+                "tri_grade": tri_grade,
+            }
+        elif tri_grade in _CAD_TRUSTED_GRADES and cad_trunk_w in CONDUCTOR_SPECS:
+            w = normalize_wire_type(cad_trunk_w, default=default_trunk_wire)
+            src_map = {
+                "A1_TRIPLE_MATCH": "CAD + BM2 + Đo xa (3 nguồn)",
+                "A2_CAD_EQ_BM2": "CAD = BM2 (Đồng thuận)",
+                "B1_CAD_DX_BEAT_BM2": f"CAD + Đo xa xác nhận (Lệch BM2: {bm2_wires[fd]['wire_type']})" if fd in bm2_wires else "CAD + Đo xa xác nhận",
+                "B2_CAD_RESCUED_TIER4_DX": "CAD cứu Tier 4 + Đo xa",
+                "B3_CAD_RESCUED_TIER4": "Đồ thị CAD 2022 (Bổ sung BM2 thiếu)",
+            }
+            feeder_wire_info[fd] = {
+                "wire_type": w,
+                "source": src_map[tri_grade],
+                "tier": 2,
+                "raw": f"CAD={w}" + (f", ΔU={du_v_val:.1f}V" if du_v_val > 0 else ""),
+                "verified": True,
+                "tri_grade": tri_grade,
             }
         elif cal_w and (fd not in bm2_wires or allow_override_bm2 or bm2_wires[fd]["wire_type"] == cal_w):
             # Tier 2: Physical voltage drop from Doxa2 (multi-point slope or >=4.5% anomaly when overriding BM2)
@@ -596,6 +680,25 @@ def resolve_station_conductors(
                 "tier": 1,
             }
             tier_counts[1] += 1
+            continue
+
+        tri_fd = tri_map.get(fd) or {}
+        tri_grade_sp = str(tri_fd.get("grade") or "")
+        cad_sp = cad_spans.get((u, v)) or cad_spans.get((v, u))
+        if cad_sp and tri_grade_sp in _CAD_TRUSTED_GRADES and not (fd in explicit and explicit[fd]):
+            w_cad = normalize_wire_type(cad_sp["wire_type"], default=default_trunk_wire)
+            src_cad = "CAD chi tiết (2 dây)" if cad_sp.get("is_2wire") else (
+                "CAD chi tiết (Dây trần AV)" if cad_sp.get("is_av") else "CAD chi tiết từng đoạn"
+            )
+            span_wire_map[(u, v)] = {
+                "wire_type": w_cad,
+                "spec": CONDUCTOR_SPECS.get(w_cad, CONDUCTOR_SPECS["ABC70"]),
+                "source": src_cad,
+                "tier": 2,
+                "raw_wire": cad_sp.get("raw_wire", w_cad),
+                "is_2wire": bool(cad_sp.get("is_2wire")),
+            }
+            tier_counts[2] += 1
             continue
 
         f_info = feeder_wire_info.get(fd)

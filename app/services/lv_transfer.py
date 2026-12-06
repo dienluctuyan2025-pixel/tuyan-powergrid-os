@@ -1699,6 +1699,8 @@ def _build_lv_tree_and_bfs(
                     "wire_type": e_wire,
                     "wire_source": sw.get("source", "Mặc định"),
                     "wire_tier": sw.get("tier", 4),
+                    "cad_raw_wire": sw.get("raw_wire", ""),
+                    "is_2wire": bool(sw.get("is_2wire", False)),
                     "length_m": round(span_km_map.get((fd, cur), span_km_map.get(cur, 0.04)) * 1000.0, 1),
                     "i_amp": e_i_amp,
                     "ampacity": e_ampacity,

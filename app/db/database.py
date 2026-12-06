@@ -596,6 +596,32 @@ def init_db() -> None:
             feeder_vdrop_count INTEGER DEFAULT 0,
             status TEXT DEFAULT 'ok'
         );
+
+        CREATE TABLE IF NOT EXISTS lv_cad_span_wires (
+            ma_diem_do TEXT NOT NULL,
+            u_pole TEXT NOT NULL,
+            v_pole TEXT NOT NULL,
+            feeder TEXT DEFAULT '',
+            wire_type TEXT NOT NULL,
+            raw_wire TEXT DEFAULT '',
+            is_2wire INTEGER DEFAULT 0,
+            is_av INTEGER DEFAULT 0,
+            origin TEXT DEFAULT '',
+            PRIMARY KEY (ma_diem_do, u_pole, v_pole)
+        );
+
+        CREATE TABLE IF NOT EXISTS lv_wire_triangulation (
+            ma_diem_do TEXT NOT NULL,
+            feeder TEXT NOT NULL,
+            grade TEXT DEFAULT '',
+            recommended_wire TEXT DEFAULT '',
+            cad_trunk_wire TEXT DEFAULT '',
+            has_scl_done INTEGER DEFAULT 0,
+            scl_wires TEXT DEFAULT '',
+            note TEXT DEFAULT '',
+            updated_at TEXT DEFAULT '',
+            PRIMARY KEY (ma_diem_do, feeder)
+        );
         """
     )
     # Remove accidental empty root sqlite file if present
