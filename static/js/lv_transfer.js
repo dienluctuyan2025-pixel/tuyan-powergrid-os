@@ -598,7 +598,7 @@ function renderLvTabContent(preserveScenario = false) {
             <button type="button" onclick="openLvTopologyOverrideModal()" class="px-3 py-1 rounded-lg bg-[#164397] hover:bg-[#103274] text-white text-[11px] font-bold cursor-pointer">🛠️ Sửa sơ đồ</button>
           </div>
         </div>
-        ${bridges.length ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[11px] font-bold text-rose-800">Nối nhanh đoạn đứt:</span>${bridges.slice(0, 3).map((b, bi) => `<button type="button" onclick="quickConnectLvBridge(${bi})" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer shadow-sm">⚡ Nối ${_lvEsc(b.from)} ↔ ${_lvEsc(b.to)} (${_lvEsc(b.cluster_kva)} kVA)</button>`).join('')}</div>` : ''}
+        ${bridges.length ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-[11px] font-bold text-rose-800">Nối nhanh đoạn đứt:</span>${bridges.slice(0, 3).map((b, bi) => `<button type="button" onclick="quickConnectLvBridge(${bi})" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer shadow-sm">⚡ Nối ${_lvEsc(b.label || `${b.from} ↔ ${b.to}`)}</button>`).join('')}</div>` : ''}
         <ul class="space-y-1 text-[11px] list-none pl-1">${realWarns.map(renderAnomLi).join('')}</ul>
         ${infoNotes.length ? `<details class="pt-0.5"><summary class="cursor-pointer text-[11px] font-semibold text-slate-600 hover:text-slate-900 select-none">ℹ️ Xem thêm ${infoNotes.length} ghi chú kỹ thuật (máy đã tự xử lý) ▾</summary><ul class="mt-1.5 space-y-1 text-[11px] text-slate-700 list-none pl-1">${infoNotes.map(renderAnomLi).join('')}</ul></details>` : ''}
       </div>`;
@@ -2160,11 +2160,12 @@ window.toggleLvConnectMode = function () {
   _renderLvLeafletMap(lvTabState.data);
 };
 
-async function _persistLvConnectPair(poleA, poleB, customNote = '') {
+async function _persistLvConnectPairs(pairs, customNote = '') {
   const d = lvTabState.data;
   if (!d) return;
   const maDiemDo = d.station?.ma_diem_do || d.ma_diem_do || '';
-  if (!maDiemDo || !poleA || !poleB || poleA === poleB) return;
+  const validPairs = (pairs || []).filter(p => Array.isArray(p) && p.length === 2 && p[0] && p[1] && p[0] !== p[1]);
+  if (!maDiemDo || !validPairs.length) return;
   if (_isLvGuestSimMode()) {
     if (typeof openAdminPinModal === 'function') {
       openAdminPinModal('Để lưu nối cột vĩnh viễn lên hệ thống, vui lòng nhập PIN Quản trị.');
@@ -2175,8 +2176,11 @@ async function _persistLvConnectPair(poleA, poleB, customNote = '') {
   }
   const ov = d.topology_override || {};
   const nextEdges = (ov.connect_edges || []).map(p => [p[0], p[1]]);
-  const exists = nextEdges.some(p => (p[0] === poleA && p[1] === poleB) || (p[0] === poleB && p[1] === poleA));
-  if (!exists) nextEdges.push([poleA, poleB]);
+  validPairs.forEach(([u, v]) => {
+    if (!nextEdges.some(p => (p[0] === u && p[1] === v) || (p[0] === v && p[1] === u))) {
+      nextEdges.push([u, v]);
+    }
+  });
   const res = await fetch('/api/capacity/lv-topology-override', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -2185,7 +2189,7 @@ async function _persistLvConnectPair(poleA, poleB, customNote = '') {
       root_pole: ov.root_pole || '',
       pole_feeders: ov.pole_feeders || {},
       connect_edges: nextEdges,
-      note: customNote || ov._note || `Nối trực tiếp ${poleA} ↔ ${poleB}`,
+      note: customNote || ov._note || `Nối trực tiếp ${validPairs.map(p => `${p[0]}↔${p[1]}`).join(', ')}`,
     }),
   });
   if (!res.ok) {
@@ -2199,9 +2203,11 @@ async function _persistLvConnectPair(poleA, poleB, customNote = '') {
 
 window.quickConnectLvBridge = async function (idx) {
   const b = (lvTabState.data?.disconnected_bridges || [])[idx];
-  if (!b || !b.from || !b.to) return;
-  if (!confirm(`Xác nhận nối đoạn đứt ${b.from} ↔ ${b.to} (${b.cluster_poles} cột, ${b.cluster_kva} kVA) và tính lại?`)) return;
-  await _persistLvConnectPair(b.from, b.to, `Nối nhanh cụm đứt ${b.from} ↔ ${b.to}`);
+  if (!b) return;
+  const pairs = (b.pairs && b.pairs.length) ? b.pairs : (b.from && b.to ? [[b.from, b.to]] : []);
+  if (!pairs.length) return;
+  if (!confirm(`Xác nhận nối đoạn đứt ${b.label || `${b.from} ↔ ${b.to}`} (${b.cluster_kva} kVA) và tính lại?`)) return;
+  await _persistLvConnectPairs(pairs, `Nối nhanh cụm đứt ${b.label || `${b.from} ↔ ${b.to}`}`);
 };
 
 async function _handleLvConnectPoleClick(poleName) {
@@ -2224,7 +2230,7 @@ async function _handleLvConnectPoleClick(poleName) {
     if (ht) ht.innerHTML = '🔗 Chế độ Nối dây: Bấm vào Cột thứ 1 trên bản đồ';
     return;
   }
-  await _persistLvConnectPair(first, poleName);
+  await _persistLvConnectPairs([[first, poleName]]);
 }
 
 function resetLvMapView() {
