@@ -564,12 +564,16 @@ function renderLvTabContent(preserveScenario = false) {
       const topoAnoms = anoms.filter(a => !String(a.code || '').startsWith('WIRE_'));
       const wireAnoms = anoms.filter(a => String(a.code || '').startsWith('WIRE_'));
       const hasWarn = anoms.some(a => a.severity === 'warning');
+      const warnCount = anoms.filter(a => a.severity === 'warning').length;
+      const infoCount = anoms.length - warnCount;
       const boxCls = hasOv && !wireAnoms.length
         ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
         : (hasWarn ? 'bg-amber-50 border-amber-400 text-amber-950' : 'bg-sky-50 border-sky-200 text-slate-800');
       const titleTxt = hasOv
         ? `✅ Đã xác nhận Topo TTHT • Còn ${wireAnoms.length ? `${wireAnoms.length} ghi chú dây & ` : ''}${topoAnoms.length} ghi chú gốc để tham khảo`
-        : `⚠️ Phát hiện ${anoms.length} cảnh báo / ghi chú Bất thường Sơ đồ (${topoAnoms.length}) & Tiết diện dây (${wireAnoms.length})`;
+        : (hasWarn
+            ? `⚠️ Phát hiện ${warnCount} khiếm khuyết cần kiểm tra${infoCount ? ` (+ ${infoCount} ghi chú cấu trúc)` : ''}`
+            : `ℹ️ Ghi chú cấu trúc lưới TTHT (${infoCount} mục bình thường — không phải lỗi)`);
       const renderAnomLi = (a) => {
         const icon = a.severity === 'warning' ? '⚠️' : 'ℹ️';
         const tag = String(a.code || '').startsWith('WIRE_')
@@ -2336,6 +2340,15 @@ function _renderLvLeafletMap(d) {
     sharedOffsetPolylines.forEach(item => item.pl.setLatLngs(_calcOffsetLatLngs(item.p1, item.p2, item.offsetPx)));
   });
 
+  // Draw quarantined TTHT loop chords with purple dashed line so map visually shows 100% TTHT links without breaking radial BFS
+  (d.chord_loop_edges || []).forEach(c => {
+    const p1 = pmap[c.from];
+    const p2 = pmap[c.to];
+    if (!p1 || !p2 || !p1.lat || !p1.lon || !p2.lat || !p2.lon) return;
+    L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], { color: '#9333ea', weight: 2.2, dashArray: '3, 5', opacity: 0.85 })
+      .addTo(map).bindTooltip(`🔁 Cạnh vòng TTHT tách tia: ${c.from} ↔ ${c.to} (${c.length_m || '?'}m — tách khỏi BFS để giữ cây hình tia)`);
+  });
+
   // Group spans by undirected pole pair so shared 2-feeder/3-feeder spans draw parallel colored lines instead of overlapping
   const spanGroups = new Map();
   (d.edges || []).forEach(e => {
@@ -2791,7 +2804,8 @@ function _renderLvLeafletMap(d) {
   // Dynamic Legend update
   const leg = document.getElementById('lvMapLegend');
   if (leg) {
-    const tbaLegRow = `<div class="flex flex-wrap items-center gap-x-2.5 pt-0.5 mt-0.5 border-t border-slate-200 text-[9.5px] text-slate-700"><span><span class="inline-block w-2.5 h-2.5 rounded-sm bg-rose-50 border-2 border-rose-700 align-middle mr-1"></span>TBA Nguồn (IEC)</span><span><span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-50 border-2 border-emerald-700 align-middle mr-1"></span>TBA Nhận</span><span><span class="inline-block w-2.5 h-2.5 rounded-full align-middle mr-1 border border-slate-400" style="background:conic-gradient(#2563eb 0 180deg,#dc2626 180deg 360deg)"></span>Cột/Dây đi chung</span><span><span class="inline-block w-3 border-b-2 border-dashed border-red-600 align-middle mr-1"></span>Đứt mạch TBA</span></div>`;
+    const chordLegItem = (d.chord_loop_edges && d.chord_loop_edges.length) ? `<span><span class="inline-block w-3 border-b-2 border-dashed border-purple-600 align-middle mr-1"></span>Cạnh vòng TTHT</span>` : '';
+    const tbaLegRow = `<div class="flex flex-wrap items-center gap-x-2.5 pt-0.5 mt-0.5 border-t border-slate-200 text-[9.5px] text-slate-700"><span><span class="inline-block w-2.5 h-2.5 rounded-sm bg-rose-50 border-2 border-rose-700 align-middle mr-1"></span>TBA Nguồn (IEC)</span><span><span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-50 border-2 border-emerald-700 align-middle mr-1"></span>TBA Nhận</span><span><span class="inline-block w-2.5 h-2.5 rounded-full align-middle mr-1 border border-slate-400" style="background:conic-gradient(#2563eb 0 180deg,#dc2626 180deg 360deg)"></span>Cột/Dây đi chung</span><span><span class="inline-block w-3 border-b-2 border-dashed border-red-600 align-middle mr-1"></span>Đứt mạch TBA</span>${chordLegItem}</div>`;
     if (lvTabState.mapLayer === 'loading') {
       leg.innerHTML = `<div class="font-bold text-slate-800 mb-0.5">🔥 Nhiệt Mang tải Dây (%I / I<sub>đm</sub>)</div>
         <div class="flex flex-wrap gap-x-2.5"><span><span class="inline-block w-2.5 h-1 bg-[#16a34a] align-middle mr-1"></span>&lt;50%</span><span><span class="inline-block w-2.5 h-1 bg-[#eab308] align-middle mr-1"></span>50–80%</span><span><span class="inline-block w-2.5 h-1 bg-[#f97316] align-middle mr-1"></span>80–100%</span><span><span class="inline-block w-2.5 h-1 bg-[#dc2626] align-middle mr-1"></span>&gt;100% (Quá tải)</span></div>${tbaLegRow}`;
@@ -3277,10 +3291,12 @@ window.openLvTopologyOverrideModal = function () {
     poles.map(sc => `<option value="${_lvEsc(sc)}">${_lvEsc(sc)}</option>`)
   ).join('');
 
+  const warnAnoms = anoms.filter(a => a.severity === 'warning');
+  const infoAnoms = anoms.filter(a => a.severity !== 'warning');
   const anomHtml = anoms.length ? `
-    <div class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-950 space-y-1.5 max-h-40 overflow-y-auto">
-      <div class="font-extrabold">⚠️ Vì sao hộp này hiện lên? Hệ thống phát hiện ${anoms.length} bất thường trên TTHT:</div>
-      <ul class="list-disc pl-4 space-y-1">${anoms.map(a => `<li><b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul>
+    <div class="rounded-xl border ${warnAnoms.length ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-sky-200 bg-sky-50 text-slate-800'} p-3 text-[11px] space-y-1.5 max-h-40 overflow-y-auto">
+      <div class="font-extrabold">${warnAnoms.length ? `⚠️ Vì sao hộp này hiện lên? Phát hiện ${warnAnoms.length} cảnh báo/khiếm khuyết trên TTHT${infoAnoms.length ? ` (+ ${infoAnoms.length} ghi chú cấu trúc)` : ''}:` : `ℹ️ Ghi chú cấu trúc lưới bình thường (${infoAnoms.length} mục — không phải lỗi):`}</div>
+      <ul class="list-disc pl-4 space-y-1">${anoms.map(a => `<li>${a.severity === 'warning' ? '⚠️' : 'ℹ️'} <b>${_lvEsc(a.title)}:</b> ${_lvEsc(a.detail)}</li>`).join('')}</ul>
     </div>` : '';
 
   const modal = document.createElement('div');

@@ -355,6 +355,37 @@ def get_span_wire_overrides(conn: Any, ma_diem_do: str) -> Dict[Tuple[str, str],
     return out
 
 
+def _sync_span_wires_firebase(db: Any, code: str) -> None:
+    """Mirror per-station span wire overrides to Firebase RTDB so edits persist across Vercel restarts."""
+    try:
+        from app.db.firebase_sync import fb_delete_record, fb_is_enabled, fb_put_record
+        if not fb_is_enabled():
+            return
+        rows = db.execute(
+            "SELECT pole_from, pole_to, wire_type, note, updated_at FROM lv_span_wire_overrides WHERE ma_diem_do=? ORDER BY pole_from, pole_to",
+            (code,),
+        ).fetchall()
+        if not rows:
+            fb_delete_record("lv_span_wire_overrides", code)
+            return
+        fb_put_record("lv_span_wire_overrides", code, {
+            "ma_diem_do": code,
+            "updated_at": datetime.now().isoformat(timespec="seconds"),
+            "spans": [
+                {
+                    "pole_from": r["pole_from"] if isinstance(r, dict) else r[0],
+                    "pole_to": r["pole_to"] if isinstance(r, dict) else r[1],
+                    "wire_type": r["wire_type"] if isinstance(r, dict) else r[2],
+                    "note": (r["note"] if isinstance(r, dict) else r[3]) or "",
+                    "updated_at": (r["updated_at"] if isinstance(r, dict) else r[4]) or "",
+                }
+                for r in rows
+            ],
+        })
+    except Exception:
+        pass
+
+
 def save_span_wire_overrides_batch(
     ma_diem_do: str,
     spans: List[Tuple[str, str]],
@@ -373,6 +404,7 @@ def save_span_wire_overrides_batch(
             cur = db.execute("DELETE FROM lv_span_wire_overrides WHERE ma_diem_do=?", (code,))
             if own_conn:
                 db.commit()
+            _sync_span_wires_firebase(db, code)
             return {"status": "reset_all", "ma_diem_do": code, "count": int(cur.rowcount or 0)}
 
         clean_spans = [(str(u).strip(), str(v).strip()) for u, v in spans if str(u).strip() and str(v).strip()]
@@ -390,6 +422,7 @@ def save_span_wire_overrides_batch(
                 )
             if own_conn:
                 db.commit()
+            _sync_span_wires_firebase(db, code)
             return {"status": "deleted", "ma_diem_do": code, "count": len(clean_spans)}
 
         norm_w = normalize_wire_type(wire_type, default="ABC70")
@@ -407,6 +440,7 @@ def save_span_wire_overrides_batch(
         )
         if own_conn:
             db.commit()
+        _sync_span_wires_firebase(db, code)
         return {
             "status": "saved",
             "ma_diem_do": code,

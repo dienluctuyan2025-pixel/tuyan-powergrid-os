@@ -158,6 +158,48 @@ def fb_hydrate_sqlite(conn: Any) -> None:
                 """,
                 (ov.get("ma_diem_do"), ov.get("override_json", "{}"), ov.get("note", ""), ov.get("updated_at", "")),
             )
+
+    wire_ovs = state.get("lv_span_wire_overrides") or {}
+    if isinstance(wire_ovs, dict) and wire_ovs:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS lv_span_wire_overrides (
+                ma_diem_do TEXT NOT NULL,
+                pole_from TEXT NOT NULL,
+                pole_to TEXT NOT NULL,
+                wire_type TEXT NOT NULL,
+                note TEXT DEFAULT '',
+                updated_at TEXT DEFAULT '',
+                PRIMARY KEY (ma_diem_do, pole_from, pole_to)
+            )
+            """
+        )
+        for st_obj in wire_ovs.values():
+            if not isinstance(st_obj, dict) or not st_obj.get("ma_diem_do"):
+                continue
+            code_w = str(st_obj["ma_diem_do"]).strip()
+            spans_w = st_obj.get("spans") or []
+            if not isinstance(spans_w, list):
+                continue
+            conn.execute("DELETE FROM lv_span_wire_overrides WHERE ma_diem_do=?", (code_w,))
+            for sp in spans_w:
+                if not isinstance(sp, dict) or not sp.get("pole_from") or not sp.get("pole_to") or not sp.get("wire_type"):
+                    continue
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO lv_span_wire_overrides
+                        (ma_diem_do, pole_from, pole_to, wire_type, note, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        code_w,
+                        str(sp["pole_from"]).strip(),
+                        str(sp["pole_to"]).strip(),
+                        str(sp["wire_type"]).strip(),
+                        str(sp.get("note") or ""),
+                        str(sp.get("updated_at") or ""),
+                    ),
+                )
     conn.commit()
 
 

@@ -29,6 +29,15 @@ from app.services.ttht_sync import (
     haversine_km,
 )
 
+def _exact_gps_dist_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Precise GPS distance in km (sub-meter accuracy without 1m rounding)."""
+    r = 6371.0
+    p1, p2 = math.radians(float(lat1)), math.radians(float(lat2))
+    dp, dl = math.radians(float(lat2) - float(lat1)), math.radians(float(lon2) - float(lon1))
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return 2.0 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
 # Thermal correction at 50°C operating temperature (Project PSSAdept-TTĐN 2027)
 TEMP_FACTOR_AL_50C = 1.1209
 TEMP_FACTOR_CU_50C = 1.1179
@@ -1569,18 +1578,18 @@ def _build_lv_tree_and_bfs(
             lat_c, lon_c = p_cur.get("lat"), p_cur.get("lon")
             eff_par = par or (phys_parent.get(cur) if (phys_parent.get(cur) and phys_parent.get(cur) not in true_tba_nodes) else None)
             if eff_par and eff_par in pole_map and pole_map[eff_par].get("lat") and lat_c:
-                skm = haversine_km(pole_map[eff_par]["lat"], pole_map[eff_par]["lon"], lat_c, lon_c)
-                skm_clamped = max(0.015, min(0.3, skm))
+                skm = _exact_gps_dist_km(pole_map[eff_par]["lat"], pole_map[eff_par]["lon"], lat_c, lon_c)
+                skm_clamped = max(0.002, min(0.5, skm))
             elif par is None and (
                 cur in phys_seeds
                 or (ov_root_pole and cur == ov_root_pole)
                 or cur in true_tba_nodes
             ):
-                # Root substation pole: only ~2m riser cable from transformer to LV cabinet (never add 15m GPS air gap)
+                # Root substation pole: only ~2m riser cable from transformer to LV cabinet
                 skm_clamped = 0.002
             elif station_lat and station_lon and lat_c:
-                skm = haversine_km(station_lat, station_lon, lat_c, lon_c)
-                skm_clamped = max(0.015, min(0.3, skm))
+                skm = _exact_gps_dist_km(station_lat, station_lon, lat_c, lon_c)
+                skm_clamped = max(0.002, min(0.5, skm))
             else:
                 skm_clamped = 0.04
             span_km_map[cur] = skm_clamped
@@ -2040,7 +2049,7 @@ def _build_lv_tree_and_bfs(
                     "wire_tier": sw.get("tier", 4),
                     "cad_raw_wire": sw.get("raw_wire", ""),
                     "is_2wire": bool(sw.get("is_2wire", False)),
-                    "length_m": round(span_km_map.get((fd, cur), span_km_map.get(cur, 0.04)) * 1000.0, 1),
+                    "length_m": round(span_km_map.get((fd, cur), span_km_map.get(cur, 0.04)) * 1000.0, 2),
                     "i_amp": round(e_i_amp, 1),
                     "ampacity": e_ampacity,
                     "loading_pct": e_load_pct,
@@ -2088,7 +2097,7 @@ def _build_lv_tree_and_bfs(
         else:
             _pu, _pv = pole_map.get(u, {}), pole_map.get(v, {})
             if _pu.get("lat") and _pv.get("lat"):
-                _len_m = round(max(5.0, min(300.0, haversine_km(float(_pu["lat"]), float(_pu["lon"]), float(_pv["lat"]), float(_pv["lon"])) * 1000.0)), 1)
+                _len_m = round(max(2.0, min(500.0, _exact_gps_dist_km(float(_pu["lat"]), float(_pu["lon"]), float(_pv["lat"]), float(_pv["lon"])) * 1000.0)), 2)
             else:
                 _len_m = 25.0
         _ew = _fd_wire_map.get(_edge_fd, default_trunk_wire)
@@ -2193,7 +2202,7 @@ def _build_lv_tree_and_bfs(
         seen_map_edges.add(ek)
         if _vis_e and u in _vis_e and v in _vis_e:
             _pu, _pv = pole_map.get(u, {}), pole_map.get(v, {})
-            _dm = round(haversine_km(float(_pu["lat"]), float(_pu["lon"]), float(_pv["lat"]), float(_pv["lon"])) * 1000.0, 1) if (_pu.get("lat") and _pv.get("lat")) else 25.0
+            _dm = round(_exact_gps_dist_km(float(_pu["lat"]), float(_pu["lon"]), float(_pv["lat"]), float(_pv["lon"])) * 1000.0, 2) if (_pu.get("lat") and _pv.get("lat")) else 25.0
             chord_loop_edges.append((u, v, _dm))
         else:
             _append_raw_edge_to_map(u, v, is_disconnected_span=bool(_vis_e))
@@ -2388,9 +2397,9 @@ def _build_lv_tree_and_bfs(
     if chord_loop_edges:
         topology_anomalies.append({
             "code": "TTHT_CHORD_LOOP",
-            "severity": "info",
-            "title": f"Đã ẩn {len(chord_loop_edges)} cạnh vòng/tam giác thừa từ TTHT khỏi sơ đồ tia chính",
-            "detail": "Các liên kết nối tắt tạo tam giác kín/chéo giữa các cột đã có mạch về TBA: " + ", ".join(f"{u}↔{v} ({dm:.0f}m)" for u, v, dm in chord_loop_edges[:5]) + ".",
+            "severity": "warning",
+            "title": f"Phát hiện {len(chord_loop_edges)} cạnh nối vòng/tam giác kín trên TTHT (vẽ nét đứt tím)",
+            "detail": "TTHT nối tạo tam giác kín/chéo giữa các cột đã có mạch về TBA (đã tách 1 cạnh khỏi cây tia BFS để giải điện áp, kiểm tra thực địa tránh chọn nhầm nhánh): " + ", ".join(f"{u}↔{v} ({dm:.1f}m)" for u, v, dm in chord_loop_edges[:5]) + ".",
         })
     # Geometric wire crossings & sharp fold-backs (<15 deg on spans >25m) & high-degree hubs (>=5)
     def _seg_ccw(ax: float, ay: float, bx: float, by: float, cx: float, cy: float) -> bool:
@@ -2610,6 +2619,7 @@ def _build_lv_tree_and_bfs(
         "wire_tier_counts": resolved_cond.get("tier_counts", {}),
         "wire_confidence_pct": resolved_cond.get("confidence_pct", 0.0),
         "tie_switches": tie_switches,
+        "chord_loop_edges": [{"from": u, "to": v, "length_m": dm} for u, v, dm in chord_loop_edges],
         "island_poles": island_poles,
         "disconnected_bridges": disconnected_bridges,
         "disconnected_kva": disc_kva_total,
@@ -5805,6 +5815,7 @@ def analyze_lv_transfer(
         "wire_tier_counts": tree["wire_tier_counts"] if tree else {},
         "wire_confidence_pct": tree["wire_confidence_pct"] if tree else 0.0,
         "tie_switches": tree["tie_switches"] if tree else [],
+        "chord_loop_edges": tree.get("chord_loop_edges", []) if tree else [],
         "island_poles": tree["island_poles"] if tree else [],
         "island_count": len(tree["island_poles"]) if tree else 0,
         "disconnected_bridges": tree.get("disconnected_bridges", []) if tree else [],
