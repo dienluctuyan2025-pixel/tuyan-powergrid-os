@@ -2224,9 +2224,14 @@ def _build_lv_tree_and_bfs(
     if midline_hub_children:
         _mid_desc = []
         for _hb, _cfds in sorted(midline_hub_children.items()):
-            for _cfd in _cfds:
-                _ckva = round((pole_subtree_by_fd.get((_cfd, _hb)) or {}).get("kva", 0.0), 1)
-                _mid_desc.append(f"Lộ {_cfd} rẽ tại cột giữa tuyến {_hb} ({_ckva} kVA)")
+            for _item in _cfds:
+                if isinstance(_item, tuple):
+                    _cfd, _tap_root = _item[0], _item[1]
+                else:
+                    _cfd, _tap_root = _item, _hb
+                _ckva = round((pole_subtree_by_fd.get((_cfd, _tap_root)) or {}).get("kva", 0.0), 1)
+                _tap_lbl = f"{_hb}→{_tap_root}" if _tap_root != _hb else _hb
+                _mid_desc.append(f"Lộ {_cfd} rẽ tại cột giữa tuyến {_tap_lbl} ({_ckva} kVA)")
         topology_anomalies.append({
             "code": "MIDLINE_HUB_FEEDER",
             "severity": "info",
