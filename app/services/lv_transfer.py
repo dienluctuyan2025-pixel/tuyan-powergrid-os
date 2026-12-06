@@ -1127,24 +1127,61 @@ def _build_lv_tree_and_bfs(
     seen_raw_edges: Set[Tuple[str, str]] = set()
     tie_switches: List[Dict[str, Any]] = []
     candidate_tie_edges: List[Tuple[str, str, Set[str], Set[str]]] = []
+    filtered_collision_edges: List[Tuple[str, str, float]] = []
+
+    def _raw_pair_dist_m(u: str, v: str) -> Optional[float]:
+        pu, pv = pole_map.get(u) or {}, pole_map.get(v) or {}
+        if pu.get("lat") and pu.get("lon") and pv.get("lat") and pv.get("lon"):
+            try:
+                return haversine_km(float(pu["lat"]), float(pu["lon"]), float(pv["lat"]), float(pv["lon"])) * 1000.0
+            except Exception:
+                return None
+        return None
+
+    raw_nb_lookup: Dict[str, List[str]] = {}
     for sc, p in pole_map.items():
-        f_cur = _get_pole_feeders(sc)
-        is_r_cur = sc.upper().startswith("R")
         neighbors_raw = []
         for col_field in ("lk_prev", "lk_next"):
             raw = (p.get(col_field) or "").strip()
             neighbors_raw.extend(x.strip() for x in raw.split("$") if x.strip() and x.strip() in pole_map and x.strip() != sc)
-        for nb_sc in dict.fromkeys(neighbors_raw):
+        raw_nb_lookup[sc] = list(dict.fromkeys(neighbors_raw))
+
+    def _has_other_local_nb(u: str, exclude_v: str, max_local_m: float = 150.0) -> bool:
+        for cand in raw_nb_lookup.get(u, []):
+            if cand == exclude_v:
+                continue
+            dc = _raw_pair_dist_m(u, cand)
+            if dc is not None and dc <= max_local_m:
+                return True
+        return False
+
+    seen_collision_pairs: Set[Tuple[str, str]] = set()
+    for sc, p in pole_map.items():
+        f_cur = _get_pole_feeders(sc)
+        is_r_cur = sc.upper().startswith("R")
+        for nb_sc in raw_nb_lookup.get(sc, []):
             ek = tuple(sorted((sc, nb_sc)))
+            d_raw = _raw_pair_dist_m(sc, nb_sc)
+            f_nb = _get_pole_feeders(nb_sc)
+            is_cross_fd = bool(not is_r_cur and not nb_sc.upper().startswith("R") and f_cur and f_nb and not (f_cur & f_nb))
+            # Drop false TTHT adjacent-station pole-name collisions (e.g. A10->B11 438m when neighbor station reuses 'B11')
+            is_collision = bool(
+                d_raw is not None
+                and ((d_raw > 220.0 and _has_other_local_nb(sc, nb_sc) and _has_other_local_nb(nb_sc, sc))
+                     or (is_cross_fd and d_raw > 160.0 and _has_other_local_nb(sc, nb_sc) and _has_other_local_nb(nb_sc, sc)))
+            )
+            if is_collision:
+                if ek not in seen_collision_pairs:
+                    seen_collision_pairs.add(ek)
+                    filtered_collision_edges.append((sc, nb_sc, round(d_raw or 0.0, 1)))
+                continue
             if ek not in seen_raw_edges:
                 seen_raw_edges.add(ek)
                 all_raw_edges.append((sc, nb_sc))
-                f_nb = _get_pole_feeders(nb_sc)
-                is_r_nb = nb_sc.upper().startswith("R")
-                if not is_r_cur and not is_r_nb and f_cur and f_nb and not (f_cur & f_nb):
+                if is_cross_fd:
                     candidate_tie_edges.append((sc, nb_sc, f_cur, f_nb))
                     continue
-            if not (not is_r_cur and not nb_sc.upper().startswith("R") and f_cur and _get_pole_feeders(nb_sc) and not (f_cur & _get_pole_feeders(nb_sc))):
+            if not is_cross_fd:
                 undirected_adj[sc].append(nb_sc)
                 undirected_adj[nb_sc].append(sc)
 
@@ -2081,6 +2118,13 @@ def _build_lv_tree_and_bfs(
                     "title": f"Lộ {fd_chk} nhảy cóc từ {first_c} (thiếu cột {fd_chk}1)",
                     "detail": f"Dữ liệu TTHT không có cột {fd_chk}1 và không thấy cột tủ tổng đầu nguồn; nhân viên thu thập có thể đã nhập thiếu.",
                 })
+    if filtered_collision_edges:
+        topology_anomalies.append({
+            "code": "CROSS_STATION_NAME_COLLISION",
+            "severity": "info",
+            "title": f"Đã tự lọc {len(filtered_collision_edges)} liên kết trùng tên cột sang trạm lân cận trên TTHT",
+            "detail": "TTHT ghi tham chiếu cột sang trạm bên cạnh trùng tên ký hiệu cột nội trạm ở xa (>160–220m): " + ", ".join(f"{u}↔{v} ({dm:.0f}m)" for u, v, dm in filtered_collision_edges[:5]),
+        })
     if tie_switches:
         topology_anomalies.append({
             "code": "FAKE_TIE_LOOP",

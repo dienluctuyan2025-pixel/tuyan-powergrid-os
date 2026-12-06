@@ -2443,14 +2443,18 @@ function _renderLvLeafletMap(d) {
     }
   });
 
-  // Station A IEC 60617 Transformer symbol marker with permanent load badge
+  // Station A IEC 60617 Transformer symbol marker with permanent load badge (orient away from active target)
   const stIs1p = Boolean(d.station && d.station.is_single_phase);
+  const activeTargetCodes = new Set(activeCuts.map(c => c.target_code).filter(Boolean));
+  const primaryTargetNb = (d.neighbors || []).find(nb => activeTargetCodes.has(nb.ma_diem_do) && nb.lat && nb.lon);
+  const srcTipDir = (primaryTargetNb && st.lat && Number(primaryTargetNb.lat) >= Number(st.lat)) ? 'bottom' : 'top';
+  const srcTipOff = srcTipDir === 'bottom' ? [0, 22] : [0, -24];
   L.marker([st.lat, st.lon], {
     icon: _buildLvTbaDivIcon({ role: 'source', pct: Number(st.cur_pct || 0), is1p: stIs1p }),
     zIndexOffset: 1000,
   }).addTo(map)
     .bindPopup(`<b>⚡ TBA Nguồn: ${_lvEsc(st.ten_tba)}</b><br>Mã ĐĐ: ${_lvEsc(st.ma_diem_do)} • S<sub>đm</sub>: ${st.sdm} kVA<br>Tải: <b>${st.cur_kva} kVA (${st.cur_pct}%)</b>`)
-    .bindTooltip(`⚡ ${_lvEsc(st.ten_tba)} (${st.cur_pct}% · ${st.sdm}kVA)`, { permanent: true, direction: 'top', offset: [0, -18], className: 'text-[11px] font-extrabold text-rose-950 bg-white/95 border-2 border-rose-400 px-1.5 py-0.5 rounded shadow-md' });
+    .bindTooltip(`⚡ ${_lvEsc(st.ten_tba)} (${st.cur_pct}% · ${st.sdm}kVA)`, { permanent: true, direction: srcTipDir, offset: srcTipOff, className: 'text-[11px] font-extrabold text-rose-950 bg-white/95 border-2 border-rose-400 px-1.5 py-0.5 rounded shadow-md' });
 
   // Pole markers (multi-color conic ring for shared multi-feeder poles, proportional circle for single poles)
   const custByPole = d.customers_by_pole || {};
@@ -2530,15 +2534,19 @@ function _renderLvLeafletMap(d) {
     });
   });
 
-  // Draw neighbor LV grids (Trạm B poles & lines in emerald green) so boundary tie-ins are crystal clear
+  // Draw neighbor LV grids (Trạm B poles & clean solid emerald lines; omit internal is_tie clutter)
+  const nbMetaByCode = {};
+  (d.neighbors || []).forEach(n => { nbMetaByCode[n.ma_diem_do] = n; });
   (d.neighbor_grids || []).forEach(ng => {
+    const nbMeta = nbMetaByCode[ng.ma_diem_do] || null;
     const nbPmap = {};
     (ng.poles || []).forEach(p => { nbPmap[p.so_cot] = p; });
     (ng.edges || []).forEach(e => {
+      if (e.is_tie) return;
       const p1 = nbPmap[e.from];
       const p2 = nbPmap[e.to];
       if (p1 && p2 && p1.lat && p1.lon && p2.lat && p2.lon) {
-        const nbPl = L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], { color: '#10b981', weight: 2.2, opacity: 0.72, dashArray: '3, 3' }).addTo(map);
+        const nbPl = L.polyline([[p1.lat, p1.lon], [p2.lat, p2.lon]], { color: '#10b981', weight: 2.0, opacity: 0.62 }).addTo(map);
         const nbW = e.wire_type || 'ABC70';
         const nbLenM = Math.round(e.length_m || map.distance([p1.lat, p1.lon], [p2.lat, p2.lon]));
         if (lvTabState.showSpanLabels && !e.is_tie) {
@@ -2575,6 +2583,7 @@ function _renderLvLeafletMap(d) {
     (ng.poles || []).forEach(p => {
       if (!p.lat || !p.lon) return;
       const isTieB = tieBSet.has(p.so_cot);
+      if (p.feeder === 'TBA_TU' && !isTieB && nbMeta && nbMeta.lat && nbMeta.lon && map.distance([p.lat, p.lon], [nbMeta.lat, nbMeta.lon]) < 15) return;
       const nbMk = L.circleMarker([p.lat, p.lon], {
         radius: isTieB ? 6 : 3.5,
         color: isTieB ? '#065f46' : '#047857',
@@ -2601,7 +2610,6 @@ function _renderLvLeafletMap(d) {
   });
 
   // Neighbor TBAs with IEC 60617 symbols (active target highlighted vs available vs saturated)
-  const activeTargetCodes = new Set(activeCuts.map(c => c.target_code).filter(Boolean));
   (d.neighbors || []).forEach(nb => {
     if (!nb.lat || !nb.lon) return;
     bounds.push([nb.lat, nb.lon]);
@@ -2609,6 +2617,8 @@ function _renderLvLeafletMap(d) {
     const isFull = Number(nb.headroom_kva || 0) < 5.0 && !isActTgt;
     const nbRole = isActTgt ? 'active_target' : (isFull ? 'neighbor_full' : 'neighbor_ok');
     const nbIs1p = Boolean(nb.is_single_phase);
+    const nbTipDir = (st.lat && Number(nb.lat) >= Number(st.lat)) ? 'top' : 'bottom';
+    const nbTipOff = nbTipDir === 'top' ? [0, -24] : [0, 22];
     L.marker([nb.lat, nb.lon], {
       icon: _buildLvTbaDivIcon({ role: nbRole, pct: Number(nb.cur_pct || 0), is1p: nbIs1p }),
       zIndexOffset: isActTgt ? 850 : (isFull ? 400 : 650),
@@ -2616,8 +2626,8 @@ function _renderLvLeafletMap(d) {
       .bindPopup(`<b>${isActTgt ? '🎯 Trạm nhận đang chọn:' : '🏭 TBA lân cận:'} ${_lvEsc(nb.ten_tba)}</b><br>Mã ĐĐ: ${_lvEsc(nb.ma_diem_do)} • S<sub>đm</sub>: ${nb.sdm} kVA (${nbIs1p ? '1P' : '3P'})<br>Tải: <b>${nb.cur_pct}%</b> • Dư: <b>${nb.headroom_kva} kVA</b> • Cách ${nb.distance_m} m`)
       .bindTooltip(`${isActTgt ? '🎯' : (isFull ? '⚪' : '🟢')} ${_lvEsc(nb.ten_tba)} (${nb.cur_pct}% • dư ${nb.headroom_kva} kVA)`, {
         permanent: isActTgt,
-        direction: 'bottom',
-        offset: [0, 14],
+        direction: nbTipDir,
+        offset: nbTipOff,
         className: isActTgt ? 'text-[10px] font-extrabold text-emerald-950 bg-emerald-50 border-2 border-emerald-500 px-1.5 py-0.5 rounded shadow-md' : 'text-[10px] font-bold text-emerald-900 bg-white/95 border border-emerald-400 px-1.5 py-0.5 rounded shadow',
       });
   });
