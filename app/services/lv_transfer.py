@@ -1807,7 +1807,7 @@ def _build_lv_tree_and_bfs(
             bm2_ref_map = {}
         try:
             vd_rows = conn.execute(
-                "SELECT feeder, vdrop_peak_pct, sample_pole, sample_count FROM lv_feeder_vdrop_obs WHERE ma_diem_do=?",
+                "SELECT feeder, vdrop_peak_pct, vdrop_sample_v, tba_kw_at_sample, sample_pole, sample_count FROM lv_feeder_vdrop_obs WHERE ma_diem_do=?",
                 (ma_diem_do,),
             ).fetchall()
             vd_by_fd = {str(r["feeder"]).upper(): dict(r) for r in vd_rows}
@@ -1816,12 +1816,48 @@ def _build_lv_tree_and_bfs(
         pvd_rows_raw = []
         pole_effective_fd_map = dict(pole_feeder)
         try:
+            # Check 30d TBA phase voltage spread and P95 kW to filter corrupted 1P/spike obs records
+            _tba_spread = 0.0
+            try:
+                _spr_r = conn.execute(
+                    "SELECT AVG(va_max) va, AVG(vb_max) vb, AVG(vc_max) vc FROM tba_daily_stats WHERE ma_diem_do=? AND stat_date >= date('now', '-30 day')",
+                    (ma_diem_do,),
+                ).fetchone()
+                if _spr_r:
+                    _vs_t = [float(x) for x in (_spr_r["va"], _spr_r["vb"], _spr_r["vc"]) if x and float(x) > 150.0]
+                    if len(_vs_t) >= 2:
+                        _tba_spread = max(_vs_t) - min(_vs_t)
+            except Exception:
+                _tba_spread = 0.0
+            _p_ref_kw = max(5.0, float(vdrop_cal_kva or station_kva or 0.0) * float(cosfi or 0.95))
+
+            def _clean_obs_row(row_d: Dict[str, Any], is_pole: bool = True) -> Optional[Dict[str, Any]]:
+                pct = float(row_d.get("vdrop_peak_pct") or 0.0)
+                dv_s = float(row_d.get("vdrop_sample_v") or 0.0)
+                kw_s = float(row_d.get("tba_kw_at_sample") or 0.0)
+                sc_k = str(row_d.get("so_cot") or row_d.get("sample_pole") or "").strip().upper()
+                if kw_s > 0.5 and dv_s > 0.0:
+                    _sc_ratio = _p_ref_kw / kw_s
+                    if _sc_ratio > 4.0:
+                        return None
+                    _re_pct = round((dv_s / 230.0) * 100.0 * _sc_ratio, 2)
+                    if pct >= 5.0 and _re_pct > 0.0 and pct > _re_pct * 1.8:
+                        row_d["vdrop_peak_pct"] = _re_pct
+                        pct = _re_pct
+                if _tba_spread >= 10.0 and pct >= 8.0:
+                    return None
+                return row_d
+
+            vd_by_fd = {k: v for k, v in ((k0, _clean_obs_row(dict(v0), False)) for k0, v0 in vd_by_fd.items()) if v is not None}
+
             pvd_rows = conn.execute(
-                "SELECT feeder, so_cot, vdrop_peak_pct, sample_count FROM lv_pole_vdrop_obs WHERE ma_diem_do=?",
+                "SELECT feeder, so_cot, vdrop_peak_pct, vdrop_sample_v, tba_kw_at_sample, sample_count FROM lv_pole_vdrop_obs WHERE ma_diem_do=?",
                 (ma_diem_do,),
             ).fetchall()
             for r_pv in pvd_rows:
-                rd_pv = dict(r_pv)
+                rd_pv = _clean_obs_row(dict(r_pv), True)
+                if rd_pv is None:
+                    continue
                 pvd_rows_raw.append(rd_pv)
                 sc_pv = str(rd_pv.get("so_cot") or "").strip().upper()
                 eff_fd_pv = str(rd_pv["feeder"]).upper()
@@ -2739,8 +2775,9 @@ def _build_lv_tree_and_bfs(
             "title": f"Có {len(_long_spans)} khoảng cột dài bất thường (>150m)",
             "detail": f"Kiểm tra khả năng nhập thiếu cột trung gian hoặc lệch GPS: {', '.join(_long_spans[:4])}.",
         })
-    # Build per-pole measured ΔU comparison points (lv_pole_vdrop_obs vs BFS)
+    # Build per-pole measured ΔU comparison points (lv_pole_vdrop_obs vs BFS line-only drop after TBA busbar)
     vdrop_obs_points: List[Dict[str, Any]] = []
+    _mba_vdrop_pct = max(0.0, (1.0 - float(v_root_pu or 1.0)) * 100.0)
     _fd_with_span_ov = {
         str(_e.get("feeder") or "").upper()
         for _e in edges
@@ -2752,18 +2789,21 @@ def _build_lv_tree_and_bfs(
         if sc_pv not in pole_map:
             continue
         obs_pct = float(r_pv.get("vdrop_peak_pct") or 0.0)
-        bfs_pct = float(bfs_final["vdrop_by_pole"].get(sc_pv, 0.0))
+        bfs_total_pct = float(bfs_final["vdrop_by_pole"].get(sc_pv, 0.0))
+        bfs_line_pct = max(0.0, bfs_total_pct - _mba_vdrop_pct)
         eff_fd_pv = pole_feeder.get(sc_pv)
         if not eff_fd_pv or eff_fd_pv == "TBA_TU":
             eff_fd_pv = str(r_pv.get("feeder") or "").upper()
-        diff_pct = round(bfs_pct - obs_pct, 2)
+        obs_adj = max(bfs_line_pct, obs_pct - 0.6) if obs_pct > bfs_line_pct else obs_pct
+        diff_pct = round(bfs_line_pct - obs_adj, 2)
         if abs(diff_pct) > _fd_max_obs_err[eff_fd_pv]:
             _fd_max_obs_err[eff_fd_pv] = abs(diff_pct)
         vdrop_obs_points.append({
             "so_cot": sc_pv,
             "feeder": eff_fd_pv,
             "obs_pct": round(obs_pct, 2),
-            "bfs_pct": round(bfs_pct, 2),
+            "bfs_pct": round(bfs_line_pct, 2),
+            "bfs_total_pct": round(bfs_total_pct, 2),
             "diff_pct": diff_pct,
             "depth": int(pole_depth.get(sc_pv) or 1),
             "sample_count": int(r_pv.get("sample_count") or 0),

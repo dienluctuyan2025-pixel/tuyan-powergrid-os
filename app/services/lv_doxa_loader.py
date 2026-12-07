@@ -531,11 +531,16 @@ def sync_lv_with_doxa2(
                 (round(w, 3), now, code, sc),
             )
 
-        # Compute & persist physical ΔU observations per feeder from matched TBA vs Customer TSVH
+        # Compute & persist physical ΔU observations per feeder from matched TBA vs Customer TSVH (30-day peak)
         p_tba_peak = max([_to_f(r.get("AP_T")) or 0.0 for r in tba_op_rows], default=0.0)
         try:
             stat_row = conn.execute(
-                "SELECT MAX(p_max) AS pm, MAX(s_max) AS sm FROM tba_daily_stats WHERE ma_diem_do=?",
+                """
+                SELECT MAX(p_max) AS pm, MAX(s_max) AS sm
+                FROM tba_daily_stats
+                WHERE ma_diem_do=?
+                  AND stat_date >= date('now', '-30 day')
+                """,
                 (code,),
             ).fetchone()
             if stat_row:
@@ -763,6 +768,15 @@ def _collect_vdrop_samples_from_tsvh(
             else:
                 ta, tb, tc, apt = use_map[ng]
             t_map = {"A": ta, "B": tb, "C": tc}
+            t_vals = [v for v in (ta, tb, tc) if v > 150.0]
+            tba_spread_v = (max(t_vals) - min(t_vals)) if len(t_vals) >= 2 else 0.0
+            is_1p_cust_row = (_to_f(r.get("VOL_PHASE_B")) or 0.0) <= 150.0 and (_to_f(r.get("VOL_PHASE_C")) or 0.0) <= 150.0
+            # Skip cross-phase pollution when 1P meter (always logs in VOL_PHASE_A) sits on a >=10V unbalanced TBA
+            if is_1p_cust_row and tba_spread_v >= 10.0:
+                continue
+            # Reject extreme low-load linear extrapolation (> 4.0x) that blows up +/-1.5V noise
+            if apt <= 0.5 or (p_peak_kw / apt) > 4.0:
+                continue
             for ph in ("A", "B", "C"):
                 ta_ph = t_map[ph]
                 if ta_ph <= 150.0:

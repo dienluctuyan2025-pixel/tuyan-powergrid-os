@@ -353,6 +353,25 @@ def _select_standard_mba_size(req_kva: float, is_1p: bool = False) -> int:
     return sizes[-1]
 
 
+def _compute_inv_db_rev(conn: Any) -> str:
+    """Lightweight fingerprint of DB tables affecting 0.4kV screening so frozen snapshots auto-expire cleanly."""
+    parts = []
+    for tbl, col in (
+        ("ttht_tba_gis", "updated_at"),
+        ("ttht_lv_poles", "updated_at"),
+        ("lv_topology_overrides", "updated_at"),
+        ("lv_span_wire_overrides", "updated_at"),
+        ("tba_daily_stats", "stat_date"),
+    ):
+        try:
+            val = conn.execute(f"SELECT COALESCE(MAX({col}), '') FROM {tbl}").fetchone()[0]
+            cnt = conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+            parts.append(f"{tbl}:{cnt}:{val}")
+        except Exception:
+            parts.append(f"{tbl}:err")
+    return "|".join(parts)
+
+
 def screen_all_stations_for_investment(
     load_limit_pct: float = 80.0,
     radius_limit_m: float = 600.0,
@@ -374,6 +393,9 @@ def screen_all_stations_for_investment(
                     try:
                         from app.services.lv_repair_engine import ensure_repair_tables
                         ensure_repair_tables(c_chk)
+                        cur_rev = _compute_inv_db_rev(c_chk)
+                        snap_rev = snap_data.get("db_rev") or ""
+                        snap_is_fresh = bool(snap_rev and snap_rev == cur_rev)
                         ov_codes = {
                             r[0]
                             for q in (
@@ -386,35 +408,37 @@ def screen_all_stations_for_investment(
                         }
                     finally:
                         c_chk.close()
-                    if not ov_codes:
-                        _SCREEN_RESULT_CACHE[cache_key] = snap_data
-                        return snap_data
-                    patched_st = []
-                    for st_it in snap_data["stations"]:
-                        mc = st_it.get("ma_diem_do")
-                        if mc in ov_codes:
-                            try:
-                                ev_ov = evaluate_tba_investment(mc)
-                                s_ev = ev_ov.get("station") or {}
-                                st_copy = dict(st_it)
-                                for kf in ("max_radius_m", "feeder_radii_m", "total_lv_km", "max_vdrop_pct", "bfs_loss_kw"):
-                                    if kf in s_ev:
-                                        st_copy[kf] = s_ev[kf]
-                                st_copy["vdrop_violation"] = float(st_copy.get("max_vdrop_pct") or 0.0) > float(vdrop_limit_pct)
-                                st_copy["radius_violation"] = float(st_copy.get("max_radius_m") or 0.0) > float(radius_limit_m)
-                                patched_st.append(st_copy)
-                                continue
-                            except Exception:
-                                pass
-                        patched_st.append(st_it)
-                    out_snap = dict(snap_data)
-                    out_snap["stations"] = patched_st
-                    _SCREEN_RESULT_CACHE[cache_key] = out_snap
-                    return out_snap
+                    if snap_is_fresh:
+                        if not ov_codes:
+                            _SCREEN_RESULT_CACHE[cache_key] = snap_data
+                            return snap_data
+                        patched_st = []
+                        for st_it in snap_data["stations"]:
+                            mc = st_it.get("ma_diem_do")
+                            if mc in ov_codes:
+                                try:
+                                    ev_ov = evaluate_tba_investment(mc)
+                                    s_ev = ev_ov.get("station") or {}
+                                    st_copy = dict(st_it)
+                                    for kf in ("max_radius_m", "feeder_radii_m", "total_lv_km", "max_vdrop_pct", "bfs_loss_kw"):
+                                        if kf in s_ev:
+                                            st_copy[kf] = s_ev[kf]
+                                    st_copy["vdrop_violation"] = float(st_copy.get("max_vdrop_pct") or 0.0) > float(vdrop_limit_pct)
+                                    st_copy["radius_violation"] = float(st_copy.get("max_radius_m") or 0.0) > float(radius_limit_m)
+                                    patched_st.append(st_copy)
+                                    continue
+                                except Exception:
+                                    pass
+                            patched_st.append(st_it)
+                        out_snap = dict(snap_data)
+                        out_snap["stations"] = patched_st
+                        _SCREEN_RESULT_CACHE[cache_key] = out_snap
+                        return out_snap
             except Exception:
                 pass
     conn = get_conn()
     try:
+        cur_db_rev = _compute_inv_db_rev(conn)
         eff_sd, eff_ed = _resolve_rolling_30d_window(conn)
         cutoffs = _load_station_cutoff_dates(conn)
         peaks = _load_station_peaks(conn, eff_sd, eff_ed, cutoff_dates=cutoffs)
@@ -426,24 +450,16 @@ def screen_all_stations_for_investment(
                 "WHERE m.status='active' AND m.tai_san='Ngành điện' AND COALESCE(m.doi_tuong,'SPUBLIC')!='SPRIVATE'"
             ).fetchall()
         ]
-        lv_tba_coords: Dict[str, Tuple[float, float]] = {}
-        try:
-            for r_lv in conn.execute(
-                "SELECT ma_diem_do, lat, lon FROM ttht_lv_poles WHERE lk_type IN ('SPUBLIC','SPRIVATE') AND lat IS NOT NULL AND lon IS NOT NULL"
-            ).fetchall():
-                if r_lv["ma_diem_do"] not in lv_tba_coords:
-                    lv_tba_coords[r_lv["ma_diem_do"]] = (float(r_lv["lat"]), float(r_lv["lon"]))
-        except Exception:
-            pass
-        for st_r in rows:
-            if st_r["ma_diem_do"] in lv_tba_coords:
-                st_r["lat"], st_r["lon"] = lv_tba_coords[st_r["ma_diem_do"]]
-        sdm_map = {r["ma_diem_do"]: float(r["sdm"] or 0.0) for r in rows}
-        is1p_map = _load_station_1p_map(conn, sdm_map)
-
         poles_by_st: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for r in conn.execute("SELECT ma_diem_do, so_cot, feeder, lat, lon, lk_prev, lk_next, lk_type FROM ttht_lv_poles").fetchall():
             poles_by_st[r["ma_diem_do"]].append(dict(r))
+        from app.services.lv_transfer import resolve_station_04kv_gps
+        for st_r in rows:
+            p_st_list = poles_by_st.get(st_r["ma_diem_do"]) or []
+            if p_st_list:
+                st_r["lat"], st_r["lon"] = resolve_station_04kv_gps(p_st_list, st_r.get("lat"), st_r.get("lon"))
+        sdm_map = {r["ma_diem_do"]: float(r["sdm"] or 0.0) for r in rows}
+        is1p_map = _load_station_1p_map(conn, sdm_map)
         loads_by_st: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
         for r in conn.execute("SELECT * FROM ttht_lv_pole_loads").fetchall():
             loads_by_st[r["ma_diem_do"]][r["so_cot"]] = dict(r)
@@ -630,6 +646,7 @@ def screen_all_stations_for_investment(
                 tier_counts["watch_2029"] += 1
 
         res_payload = {
+            "db_rev": cur_db_rev,
             "summary": summary,
             "portfolio_summary": {
                 "total_est_capex_ty": round(total_est_capex_tr / 1000.0, 2),

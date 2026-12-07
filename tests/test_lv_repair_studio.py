@@ -414,3 +414,50 @@ def test_ch3_investment_delta_and_remote_db_retry(tmp_path, monkeypatch):
     finally:
         settings.DB_PATH = old_db
         invalidate_lv_investment_cache()
+
+
+def test_grid_wide_invariants_454_stations():
+    """Lock cross-module invariants so 0.4kV GPS, Doxa2 vdrop filtering, and ĐTXD snapshot never regress."""
+    from collections import defaultdict
+    from app.services.lv_transfer import haversine_km, resolve_station_04kv_gps
+    from app.services.lv_investment_planner import _compute_inv_db_rev, screen_all_stations_for_investment
+    from app.services.lv_repair_engine import get_lv_repair_queue, preview_lv_repair
+
+    conn = get_conn()
+    try:
+        poles_by_st = defaultdict(list)
+        for pr in conn.execute("SELECT ma_diem_do, so_cot, feeder, lk_type, lat, lon FROM ttht_lv_poles").fetchall():
+            poles_by_st[str(pr["ma_diem_do"] or "")].append(dict(pr))
+        for gr in conn.execute("SELECT ma_diem_do, lat, lon FROM ttht_tba_gis WHERE lat IS NOT NULL AND lon IS NOT NULL").fetchall():
+            code = str(gr["ma_diem_do"] or "")
+            p_list = poles_by_st.get(code)
+            if not p_list:
+                continue
+            r_lat, r_lon = resolve_station_04kv_gps(p_list, gr["lat"], gr["lon"])
+            if r_lat is not None and r_lon is not None:
+                assert haversine_km(float(gr["lat"]), float(gr["lon"]), float(r_lat), float(r_lon)) * 1000.0 < 5.0, (
+                    f"ttht_tba_gis drifted from 0.4kV root on {code}"
+                )
+        q = get_lv_repair_queue("all")
+        assert q["counts"]["gps_outlier"] <= 1
+        snap_p = os.path.join(ROOT, "app", "data_static", "lv_investment_screen_snapshot.json")
+        assert os.path.exists(snap_p)
+        snap = json.load(open(snap_p, encoding="utf-8"))
+        assert snap.get("db_rev") == _compute_inv_db_rev(conn)
+    finally:
+        conn.close()
+
+    # No fake spike / >=10V cross-phase phantom VDROP downgrades on known stations
+    for code in ("PC08EE000315001", "PC08EE000323001", "PC08EE0515287001", "PC08EE0515313001", "PC08EE000390001"):
+        pv = preview_lv_repair(ma_diem_do=code)
+        assert not any(d["code"] == "VDROP_OBS_MISMATCH" for d in pv["diagnostic_items"]), (
+            f"Unexpected phantom VDROP_OBS_MISMATCH on {code}: {pv['diagnostic_items']}"
+        )
+
+    scr = screen_all_stations_for_investment()
+    by_code = {s["ma_diem_do"]: s for s in scr["stations"]}
+    assert by_code["PC08EET000039001"]["max_vdrop_pct"] < 5.0
+    assert by_code["PC08EET000039001"]["max_radius_m"] < 600.0
+    assert by_code["PC08EET000039001"]["recommended_action"] == "Bình thường"
+    assert by_code["PC08EET000108001"]["max_vdrop_pct"] < 7.0
+
