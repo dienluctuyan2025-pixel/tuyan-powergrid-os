@@ -21,7 +21,7 @@ _LAST_REMOTE_CHK_TS = 0.0
 
 def _probe_remote_db_sig(remote_url: str) -> str:
     req = urllib.request.Request(remote_url, headers={"User-Agent": "PowerGridOS/3.0"}, method="HEAD")
-    with urllib.request.urlopen(req, timeout=2.5) as resp:
+    with urllib.request.urlopen(req, timeout=7.0) as resp:
         return f"{resp.headers.get('ETag', '')}|{resp.headers.get('Last-Modified', '')}|{resp.headers.get('Content-Length', '')}"
 
 
@@ -33,13 +33,13 @@ def _ensure_remote_db_downloaded(force: bool = False) -> bool:
 
     db_exists = settings.DB_PATH.exists()
     now_ts = time.time()
-    if db_exists and not force and (now_ts - _LAST_REMOTE_CHK_TS) < 90.0:
+    if db_exists and not force and (now_ts - _LAST_REMOTE_CHK_TS) < 30.0:
         return False
 
     with _REMOTE_DB_LOCK:
         now_ts = time.time()
         db_exists = settings.DB_PATH.exists()
-        if db_exists and not force and (now_ts - _LAST_REMOTE_CHK_TS) < 90.0:
+        if db_exists and not force and (now_ts - _LAST_REMOTE_CHK_TS) < 30.0:
             return False
         _LAST_REMOTE_CHK_TS = now_ts
 
