@@ -746,6 +746,9 @@ async function commitSelectedSheetNotes() {
 const _COMPANION_URL = 'http://127.0.0.1:18120';
 
 async function _probeCompanionBridge() {
+  if (!['localhost', '127.0.0.1'].includes(window.location.hostname) && !window._pgBridgeUp) {
+    return null;
+  }
   const ctrl = new AbortController();
   const tid = setTimeout(() => ctrl.abort(), 500);
   try {
@@ -781,7 +784,7 @@ async function openTthtSyncModal() {
 
   const statusBadge = st.has_cookie && !st.expired
     ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">🟢 Đang kết nối (${_lcEsc(st.user?.username || 'TTHT')} • ${_lcEsc(st.user?.madviqly || 'PC08EE')})</span>`
-    : `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">🔴 Chưa có hoặc hết hạn Cookie phiên (24h)</span>`;
+    : `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">⚪ Phiên OTP 24h đã hết hạn — dùng bình thường kho ${st.gis_count || 0} trạm GIS</span>`;
 
   const isConnected = Boolean(st.has_cookie && !st.expired);
   const isCloudHost = !['localhost', '127.0.0.1'].includes(window.location.hostname);
