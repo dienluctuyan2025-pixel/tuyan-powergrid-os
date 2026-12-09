@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
 import openpyxl
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -1473,42 +1473,56 @@ def _run_retry_failures_bg() -> None:
 
 
 @app.get("/api/warehouse/coverage")
-def warehouse_coverage():
+def warehouse_coverage(response: Response):
     from app.db.firebase_sync import fb_get_json, fb_is_enabled
+    from app.services.lv_doxa_loader import CURRENT_LV_SYNC_VER
+    response.headers["Cache-Control"] = "no-store, max-age=0"
     cov = get_warehouse_coverage()
     conn = get_conn()
     lv_doxa_last_at = None
     lv_missing_tbas = []
     lv_cust_total = 0
     lv_cust_actual = 0
+    lv_synced_tbas = 0
     try:
         gis_cnt = conn.execute("SELECT COUNT(*) FROM ttht_tba_gis").fetchone()[0]
         pole_tbas = conn.execute("SELECT COUNT(DISTINCT ma_diem_do) FROM ttht_lv_poles").fetchone()[0]
         row_dx = conn.execute("SELECT COUNT(DISTINCT ma_diem_do), MAX(updated_at), COUNT(*) FROM lv_customer_loads WHERE is_actual=1").fetchone()
         doxa_tbas = row_dx[0] if row_dx else 0
-        lv_doxa_last_at = row_dx[1] if row_dx else None
         lv_cust_actual = int(row_dx[2] or 0) if row_dx else 0
+        row_sync = conn.execute(
+            """
+            SELECT COUNT(DISTINCT p.ma_diem_do), MAX(s.updated_at)
+            FROM ttht_lv_poles p
+            JOIN lv_doxa_sync_log s ON s.ma_diem_do = p.ma_diem_do
+            WHERE s.sync_ver >= ?
+            """,
+            (CURRENT_LV_SYNC_VER,),
+        ).fetchone()
+        lv_synced_tbas = int(row_sync[0] or 0) if row_sync else 0
+        lv_doxa_last_at = (row_sync[1] if row_sync and row_sync[1] else None) or (row_dx[1] if row_dx else None)
         try:
             lv_cust_total = int(conn.execute("SELECT COUNT(*) FROM ttht_lv_customers").fetchone()[0] or 0)
         except Exception:
             lv_cust_total = lv_cust_actual
-        if pole_tbas > doxa_tbas:
+        if pole_tbas > lv_synced_tbas:
             miss_rows = conn.execute(
                 """
                 SELECT DISTINCT p.ma_diem_do, COALESCE(m.ten_tba, p.ma_diem_do) AS ten_tba
                 FROM ttht_lv_poles p
                 LEFT JOIN master_tba m ON m.ma_diem_do = p.ma_diem_do
                 WHERE NOT EXISTS (
-                    SELECT 1 FROM lv_customer_loads l WHERE l.ma_diem_do = p.ma_diem_do AND l.is_actual = 1
+                    SELECT 1 FROM lv_doxa_sync_log s WHERE s.ma_diem_do = p.ma_diem_do AND s.sync_ver >= ?
                 )
                 LIMIT 20
-                """
+                """,
+                (CURRENT_LV_SYNC_VER,),
             ).fetchall()
             lv_missing_tbas = [{"ma_diem_do": r[0], "ten_tba": r[1]} for r in miss_rows]
         row_ls = conn.execute("SELECT value_json FROM app_settings WHERE key='ttht_last_sync'").fetchone()
         ttht_last = row_ls[0] if row_ls else None
     except Exception:
-        gis_cnt = pole_tbas = doxa_tbas = 0
+        gis_cnt = pole_tbas = doxa_tbas = lv_synced_tbas = 0
         ttht_last = None
     finally:
         conn.close()
@@ -1523,6 +1537,7 @@ def warehouse_coverage():
         "ttht_last_sync": ttht_last,
         "lv_pole_tbas": int(pole_tbas or 0),
         "lv_doxa_tbas": int(doxa_tbas or 0),
+        "lv_synced_tbas": int(lv_synced_tbas or 0),
         "lv_doxa_last_at": lv_doxa_last_at,
         "lv_cust_total": lv_cust_total,
         "lv_cust_actual": lv_cust_actual,
