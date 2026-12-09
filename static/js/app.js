@@ -196,13 +196,18 @@ window.triggerCloudCatchupSync = async function () {
       alert('⏳ Máy chủ Companion đang chạy đồng bộ bù toàn bộ (TTHT + Doxa2 TBA + 454 trạm KH 0.4kV) và sẽ tự đẩy lên Cloud sau 2–4 phút.');
       return;
     }
-    const res = await fetch('/api/cloud/sync-trigger', {
+    const res = await fetch('/api/cloud/request-sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: 'all' }),
     });
     const d = await res.json().catch(() => ({}));
-    if (!res.ok) return alert('❌ ' + (d.detail || 'Cần mở khóa Quản trị hoặc bật VPN trên máy chủ để đồng bộ.'));
+    if (!res.ok) {
+      const msg = res.status === 403
+        ? 'Vui lòng bấm 🔒 Chế độ Xem (góc trên phải) để mở khóa PIN Quản trị trước khi gửi lệnh đồng bộ.'
+        : (d.detail || 'Cần mở khóa Quản trị hoặc bật Companion trên máy chủ để đồng bộ.');
+      return alert('❌ ' + msg);
+    }
     alert('✅ Đã gửi lệnh Đồng bộ Bù qua Cloud! Máy chủ có VPN EVNCPC sẽ tự nhận lệnh và cập nhật sau 2–4 phút.');
   } catch (e) {
     alert('❌ Lỗi gửi lệnh đồng bộ: ' + e.message);
