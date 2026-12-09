@@ -424,8 +424,25 @@ class CompanionHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    init_db()
+    log_path = os.path.join(BASE_DIR, "data", "companion.log")
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+    for _try in range(3):
+        try:
+            init_db()
+            break
+        except Exception as _exc:
+            try:
+                with open(log_path, "a", encoding="utf-8") as _lf:
+                    _lf.write(f"[{_now_str()}] init_db retry {_try + 1} error: {_exc}\n")
+            except Exception:
+                pass
+            time.sleep(3)
     threading.Thread(target=_relay_poller_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", COMPANION_PORT), CompanionHandler)
+    try:
+        with open(log_path, "a", encoding="utf-8") as _lf:
+            _lf.write(f"[{_now_str()}] PowerGrid Companion Agent listening at http://127.0.0.1:{COMPANION_PORT} (Host: {socket.gethostname()})\n")
+    except Exception:
+        pass
     print(f"PowerGrid Companion Agent listening at http://127.0.0.1:{COMPANION_PORT} (Host: {socket.gethostname()})")
     srv.serve_forever()
