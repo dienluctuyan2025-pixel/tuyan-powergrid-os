@@ -71,10 +71,12 @@ async function loadSystemStatus() {
 
     const hb = cov.worker_heartbeat || {};
     const hbAgeSec = hb.updated_at ? Math.max(0, Math.round((Date.now() - new Date(hb.updated_at.replace(' ', 'T')).getTime()) / 1000)) : 99999;
-    const agentOnline = Boolean(hb.online && hbAgeSec <= 300);
+    const hbTimeLbl = hb.updated_at ? String(hb.updated_at).slice(11, 16) : '—';
+    // Task Scheduler runs every 30 min (1800s); allow 45 min (2700s) before treating as idle.
+    const agentOnline = Boolean(hb.online && hbAgeSec <= 2700);
     const vpnOnline = Boolean(agentOnline && hb.vpn_online);
-    const agentDot = vpnOnline ? '🟢' : (agentOnline ? '🟡' : '🔴');
-    const agentTxt = vpnOnline ? `VPN Online (${hb.host || 'PC'})` : (agentOnline ? 'Chưa bật VPN EVN' : 'Agent offline');
+    const agentDot = vpnOnline ? '🟢' : (agentOnline ? '🟡' : '⚪');
+    const agentTxt = vpnOnline ? `Tự động 30p • VPN OK (${hbTimeLbl})` : (agentOnline ? `Chưa bật VPN (${hbTimeLbl})` : (hb.updated_at ? `Nghỉ từ ${hbTimeLbl}` : 'Chưa bật đồng bộ'));
 
     const issues = [];
     if (lagDays > 0) issues.push(`Doxa2 TBA chậm ${lagDays} ngày (mới tới ${fmtDt(cov.max_d).slice(0, 5)})`);
@@ -91,7 +93,7 @@ async function loadSystemStatus() {
       <div class="flex justify-between items-center"><span class="font-semibold">Doxa2 TBA:</span><span class="num">${doxaDot} ${doxaTxt}</span></div>
       <div onclick="if(typeof openTthtSyncModal==='function')openTthtSyncModal()" class="flex justify-between items-center cursor-pointer hover:text-[#164397]"><span class="font-semibold">TTHT:</span><span class="num">${ttDot} ${ttTxt}</span></div>
       <div class="flex justify-between items-center"><span class="font-semibold">0.4kV KH:</span><span class="num">${lvDot} ${lvTxt}</span></div>
-      <div class="flex justify-between items-center"><span class="font-semibold">Agent/VPN:</span><span class="num">${agentDot} ${agentTxt}</span></div>
+      <div class="flex justify-between items-center"><span class="font-semibold">Đồng bộ:</span><span class="num">${agentDot} ${agentTxt}</span></div>
       ${issues.length ? `<div class="pt-1.5 flex gap-1"><button type="button" onclick="triggerCloudCatchupSync()" class="flex-1 py-1 px-2 rounded-lg bg-[#F58220] hover:bg-amber-600 text-white font-bold text-[10px] cursor-pointer">🔄 Đồng bộ bù ngay</button><button type="button" onclick="showMissingLvModal()" class="py-1 px-2 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold text-[10px] cursor-pointer">📋 Chi tiết${lvMiss > 0 ? ` (${lvMiss})` : ''}</button></div>` : ''}
     `;
     if (cardEl) {
@@ -2239,38 +2241,10 @@ async function _checkTthtExpiryBanner() {
     // Keep TTHT expiry subtle in the left sidebar & modal only — do not hijack the screen with a blocking red popup.
 
     const lr = health.latest_attempt || health.latest_run || {};
-    if (lr.status === 'error' && isAdminMachine) {
-      const errId = String(lr.id || lr.started_at || 'err');
-      if (sessionStorage.getItem('doxa_err_dismissed') !== errId) {
-        let errMsg = 'Không kết nối được EVN Doxa2 (kiểm tra VPN nội bộ).';
-        try {
-          const sj = JSON.parse(lr.summary_json || '{}');
-          if (sj.error) errMsg = sj.error;
-        } catch (_) { }
-        _showDataAlertPopup(
-          'Cảnh báo: Đồng bộ dữ liệu Doxa2 bị lỗi!',
-          `Phiên đồng bộ gần nhất lúc <b>${lr.started_at || ''}</b> bị gián đoạn nên dữ liệu chưa cập nhật mới:<br><code class="block mt-1.5 p-2 rounded bg-rose-50 text-rose-800 border border-rose-200 break-all">${String(errMsg).slice(0, 220)}</code>`,
-          isCloud ? '✓ Đã hiểu (Xử lý trên máy có VPN)' : '🔄 Chạy đồng bộ lại ngay',
-          () => { if (!isCloud && typeof startQuickSync === 'function') startQuickSync(); },
-          'doxa_err_dismissed',
-          errId
-        );
-        return;
-      }
-    } else if (lr.status === 'completed') {
+    if (lr.status === 'completed') {
       sessionStorage.removeItem('doxa_err_dismissed');
     }
-
-    const pending = Number(health.pending_failures || 0);
-    if (pending > 0 && !sessionStorage.getItem('doxa_pending_dismissed')) {
-      _showDataAlertPopup(
-        `Phát hiện ${pending} công tơ lỗi chưa bù được`,
-        `Đang có <b>${pending}</b> công tơ lỗi trong hàng đợi đồng bộ Doxa2. Vui lòng kiểm tra VPN nội bộ và chạy bù công tơ lỗi.`,
-        isCloud ? '✓ Đã hiểu' : '🔄 Mở Tab Đồng bộ',
-        () => { if (!isCloud && typeof switchTab === 'function') switchTab('sync'); },
-        'doxa_pending_dismissed'
-      );
-    }
+    // Status issues are already summarized cleanly in the left sidebar & top banner without hijacking the screen with modal popups.
   } catch (_) { }
 }
 _checkTthtExpiryBanner();
