@@ -111,16 +111,17 @@ def _release_lock() -> None:
         pass
 
 
-def _reload_vercel_db() -> None:
+def _reload_vercel_db(db_ver: str = "") -> None:
     try:
         pin = os.getenv("ADMIN_PIN", "811912").strip()
+        body = {"db_ver": db_ver or str(int(datetime.now().timestamp()))}
         req = urllib.request.Request(
             f"{CLOUD_URL}/api/cloud/reload-db",
-            data=b"{}",
+            data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json", "X-Admin-Pin": pin},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=15.0) as resp:
+        with urllib.request.urlopen(req, timeout=20.0) as resp:
             resp.read()
     except Exception as exc:
         _log(f"reload-db note: {exc}")
@@ -165,6 +166,7 @@ def _inspect_freshness() -> dict:
     today = datetime.now().strftime("%Y-%m-%d")
     info = {
         "doxa2_last_date": "",
+        "doxa2_today_count": 0,
         "pending_failures": 0,
         "lv_pole_tbas": 0,
         "lv_doxa_tbas": 0,
@@ -175,8 +177,19 @@ def _inspect_freshness() -> dict:
     }
     conn = get_conn()
     try:
+        # Clean up stale interrupted runs left from sudden kills
+        try:
+            conn.execute(
+                "UPDATE sync_runs SET status='interrupted', finished_at=datetime('now','localtime') "
+                "WHERE status='running' AND started_at < datetime('now','localtime','-30 minutes')"
+            )
+            conn.commit()
+        except Exception:
+            pass
         r1 = conn.execute("SELECT MAX(stat_date) FROM tba_daily_stats").fetchone()
         info["doxa2_last_date"] = str(r1[0] or "") if r1 else ""
+        r1c = conn.execute("SELECT COUNT(*) FROM tba_daily_stats WHERE stat_date = ?", (today,)).fetchone()
+        info["doxa2_today_count"] = int(r1c[0] or 0) if r1c else 0
         r2 = conn.execute("SELECT COUNT(*) FROM sync_failures WHERE status='pending'").fetchone()
         info["pending_failures"] = int(r2[0] or 0) if r2 else 0
         r3 = conn.execute("SELECT COUNT(DISTINCT ma_diem_do) FROM ttht_lv_poles").fetchone()
@@ -230,18 +243,26 @@ def main() -> int:
         changed = False
         err_msgs = []
 
-        # 1) Doxa2 TBA daily pipeline + failed stream catchup
-        if not info["doxa2_ok"]:
+        # 1) Doxa2 TBA daily pipeline + afternoon top-up for late meters (<508 stations)
+        now_dt = datetime.now()
+        last_doxa_topup = str(st.get("last_doxa_topup_date_hour") or "")
+        need_afternoon_topup = (
+            now_dt.hour >= 13
+            and info["doxa2_today_count"] < 508
+            and last_doxa_topup != f"{today}_{now_dt.hour // 3}"
+        )
+        if not info["doxa2_ok"] or need_afternoon_topup:
             try:
                 from app.main import _run_pipeline_bg, compute_smart_quick_range, retry_failures
                 s_date, e_date = compute_smart_quick_range(max_gap_days=90)
-                _log(f"Syncing Doxa2 TBA {s_date} -> {e_date}...")
+                _log(f"Syncing Doxa2 TBA {s_date} -> {e_date} (today_cnt={info['doxa2_today_count']})...")
                 _run_pipeline_bg(s_date, e_date, None, True)
                 if _inspect_freshness()["pending_failures"] > 0:
                     try:
                         retry_failures()
                     except Exception:
                         pass
+                st["last_doxa_topup_date_hour"] = f"{today}_{now_dt.hour // 3}"
                 changed = True
             except Exception as exc:
                 err_msgs.append(f"Doxa2 TBA: {exc}")
@@ -284,12 +305,16 @@ def main() -> int:
                     check=True,
                     timeout=180,
                 )
-                _reload_vercel_db()
+                db_ver = datetime.now().strftime("%Y%m%d%H%M%S")
+                _reload_vercel_db(db_ver)
                 st["last_published_date"] = today
-                _log("Published DB to Release v1.0-db & notified Vercel reload.")
+                st["last_db_ver"] = db_ver
+                _log(f"Published DB v{db_ver} to Release v1.0-db & notified Vercel.")
             except Exception as exc:
                 err_msgs.append(f"Cloud upload: {exc}")
                 _log(f"ERROR publish: {exc}")
+        else:
+            _log(f"Data already fresh today (doxa2={info['doxa2_today_count']} TBA, lv={info['lv_today_synced']}/{info['lv_pole_tbas']}). Heartbeat refreshed.")
 
         info_after = _inspect_freshness()
         last_err = " | ".join(err_msgs)
