@@ -1,0 +1,305 @@
+"""Unified VPN-aware Doxa2 (TBA + 0.4kV KH) sync -> GitHub Release -> Vercel refresh pipeline.
+
+Runs via Windows Task Scheduler (every 30 minutes) cleanly under pythonw.exe:
+1. Guards stdout/stderr under pythonw.exe to data/auto_sync.log.
+2. Uses a single-instance PID/lock file so overlapping runs never corrupt SQLite.
+3. Checks real SQLite freshness for BOTH `tba_daily_stats` (Doxa2 TBA) AND
+   `lv_doxa_sync_log` (0.4kV customer metering across all 454 TBAs).
+4. Whenever VPN (`doxa2.cpc.vn:443`) is reachable and either source is behind
+   today (or has pending failures), pulls only what is missing, retries failed
+   streams, hydrates Firebase edits, uploads `sieu_web_app.db.gz` to Release
+   `v1.0-db`, and calls `/api/cloud/reload-db` (without empty GitHub commits).
+5. Always updates Firebase `sync_queue/worker_heartbeat` so the Web UI reflects
+   live status cleanly without annoying popups.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+LOG_FILE = BASE_DIR / "data" / "auto_sync.log"
+LOCK_FILE = BASE_DIR / "data" / "auto_sync.lock"
+STATE_FILE = BASE_DIR / "data" / "cloud_sync_state.json"
+REPO = "dienluctuyan2025-pixel/tuyan-powergrid-os"
+GH_EXE = r"C:\Program Files\GitHub CLI\gh.exe"
+CLOUD_URL = os.getenv("CLOUD_BASE_URL", "https://tuyan-powergrid-os.vercel.app").rstrip("/")
+
+if sys.stdout is None or sys.stderr is None:
+    try:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _lf = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = _lf
+        if sys.stderr is None:
+            sys.stderr = _lf
+    except Exception:
+        pass
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv(BASE_DIR / ".env")
+except Exception:
+    pass
+
+
+def _log(msg: str) -> None:
+    line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+    try:
+        print(line, flush=True)
+    except Exception:
+        pass
+    try:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def _load_state() -> dict:
+    if STATE_FILE.exists():
+        try:
+            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def _save_state(st: dict) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _can_reach_doxa2() -> bool:
+    try:
+        socket.getaddrinfo("doxa2.cpc.vn", 443)
+        with socket.create_connection(("doxa2.cpc.vn", 443), timeout=3.0):
+            return True
+    except Exception:
+        return False
+
+
+def _acquire_lock() -> bool:
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if LOCK_FILE.exists():
+        try:
+            age_sec = datetime.now().timestamp() - LOCK_FILE.stat().st_mtime
+            if age_sec < 1500:  # 25 minutes max active run guard
+                return False
+        except Exception:
+            pass
+    LOCK_FILE.write_text(f"{os.getpid()}|{datetime.now().isoformat()}", encoding="utf-8")
+    return True
+
+
+def _release_lock() -> None:
+    try:
+        if LOCK_FILE.exists():
+            LOCK_FILE.unlink()
+    except Exception:
+        pass
+
+
+def _reload_vercel_db() -> None:
+    try:
+        pin = os.getenv("ADMIN_PIN", "811912").strip()
+        req = urllib.request.Request(
+            f"{CLOUD_URL}/api/cloud/reload-db",
+            data=b"{}",
+            headers={"Content-Type": "application/json", "X-Admin-Pin": pin},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15.0) as resp:
+            resp.read()
+    except Exception as exc:
+        _log(f"reload-db note: {exc}")
+
+
+def _push_heartbeat(vpn_ok: bool, info: dict, last_error: str = "") -> None:
+    try:
+        from app.db.firebase_sync import fb_is_enabled, fb_put_json
+        if not fb_is_enabled():
+            return
+        fb_put_json("sync_queue/worker_heartbeat", {
+            "host": socket.gethostname(),
+            "online": True,
+            "vpn_online": vpn_ok,
+            "doxa2_last_date": info.get("doxa2_last_date", ""),
+            "lv_pole_tbas": info.get("lv_pole_tbas", 0),
+            "lv_doxa_tbas": info.get("lv_doxa_tbas", 0),
+            "lv_doxa_last_at": info.get("lv_doxa_last_at", ""),
+            "last_error": last_error[:200],
+            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        })
+    except Exception as exc:
+        _log(f"heartbeat note: {exc}")
+
+
+def _inspect_freshness() -> dict:
+    from app.db.database import get_conn
+    from app.services.lv_doxa_loader import CURRENT_LV_SYNC_VER
+    today = datetime.now().strftime("%Y-%m-%d")
+    info = {
+        "doxa2_last_date": "",
+        "pending_failures": 0,
+        "lv_pole_tbas": 0,
+        "lv_doxa_tbas": 0,
+        "lv_today_synced": 0,
+        "lv_doxa_last_at": "",
+        "doxa2_ok": False,
+        "lv_ok": False,
+    }
+    conn = get_conn()
+    try:
+        r1 = conn.execute("SELECT MAX(stat_date) FROM tba_daily_stats").fetchone()
+        info["doxa2_last_date"] = str(r1[0] or "") if r1 else ""
+        r2 = conn.execute("SELECT COUNT(*) FROM sync_failures WHERE status='pending'").fetchone()
+        info["pending_failures"] = int(r2[0] or 0) if r2 else 0
+        r3 = conn.execute("SELECT COUNT(DISTINCT ma_diem_do) FROM ttht_lv_poles").fetchone()
+        info["lv_pole_tbas"] = int(r3[0] or 0) if r3 else 0
+        r4 = conn.execute("SELECT COUNT(DISTINCT ma_diem_do), MAX(updated_at) FROM lv_customer_loads WHERE is_actual=1").fetchone()
+        info["lv_doxa_tbas"] = int(r4[0] or 0) if r4 else 0
+        lv_max_load = str(r4[1] or "") if r4 else ""
+        r5 = conn.execute(
+            """
+            SELECT COUNT(DISTINCT p.ma_diem_do), COALESCE(MAX(s.updated_at), '')
+            FROM ttht_lv_poles p
+            JOIN lv_doxa_sync_log s ON s.ma_diem_do = p.ma_diem_do
+            WHERE s.sync_ver >= ? AND s.updated_at LIKE ?
+            """,
+            (CURRENT_LV_SYNC_VER, f"{today}%"),
+        ).fetchone()
+        info["lv_today_synced"] = int(r5[0] or 0) if r5 else 0
+        info["lv_doxa_last_at"] = str((r5[1] if r5 and r5[1] else lv_max_load) or "")
+    finally:
+        conn.close()
+
+    info["doxa2_ok"] = bool(info["doxa2_last_date"] >= today and info["pending_failures"] == 0)
+    info["lv_ok"] = bool(
+        info["lv_pole_tbas"] > 0
+        and info["lv_today_synced"] >= info["lv_pole_tbas"]
+        and info["lv_doxa_last_at"].startswith(today)
+    )
+    return info
+
+
+def main() -> int:
+    if not _acquire_lock():
+        _log("Previous sync run still active — skipping.")
+        return 0
+
+    try:
+        from app.db.database import get_conn, init_db
+        from app.db.firebase_sync import fb_hydrate_sqlite, fb_is_enabled
+
+        init_db()
+        today = datetime.now().strftime("%Y-%m-%d")
+        st = _load_state()
+        info = _inspect_freshness()
+        vpn_ok = _can_reach_doxa2()
+
+        if not vpn_ok:
+            _push_heartbeat(False, info, "")
+            _log(f"VPN offline — skipping pull (doxa2={info['doxa2_last_date']}, lv={info['lv_doxa_last_at'][:16]})")
+            return 0
+
+        changed = False
+        err_msgs = []
+
+        # 1) Doxa2 TBA daily pipeline + failed stream catchup
+        if not info["doxa2_ok"]:
+            try:
+                from app.main import _run_pipeline_bg, compute_smart_quick_range, retry_failures
+                s_date, e_date = compute_smart_quick_range(max_gap_days=90)
+                _log(f"Syncing Doxa2 TBA {s_date} -> {e_date}...")
+                _run_pipeline_bg(s_date, e_date, None, True)
+                if _inspect_freshness()["pending_failures"] > 0:
+                    try:
+                        retry_failures()
+                    except Exception:
+                        pass
+                changed = True
+            except Exception as exc:
+                err_msgs.append(f"Doxa2 TBA: {exc}")
+                _log(f"ERROR Doxa2 TBA: {exc}")
+
+        # 2) Doxa2 0.4kV customer metering batch sync (fill any stations not synced today)
+        if not info["lv_ok"]:
+            try:
+                from app.services.lv_doxa_loader import sync_all_lv_doxa2_customers
+                _log(f"Syncing 0.4kV customer meters (today_done={info['lv_today_synced']}/{info['lv_pole_tbas']})...")
+                lv_res = sync_all_lv_doxa2_customers(
+                    madviqly="PC08EE",
+                    max_workers=6,
+                    only_stale_hours=12.0,
+                )
+                _log(f"0.4kV sync result: {lv_res}")
+                if lv_res.get("synced", 0) > 0:
+                    changed = True
+                if lv_res.get("failed_count", 0) > 0:
+                    err_msgs.append(f"KH 0.4kV loi {lv_res['failed_count']} tram")
+            except Exception as exc:
+                err_msgs.append(f"KH 0.4kV: {exc}")
+                _log(f"ERROR KH 0.4kV: {exc}")
+
+        # 3) Hydrate Firebase edits & publish DB if changed or not yet published today
+        need_publish = changed or st.get("last_published_date") != today
+        if need_publish:
+            try:
+                if fb_is_enabled():
+                    conn = get_conn()
+                    try:
+                        fb_hydrate_sqlite(conn)
+                    finally:
+                        conn.close()
+                from prepare_firebase_db import build_compressed_db
+                gz_path = build_compressed_db()
+                gh_cmd = GH_EXE if Path(GH_EXE).exists() else "gh"
+                subprocess.run(
+                    [gh_cmd, "release", "upload", "v1.0-db", str(gz_path), "--clobber", "-R", REPO],
+                    check=True,
+                    timeout=180,
+                )
+                _reload_vercel_db()
+                st["last_published_date"] = today
+                _log("Published DB to Release v1.0-db & notified Vercel reload.")
+            except Exception as exc:
+                err_msgs.append(f"Cloud upload: {exc}")
+                _log(f"ERROR publish: {exc}")
+
+        info_after = _inspect_freshness()
+        last_err = " | ".join(err_msgs)
+        _push_heartbeat(True, info_after, last_err)
+
+        st.update({
+            "last_synced_date": today if (info_after["doxa2_ok"] and info_after["lv_ok"]) else st.get("last_synced_date", ""),
+            "last_status": "ok" if not err_msgs else "partial",
+            "last_synced_at": datetime.now().isoformat(timespec="seconds"),
+            "doxa2_last_date": info_after["doxa2_last_date"],
+            "lv_today_synced": info_after["lv_today_synced"],
+            "lv_pole_tbas": info_after["lv_pole_tbas"],
+            "pending_failures": info_after["pending_failures"],
+            "last_error": last_err,
+        })
+        _save_state(st)
+        return 0 if not err_msgs else 2
+    except Exception as exc:
+        _log(f"FATAL auto_cloud_sync: {exc}")
+        return 3
+    finally:
+        _release_lock()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
