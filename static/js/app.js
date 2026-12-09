@@ -52,7 +52,8 @@ async function loadSystemStatus() {
     if (lvDateStr) {
       lvLagDays = Math.max(0, Math.round((todayMs - new Date(lvDateStr).getTime()) / 86400000));
     }
-    const lvMiss = Math.max(0, (cov.lv_pole_tbas || 0) - (cov.lv_doxa_tbas || 0));
+    const lvSynced = cov.lv_synced_tbas != null ? cov.lv_synced_tbas : (cov.lv_doxa_tbas || 0);
+    const lvMiss = Math.max(0, (cov.lv_pole_tbas || 0) - lvSynced);
 
     const doxaDot = (lagDays === 0 && !h.pending_failures) ? '🟢' : (lagDays <= 1 && !h.pending_failures ? '🟡' : '🔴');
     const doxaTxt = cov.max_d
@@ -78,9 +79,8 @@ async function loadSystemStatus() {
     const issues = [];
     if (lagDays > 0) issues.push(`Doxa2 TBA chậm ${lagDays} ngày (mới tới ${fmtDt(cov.max_d).slice(0, 5)})`);
     if (lvLagDays > 0) issues.push(`Đo đếm KH 0.4kV chậm ${lvLagDays} ngày (mới tới ${lvDateLbl})`);
-    if (lvMiss > 0) issues.push(`Còn ${lvMiss} trạm chưa có đo đếm KH 0.4kV`);
+    if (lvMiss > 0) issues.push(`Còn ${lvMiss} trạm chưa quét đo đếm KH 0.4kV`);
     if (h.pending_failures > 0) issues.push(`${h.pending_failures} luồng Doxa2 TBA lỗi chờ bù`);
-    if (!ttOk) issues.push('Cookie TTHT hết hạn');
     const rawHbErr = String(hb.last_error || '').trim();
     const friendlyHbErr = rawHbErr.startsWith('Command ') || rawHbErr.includes('gh.exe')
       ? 'Đẩy DB lên Cloud gặp lỗi mạng tạm thời (máy đang tự đồng bộ lại)'
@@ -2235,19 +2235,8 @@ async function _checkTthtExpiryBanner() {
     if (btn && !isCloud) btn.classList.toggle('hidden', tthtOk);
     if (tthtOk) {
       sessionStorage.removeItem('ttht_alert_dismissed');
-    } else if (isAdminMachine && !sessionStorage.getItem('ttht_alert_dismissed')) {
-      _showDataAlertPopup(
-        'Phiên TTHT đã hết hạn (24h)',
-        isCloud
-          ? 'Phiên <b>ttht.cpc.vn</b> hiện đã hết hạn — chưa quét được thay đổi lưới/cột mới nhất. Bạn có thể bấm gia hạn TTHT (dán Cookie từ trình duyệt đang bật VPN) ngay tại đây!'
-          : 'Hệ thống phát hiện phiên <b>ttht.cpc.vn</b> đã hết hạn hoặc bị ngắt — không thể tự động quét thay đổi lưới mới. Dữ liệu cũ trong kho vẫn dùng bình thường, nhưng Admin cần gia hạn lại phiên 2FA.',
-        '🔑 Gia hạn TTHT ngay',
-        () => { if (typeof openTthtSyncModal === 'function') openTthtSyncModal(); },
-        'ttht_alert_dismissed',
-        '1'
-      );
-      return;
     }
+    // Keep TTHT expiry subtle in the left sidebar & modal only — do not hijack the screen with a blocking red popup.
 
     const lr = health.latest_attempt || health.latest_run || {};
     if (lr.status === 'error' && isAdminMachine) {
