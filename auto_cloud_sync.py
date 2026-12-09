@@ -127,23 +127,36 @@ def _reload_vercel_db() -> None:
 
 
 def _push_heartbeat(vpn_ok: bool, info: dict, last_error: str = "") -> None:
+    payload = {
+        "host": socket.gethostname(),
+        "online": True,
+        "vpn_online": vpn_ok,
+        "doxa2_last_date": info.get("doxa2_last_date", ""),
+        "lv_pole_tbas": info.get("lv_pole_tbas", 0),
+        "lv_doxa_tbas": info.get("lv_doxa_tbas", 0),
+        "lv_doxa_last_at": info.get("lv_doxa_last_at", ""),
+        "last_error": last_error[:200],
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
     try:
         from app.db.firebase_sync import fb_is_enabled, fb_put_json
-        if not fb_is_enabled():
+        if fb_is_enabled():
+            fb_put_json("sync_queue/worker_heartbeat", payload)
             return
-        fb_put_json("sync_queue/worker_heartbeat", {
-            "host": socket.gethostname(),
-            "online": True,
-            "vpn_online": vpn_ok,
-            "doxa2_last_date": info.get("doxa2_last_date", ""),
-            "lv_pole_tbas": info.get("lv_pole_tbas", 0),
-            "lv_doxa_tbas": info.get("lv_doxa_tbas", 0),
-            "lv_doxa_last_at": info.get("lv_doxa_last_at", ""),
-            "last_error": last_error[:200],
-            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        })
     except Exception as exc:
-        _log(f"heartbeat note: {exc}")
+        _log(f"firebase heartbeat note: {exc}")
+    try:
+        pin = os.getenv("ADMIN_PIN", "811912").strip()
+        req = urllib.request.Request(
+            f"{CLOUD_URL}/api/cloud/worker-heartbeat",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Admin-Pin": pin},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10.0) as resp:
+            resp.read()
+    except Exception as exc:
+        _log(f"cloud heartbeat note: {exc}")
 
 
 def _inspect_freshness() -> dict:
