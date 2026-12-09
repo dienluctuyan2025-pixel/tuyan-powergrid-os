@@ -3634,10 +3634,24 @@ def api_cloud_worker_job(payload: Dict[str, Any]):
 
 
 @app.post("/api/cloud/reload-db")
-def api_cloud_reload_db():
+async def api_cloud_reload_db(request: Request):
+    from datetime import datetime
     from app.db.database import reload_remote_db_now
+    from app.db.firebase_sync import fb_is_enabled, fb_put_json
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            body = {}
+    except Exception:
+        body = {}
+    db_ver = str(body.get("db_ver") or int(datetime.now().timestamp())).strip()
+    if fb_is_enabled():
+        fb_put_json("sync_queue/db_meta", {
+            "ver": db_ver,
+            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        })
     ok = reload_remote_db_now()
-    return {"ok": True, "reloaded": ok}
+    return {"ok": True, "reloaded": ok, "db_ver": db_ver}
 
 
 class LvTopologyOverrideRequest(BaseModel):
