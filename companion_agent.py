@@ -26,6 +26,20 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+# Under pythonw.exe on Windows, sys.stdout/sys.stderr are None; libraries writing
+# directly to them can crash silently unless bound to a writable file stream.
+if sys.stdout is None or sys.stderr is None:
+    try:
+        _log_file_path = os.path.join(BASE_DIR, "data", "companion.log")
+        os.makedirs(os.path.dirname(_log_file_path), exist_ok=True)
+        _log_fh = open(_log_file_path, "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = _log_fh
+        if sys.stderr is None:
+            sys.stderr = _log_fh
+    except Exception:
+        pass
+
 # Load .env before importing app modules
 try:
     from dotenv import load_dotenv
