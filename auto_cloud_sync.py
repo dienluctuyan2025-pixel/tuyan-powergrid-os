@@ -127,11 +127,46 @@ def _reload_vercel_db(db_ver: str = "") -> None:
         _log(f"reload-db note: {exc}")
 
 
+def _is_bridge_listening() -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", 18120), timeout=0.4):
+            return True
+    except Exception:
+        return False
+
+
+def _cloud_get_sync_job() -> dict | None:
+    try:
+        req = urllib.request.Request(f"{CLOUD_URL}/api/cloud/sync-status", method="GET")
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            job = data.get("job")
+            return job if isinstance(job, dict) else None
+    except Exception:
+        return None
+
+
+def _cloud_set_sync_job(job: dict) -> None:
+    try:
+        pin = os.getenv("ADMIN_PIN", "811912").strip()
+        req = urllib.request.Request(
+            f"{CLOUD_URL}/api/cloud/worker-job",
+            data=json.dumps(job, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Admin-Pin": pin},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            resp.read()
+    except Exception as exc:
+        _log(f"worker-job note: {exc}")
+
+
 def _push_heartbeat(vpn_ok: bool, info: dict, last_error: str = "") -> None:
     payload = {
         "host": socket.gethostname(),
         "online": True,
         "vpn_online": vpn_ok,
+        "bridge_up": _is_bridge_listening(),
         "doxa2_last_date": info.get("doxa2_last_date", ""),
         "lv_pole_tbas": info.get("lv_pole_tbas", 0),
         "lv_doxa_tbas": info.get("lv_doxa_tbas", 0),
@@ -242,6 +277,20 @@ def main() -> int:
 
         changed = False
         err_msgs = []
+        pending_job = _cloud_get_sync_job()
+        force_doxa = False
+        force_lv = False
+        if pending_job and pending_job.get("status") == "pending":
+            req_mode = str(pending_job.get("mode") or "all").lower()
+            force_doxa = req_mode in ("doxa2", "all")
+            force_lv = req_mode in ("doxa2", "all", "lv_doxa2")
+            pending_job.update({
+                "status": "running",
+                "worker_host": socket.gethostname(),
+                "message": f"Máy {socket.gethostname()} đang thực thi lệnh ({req_mode.upper()})...",
+                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            })
+            _cloud_set_sync_job(pending_job)
 
         # 1) Doxa2 TBA daily pipeline + afternoon top-up for late meters (<508 stations)
         now_dt = datetime.now()
@@ -251,7 +300,7 @@ def main() -> int:
             and info["doxa2_today_count"] < 508
             and last_doxa_topup != f"{today}_{now_dt.hour // 3}"
         )
-        if not info["doxa2_ok"] or need_afternoon_topup:
+        if not info["doxa2_ok"] or need_afternoon_topup or force_doxa:
             try:
                 from app.main import _run_pipeline_bg, compute_smart_quick_range, retry_failures
                 s_date, e_date = compute_smart_quick_range(max_gap_days=90)
@@ -269,14 +318,14 @@ def main() -> int:
                 _log(f"ERROR Doxa2 TBA: {exc}")
 
         # 2) Doxa2 0.4kV customer metering batch sync (fill any stations not synced today)
-        if not info["lv_ok"]:
+        if not info["lv_ok"] or force_lv:
             try:
                 from app.services.lv_doxa_loader import sync_all_lv_doxa2_customers
                 _log(f"Syncing 0.4kV customer meters (today_done={info['lv_today_synced']}/{info['lv_pole_tbas']})...")
                 lv_res = sync_all_lv_doxa2_customers(
                     madviqly="PC08EE",
-                    max_workers=6,
-                    only_stale_hours=12.0,
+                    max_workers=10,
+                    only_stale_hours=12.0 if not force_lv else 1.0,
                 )
                 _log(f"0.4kV sync result: {lv_res}")
                 if lv_res.get("synced", 0) > 0:
@@ -286,6 +335,14 @@ def main() -> int:
             except Exception as exc:
                 err_msgs.append(f"KH 0.4kV: {exc}")
                 _log(f"ERROR KH 0.4kV: {exc}")
+
+        if pending_job and pending_job.get("status") == "running":
+            pending_job.update({
+                "status": "done" if not err_msgs else "error",
+                "message": "Đã hoàn tất đồng bộ Doxa2 TBA & KH 0.4kV!" if not err_msgs else f"Hoàn tất với cảnh báo: {' | '.join(err_msgs)[:120]}",
+                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            })
+            _cloud_set_sync_job(pending_job)
 
         # 3) Hydrate Firebase edits & publish DB if changed or not yet published today
         need_publish = changed or st.get("last_published_date") != today
