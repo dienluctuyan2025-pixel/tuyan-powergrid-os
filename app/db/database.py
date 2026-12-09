@@ -25,6 +25,19 @@ def _probe_remote_db_sig(remote_url: str) -> str:
         return f"{resp.headers.get('ETag', '')}|{resp.headers.get('Last-Modified', '')}|{resp.headers.get('Content-Length', '')}"
 
 
+def _probe_firebase_db_ver() -> str:
+    try:
+        from app.db.firebase_sync import fb_get_json, fb_is_enabled
+        if not fb_is_enabled():
+            return ""
+        meta = fb_get_json("sync_queue/db_meta", timeout=2.5)
+        if isinstance(meta, dict):
+            return str(meta.get("ver") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _ensure_remote_db_downloaded(force: bool = False) -> bool:
     global _LAST_REMOTE_CHK_TS
     remote_url = os.getenv("REMOTE_DB_URL", "").strip()
@@ -45,14 +58,19 @@ def _ensure_remote_db_downloaded(force: bool = False) -> bool:
 
         meta_path = Path(str(settings.DB_PATH) + ".meta")
         cur_sig = meta_path.read_text(encoding="utf-8").strip() if meta_path.exists() else ""
+        fb_ver = _probe_firebase_db_ver()
         remote_sig = ""
         if db_exists and not force:
-            try:
-                remote_sig = _probe_remote_db_sig(remote_url)
-            except Exception:
-                return False
-            if remote_sig and cur_sig == remote_sig:
-                return False
+            if fb_ver:
+                if cur_sig.startswith(f"fb:{fb_ver}|") or cur_sig == f"fb:{fb_ver}":
+                    return False
+            else:
+                try:
+                    remote_sig = _probe_remote_db_sig(remote_url)
+                except Exception:
+                    return False
+                if remote_sig and cur_sig == remote_sig:
+                    return False
 
         settings.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         tmp_dl = Path(str(settings.DB_PATH) + ".dl")
@@ -89,9 +107,10 @@ def _ensure_remote_db_downloaded(force: bool = False) -> bool:
                 except OSError:
                     pass
         tmp_dl.replace(settings.DB_PATH)
-        if remote_sig:
+        saved_sig = f"fb:{fb_ver}|{remote_sig}" if fb_ver else remote_sig
+        if saved_sig:
             try:
-                meta_path.write_text(remote_sig, encoding="utf-8")
+                meta_path.write_text(saved_sig, encoding="utf-8")
             except OSError:
                 pass
         return True
