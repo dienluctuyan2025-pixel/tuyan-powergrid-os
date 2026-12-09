@@ -60,16 +60,17 @@ async function loadSystemStatus() {
       ? (lagDays === 0 ? `${fmtDt(cov.max_d).slice(0, 5)} (Hôm nay)` : `${fmtDt(cov.max_d).slice(0, 5)} (Trễ ${lagDays}n${h.pending_failures ? `, ${h.pending_failures} lỗi` : ''})`)
       : 'Chưa đồng bộ';
     const ttOk = Boolean(tt.has_cookie && !tt.expired);
-    const ttDot = ttOk ? '🟢' : '🔴';
+    const ttDot = ttOk ? '🟢' : '⚪';
     const ttDate = cov.ttht_last_sync ? fmtDt(cov.ttht_last_sync).slice(0, 5) : '—';
-    const ttTxt = `${ttDate} • ${cov.ttht_gis_count || 0} GPS • ${ttOk ? 'OK' : 'Hết hạn'}`;
+    const ttTxt = `${ttDate} • ${cov.ttht_gis_count || 0} GPS • ${ttOk ? 'OK' : 'Đủ GIS (OTP khi quét)'}`;
 
     const lvDot = (lvLagDays === 0 && lvMiss === 0) ? '🟢' : (lvLagDays <= 1 && lvMiss <= 2 ? '🟡' : '🔴');
     const lvDateLbl = lvDateStr ? fmtDt(lvDateStr).slice(0, 5) : '—';
     const custActStr = cov.lv_cust_actual ? fmt(cov.lv_cust_actual, 0) : '0';
-    const lvTxt = `${cov.lv_doxa_tbas || 0}/${cov.lv_pole_tbas || 0} trạm (${custActStr} KH) • ${lvDateLbl}${lvLagDays > 0 ? ` (Trễ ${lvLagDays}n)` : ''}`;
+    const lvTxt = `${lvSynced}/${cov.lv_pole_tbas || 0} trạm (${custActStr} KH) • ${lvDateLbl}${lvLagDays > 0 ? ` (Trễ ${lvLagDays}n)` : ''}`;
 
     const hb = cov.worker_heartbeat || {};
+    window._pgBridgeUp = Boolean(hb.bridge_up);
     const hbAgeSec = hb.updated_at ? Math.max(0, Math.round((Date.now() - new Date(hb.updated_at.replace(' ', 'T')).getTime()) / 1000)) : 99999;
     const hbTimeLbl = hb.updated_at ? String(hb.updated_at).slice(11, 16) : '—';
     // Task Scheduler runs every 30 min (1800s); allow 45 min (2700s) before treating as idle.
@@ -188,12 +189,15 @@ window.showMissingLvModal = function () {
 
 window.triggerCloudCatchupSync = async function () {
   try {
-    // Try local Companion first (if running on PC with VPN), fallback to Firebase relay job
-    const localOk = await fetch('http://127.0.0.1:18120/sync/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'all' }),
-    }).then(r => r.ok).catch(() => false);
+    const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    let localOk = false;
+    if (isLocalHost || window._pgBridgeUp) {
+      localOk = await fetch('http://127.0.0.1:18120/sync/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'all' }),
+      }).then(r => r.ok).catch(() => false);
+    }
     if (localOk) {
       alert('⏳ Máy chủ Companion đang chạy đồng bộ bù toàn bộ (TTHT + Doxa2 TBA + 454 trạm KH 0.4kV) và sẽ tự đẩy lên Cloud sau 2–4 phút.');
       return;
@@ -2205,6 +2209,9 @@ async function _checkTthtExpiryBanner() {
   try {
     if (typeof refreshAdminBadgeStatus === 'function') await refreshAdminBadgeStatus();
     const probeCompanion = async () => {
+      if (!['localhost', '127.0.0.1'].includes(window.location.hostname) && !window._pgBridgeUp) {
+        return false;
+      }
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 450);
       try {
