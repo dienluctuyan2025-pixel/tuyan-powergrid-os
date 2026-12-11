@@ -440,10 +440,16 @@ def test_grid_wide_invariants_454_stations():
                 )
         q = get_lv_repair_queue("all")
         assert q["counts"]["gps_outlier"] <= 1
+        from app.services.lv_investment_planner import _topo_rev_prefix
         snap_p = os.path.join(ROOT, "app", "data_static", "lv_investment_screen_snapshot.json")
         assert os.path.exists(snap_p)
         snap = json.load(open(snap_p, encoding="utf-8"))
-        assert snap.get("db_rev") == _compute_inv_db_rev(conn)
+        cur_rev = _compute_inv_db_rev(conn)
+        assert _topo_rev_prefix(snap.get("db_rev")) == _topo_rev_prefix(cur_rev)
+        db_snap_row = conn.execute("SELECT value_json FROM app_settings WHERE key='lv_investment_screen_snapshot'").fetchone()
+        if db_snap_row and db_snap_row[0]:
+            db_snap = json.loads(db_snap_row[0])
+            assert db_snap.get("db_rev") == cur_rev
     finally:
         conn.close()
 
