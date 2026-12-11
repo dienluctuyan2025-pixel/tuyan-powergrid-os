@@ -372,6 +372,32 @@ def _compute_inv_db_rev(conn: Any) -> str:
     return "|".join(parts)
 
 
+def _topo_rev_prefix(rev: str) -> str:
+    """Extract the first 4 topology/override components of db_rev (ignoring daily tba_daily_stats growth)."""
+    parts = [p for p in str(rev or "").split("|") if not p.startswith("tba_daily_stats:")]
+    return "|".join(parts)
+
+
+def _load_cached_inv_snapshot(conn: Any, snap_p: str) -> Optional[Dict[str, Any]]:
+    try:
+        row = conn.execute("SELECT value_json FROM app_settings WHERE key='lv_investment_screen_snapshot'").fetchone()
+        if row and row[0]:
+            d = json.loads(row[0])
+            if isinstance(d, dict) and d.get("stations"):
+                return d
+    except Exception:
+        pass
+    if os.path.exists(snap_p):
+        try:
+            with open(snap_p, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict) and d.get("stations"):
+                return d
+        except Exception:
+            pass
+    return None
+
+
 def screen_all_stations_for_investment(
     load_limit_pct: float = 80.0,
     radius_limit_m: float = 600.0,
@@ -384,58 +410,58 @@ def screen_all_stations_for_investment(
         return _SCREEN_RESULT_CACHE[cache_key]
     if not force_recompute and cache_key == (80.0, 600.0, 5.0):
         snap_p = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data_static", "lv_investment_screen_snapshot.json")
-        if os.path.exists(snap_p):
+        try:
+            c_chk = get_conn()
             try:
-                with open(snap_p, "r", encoding="utf-8") as f:
-                    snap_data = json.load(f)
-                if snap_data.get("stations"):
-                    c_chk = get_conn()
-                    try:
-                        from app.services.lv_repair_engine import ensure_repair_tables
-                        ensure_repair_tables(c_chk)
-                        cur_rev = _compute_inv_db_rev(c_chk)
-                        snap_rev = snap_data.get("db_rev") or ""
-                        snap_is_fresh = bool(snap_rev and snap_rev == cur_rev)
-                        ov_codes = {
-                            r[0]
-                            for q in (
-                                "SELECT ma_diem_do FROM lv_topology_overrides",
-                                "SELECT DISTINCT ma_diem_do FROM lv_span_wire_overrides",
-                                "SELECT ma_diem_do FROM ttht_station_mapping",
-                            )
-                            for r in c_chk.execute(q).fetchall()
-                            if r[0]
-                        }
-                    finally:
-                        c_chk.close()
-                    if snap_is_fresh:
-                        if not ov_codes:
-                            _SCREEN_RESULT_CACHE[cache_key] = snap_data
-                            return snap_data
-                        patched_st = []
-                        for st_it in snap_data["stations"]:
-                            mc = st_it.get("ma_diem_do")
-                            if mc in ov_codes:
-                                try:
-                                    ev_ov = evaluate_tba_investment(mc)
-                                    s_ev = ev_ov.get("station") or {}
-                                    st_copy = dict(st_it)
-                                    for kf in ("max_radius_m", "feeder_radii_m", "total_lv_km", "max_vdrop_pct", "bfs_loss_kw"):
-                                        if kf in s_ev:
-                                            st_copy[kf] = s_ev[kf]
-                                    st_copy["vdrop_violation"] = float(st_copy.get("max_vdrop_pct") or 0.0) > float(vdrop_limit_pct)
-                                    st_copy["radius_violation"] = float(st_copy.get("max_radius_m") or 0.0) > float(radius_limit_m)
-                                    patched_st.append(st_copy)
-                                    continue
-                                except Exception:
-                                    pass
-                            patched_st.append(st_it)
-                        out_snap = dict(snap_data)
-                        out_snap["stations"] = patched_st
-                        _SCREEN_RESULT_CACHE[cache_key] = out_snap
-                        return out_snap
-            except Exception:
-                pass
+                from app.services.lv_repair_engine import ensure_repair_tables
+                ensure_repair_tables(c_chk)
+                snap_data = _load_cached_inv_snapshot(c_chk, snap_p)
+                cur_rev = _compute_inv_db_rev(c_chk) if snap_data else ""
+                snap_rev = (snap_data.get("db_rev") or "") if snap_data else ""
+                snap_is_fresh = bool(snap_rev and (
+                    snap_rev == cur_rev
+                    or (os.getenv("VERCEL") and _topo_rev_prefix(snap_rev) == _topo_rev_prefix(cur_rev))
+                ))
+                ov_codes = {
+                    r[0]
+                    for q in (
+                        "SELECT ma_diem_do FROM lv_topology_overrides",
+                        "SELECT DISTINCT ma_diem_do FROM lv_span_wire_overrides",
+                        "SELECT ma_diem_do FROM ttht_station_mapping",
+                    )
+                    for r in c_chk.execute(q).fetchall()
+                    if r[0]
+                } if snap_is_fresh else set()
+            finally:
+                c_chk.close()
+            if snap_is_fresh and snap_data:
+                if not ov_codes:
+                    _SCREEN_RESULT_CACHE[cache_key] = snap_data
+                    return snap_data
+                patched_st = []
+                for st_it in snap_data["stations"]:
+                    mc = st_it.get("ma_diem_do")
+                    if mc in ov_codes:
+                        try:
+                            ev_ov = evaluate_tba_investment(mc)
+                            s_ev = ev_ov.get("station") or {}
+                            st_copy = dict(st_it)
+                            for kf in ("max_radius_m", "feeder_radii_m", "total_lv_km", "max_vdrop_pct", "bfs_loss_kw"):
+                                if kf in s_ev:
+                                    st_copy[kf] = s_ev[kf]
+                            st_copy["vdrop_violation"] = float(st_copy.get("max_vdrop_pct") or 0.0) > float(vdrop_limit_pct)
+                            st_copy["radius_violation"] = float(st_copy.get("max_radius_m") or 0.0) > float(radius_limit_m)
+                            patched_st.append(st_copy)
+                            continue
+                        except Exception:
+                            pass
+                    patched_st.append(st_it)
+                out_snap = dict(snap_data)
+                out_snap["stations"] = patched_st
+                _SCREEN_RESULT_CACHE[cache_key] = out_snap
+                return out_snap
+        except Exception:
+            pass
     conn = get_conn()
     try:
         cur_db_rev = _compute_inv_db_rev(conn)
@@ -656,6 +682,16 @@ def screen_all_stations_for_investment(
             "stations": items,
         }
         _SCREEN_RESULT_CACHE[cache_key] = res_payload
+        if cache_key == (80.0, 600.0, 5.0) and not os.getenv("VERCEL"):
+            try:
+                conn.execute(
+                    "INSERT INTO app_settings(key, value_json) VALUES('lv_investment_screen_snapshot', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+                    (json.dumps(res_payload, ensure_ascii=False),),
+                )
+                conn.commit()
+            except Exception:
+                pass
         return res_payload
     finally:
         conn.close()
