@@ -357,6 +357,12 @@ def main() -> int:
                         fb_hydrate_sqlite(conn)
                     finally:
                         conn.close()
+                try:
+                    from app.services.lv_investment_planner import invalidate_lv_investment_cache, screen_all_stations_for_investment
+                    invalidate_lv_investment_cache()
+                    screen_all_stations_for_investment()
+                except Exception as exc_snap:
+                    _log(f"investment snapshot note: {exc_snap}")
                 from prepare_firebase_db import build_compressed_db
                 gz_path = build_compressed_db()
                 gh_cmd = GH_EXE if Path(GH_EXE).exists() else "gh"
