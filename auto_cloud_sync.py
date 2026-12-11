@@ -35,12 +35,14 @@ REPO = "dienluctuyan2025-pixel/tuyan-powergrid-os"
 GH_EXE = r"C:\Program Files\GitHub CLI\gh.exe"
 CLOUD_URL = os.getenv("CLOUD_BASE_URL", "https://tuyan-powergrid-os.vercel.app").rstrip("/")
 
+_USING_LOG_STDOUT = False
 if sys.stdout is None or sys.stderr is None:
     try:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         _lf = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
         if sys.stdout is None:
             sys.stdout = _lf
+            _USING_LOG_STDOUT = True
         if sys.stderr is None:
             sys.stderr = _lf
     except Exception:
@@ -59,12 +61,13 @@ def _log(msg: str) -> None:
         print(line, flush=True)
     except Exception:
         pass
-    try:
-        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
-    except Exception:
-        pass
+    if not _USING_LOG_STDOUT:
+        try:
+            LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with open(LOG_FILE, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass
 
 
 def _load_state() -> dict:
@@ -302,13 +305,13 @@ def main() -> int:
         )
         if not info["doxa2_ok"] or need_afternoon_topup or force_doxa:
             try:
-                from app.main import _run_pipeline_bg, compute_smart_quick_range, retry_failures
+                from app.main import _run_pipeline_bg, _run_retry_failures_bg, compute_smart_quick_range
                 s_date, e_date = compute_smart_quick_range(max_gap_days=90)
                 _log(f"Syncing Doxa2 TBA {s_date} -> {e_date} (today_cnt={info['doxa2_today_count']})...")
                 _run_pipeline_bg(s_date, e_date, None, True)
                 if _inspect_freshness()["pending_failures"] > 0:
                     try:
-                        retry_failures()
+                        _run_retry_failures_bg()
                     except Exception:
                         pass
                 st["last_doxa_topup_date_hour"] = f"{today}_{now_dt.hour // 3}"
